@@ -85,7 +85,8 @@
     "open_folder_error": "打开文件夹失败：{error}",
     "select_file_error": "选择文件失败：{error}",
     "path_saved": "创意工坊路径已保存。",
-    "path_restored": "已恢复默认创意工坊路径。",
+    "scan_found_paths": "扫描完成，共发现 {count} 个创意工坊路径，请确认后点击「保存」。",
+    "scan_no_paths": "未发现可用的 Steam 创意工坊路径。",
     "no_wallpaper_selected": "未选择壁纸。",
     "empty_path": "壁纸路径或输出路径为空。",
     "extract_complete": "提取完成：成功 {success} 个，失败 {error} 个。",
@@ -103,6 +104,9 @@
     "restore_default": "恢复默认",
     "save": "保存",
     "browse": "浏览",
+    "add_path": "添加路径",
+    "auto_scan": "自动扫描",
+    "remove_path": "移除路径",
     "sort_by_name": "名称",
     "sort_by_date": "日期",
     "extract_start": "开始提取",
@@ -120,8 +124,8 @@
   "workshop": {
     "title": "Steam 创意工坊",
     "custom_path": "壁纸文件夹",
-    "hint": "可填写 Steam 库文件夹，或直接填写 steamapps/workshop/content/431960 的完整路径。",
-    "placeholder": "例如 D:/SteamLibrary"
+    "hint": "支持多个 Steam 库路径。可填写 Steam 库文件夹，或直接填写 steamapps\\workshop\\content\\431960 的完整路径。",
+    "placeholder": "例如 D:\\SteamLibrary"
   },
   "background": {
     "title": "自定义背景",

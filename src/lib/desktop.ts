@@ -22,13 +22,22 @@ export interface BackgroundFile {
   fileSize: number;
 }
 
+interface WorkshopFolderEntry {
+  name: string;
+  path: string;
+  modified: string | null;
+  project: ProjectInfo | null;
+}
+
 interface CommandResults {
   read_settings_file: { status: 'missing' } | { status: 'ready'; value: Record<string, unknown> } | { status: 'invalid'; revision: string };
   write_settings_file: void;
   get_home_dir: string;
   select_folder: string | null;
   check_file_exists: boolean;
-  read_workshop_directory: { generation: number; folders: { name: string; modified: string | null; project: ProjectInfo | null }[] };
+  discover_workshop_paths: string[];
+  read_workshop_directories: { generation: number; folders: WorkshopFolderEntry[] };
+  read_workshop_directory: { generation: number; folders: WorkshopFolderEntry[] };
   resolve_workshop_preview: boolean | null;
   get_file_info: FileInfo;
   open_folder: void;

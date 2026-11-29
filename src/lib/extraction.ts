@@ -4,7 +4,7 @@ import { call, isDesktop } from './desktop';
 import { notify } from './notifications';
 import { saveSetting, settings } from './settings';
 import type { Wallpaper } from './workshop';
-import { steamappsFromPath } from './workshop';
+import { joinPath, normalizePath, steamappsFromPath } from './workshop';
 
 export interface PackageFile {
   path: string;
@@ -33,12 +33,12 @@ export async function chooseFolder() {
 
 export async function chooseExtractPath(key: ExtractPathKey) {
   const path = await chooseFolder();
-  if (path) await saveSetting(key, path);
+  if (path) await saveSetting(key, normalizePath(path));
 }
 
 export async function restoreExtractPaths(keys: ExtractPathKey[], automatic = false) {
   const home = isDesktop() ? await call('get_home_dir').catch(() => '') : '';
-  const path = home ? home.replace(/\\$/, '') + '\\Desktop\\RePKG-GUI' : 'C:\\RePKG-GUI';
+  const path = home ? joinPath(home, 'Desktop', 'RePKG-GUI') : 'C:\\RePKG-GUI';
   await Promise.all(keys.filter(key => !automatic || !settings[key])
     .map(key => saveSetting(key, path, automatic ? 'automatic' : undefined)));
 }
@@ -47,7 +47,7 @@ export async function openFolder(path: string | undefined, duration = 0) {
   if (!path) return notify(t('messages.empty_path'));
   if (!isDesktop()) return notify(t('messages.desktop_only'));
   try {
-    await call('open_folder', { path: path.replaceAll('/', '\\') });
+    await call('open_folder', { path: normalizePath(path) });
   } catch (error) {
     await notify(t('messages.open_folder_error', { error: String(error) }), { duration });
   }
@@ -71,9 +71,9 @@ export async function extractWallpaper(wallpaper: Wallpaper) {
   extracting.value = true;
   try {
     const output = await call('extract_pkg', {
-      input: wallpaper.path + '/scene.pkg',
+      input: joinPath(wallpaper.path, 'scene.pkg'),
       options: {
-        ...extractOptions(), output: path,
+        ...extractOptions(), output: normalizePath(path),
         folder_name: settings['create-folder-per-wallpaper'] ? wallpaper.id : null
       }
     });
@@ -131,7 +131,7 @@ export async function importWallpaper(wallpaper: Wallpaper) {
   if (!wallpaper.path) return notify(t('messages.no_wallpaper_selected'));
   importing.value = true;
   try {
-    const candidates = [wallpaper.path, settings['workshop-path'], settings['extract-path']]
+    const candidates = [wallpaper.path, ...settings['workshop-paths'], settings['workshop-path'], settings['extract-path']]
       .map(steamappsFromPath).filter((path): path is string => !!path);
     const steamapps = await call('find_wallpaper_engine_steamapps', { candidates });
     if (!steamapps) {
@@ -140,7 +140,7 @@ export async function importWallpaper(wallpaper: Wallpaper) {
     }
     const options = {
       workshop_id: wallpaper.id, steamapps_path: steamapps,
-      scene_pkg_path: wallpaper.path + '/scene.pkg', overwrite: true
+      scene_pkg_path: joinPath(wallpaper.path, 'scene.pkg'), overwrite: true
     };
     const output = await call('import_to_wallpaper_editor', { options });
     await notify(t('messages.import_success') + '\n' + output);

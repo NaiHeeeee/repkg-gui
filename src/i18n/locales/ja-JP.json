@@ -85,7 +85,8 @@
     "open_folder_error": "フォルダーを開けませんでした：{error}",
     "select_file_error": "ファイルの選択に失敗しました：{error}",
     "path_saved": "ワークショップのパスを保存しました。",
-    "path_restored": "ワークショップのパスを既定値に戻しました。",
+    "scan_found_paths": "{count} 件のワークショップパスが見つかりました。確認して「保存」をクリックしてください。",
+    "scan_no_paths": "利用可能な Steam ワークショップのパスが見つかりませんでした。",
     "no_wallpaper_selected": "壁紙が選択されていません。",
     "empty_path": "壁紙のパスまたは出力先パスが空です。",
     "extract_complete": "抽出が完了しました。成功：{success} 件、失敗：{error} 件",
@@ -103,6 +104,9 @@
     "restore_default": "リセット",
     "save": "保存",
     "browse": "参照",
+    "add_path": "パスを追加",
+    "auto_scan": "自動スキャン",
+    "remove_path": "パスを削除",
     "sort_by_name": "名前順",
     "sort_by_date": "日付順",
     "extract_start": "抽出開始",
@@ -120,8 +124,8 @@
   "workshop": {
     "title": "Steam ワークショップ",
     "custom_path": "壁紙フォルダー",
-    "hint": "Steam ライブラリフォルダー、または steamapps/workshop/content/431960 までのフルパスを入力できます。",
-    "placeholder": "例：D:/SteamLibrary"
+    "hint": "複数の Steam ライブラリに対応しています。Steam ライブラリフォルダー、または steamapps\\workshop\\content\\431960 までのフルパスを入力できます。",
+    "placeholder": "例：D:\\SteamLibrary"
   },
   "background": {
     "title": "カスタム背景",

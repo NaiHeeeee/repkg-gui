@@ -15,7 +15,10 @@ use repkg::{extract_pkg, get_file_info};
 mod wallpaper_editor;
 use wallpaper_editor::{find_wallpaper_engine_steamapps, import_to_wallpaper_editor};
 mod workshop_preview;
-use workshop_preview::{read_workshop_directory, resolve_workshop_preview, WorkshopLibrary};
+use workshop_preview::{
+    discover_workshop_paths, read_workshop_directories, read_workshop_directory,
+    resolve_workshop_preview, WorkshopLibrary,
+};
 
 // 使用Tauri v2的dialog插件
 use tauri_plugin_dialog::DialogExt;
@@ -529,6 +532,8 @@ pub fn run() {
             read_settings_file,
             write_settings_file,
             select_folder,
+            discover_workshop_paths,
+            read_workshop_directories,
             read_workshop_directory,
             resolve_workshop_preview,
             check_file_exists,

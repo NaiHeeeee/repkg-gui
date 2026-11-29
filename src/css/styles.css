@@ -497,6 +497,16 @@ html.glass-disabled :is(.glass-effect, .settings-glass) {
   white-space: normal;
 }
 
+#settings .workshop-remove-btn {
+  min-width: 2.5rem;
+  padding: 0.25rem;
+}
+
+#settings .workshop-remove-btn:hover {
+  color: var(--danger-text);
+  background-color: var(--bg-tertiary);
+}
+
 /* 搜索图标不受毛玻璃效果影响 */
 .search-icon {
   z-index: 10;
@@ -574,8 +584,9 @@ html.glass-disabled :is(.glass-effect, .settings-glass) {
 #sort-by-date:hover,
 #change-extract-path-manual:hover,
 #restore-default-extract-path-manual:hover,
-#browse-workshop-path:hover,
-#restore-default-path:hover,
+#add-workshop-path:hover,
+#scan-workshop-paths:hover,
+.workshop-browse-btn:hover,
 #change-extract-path:hover,
 #restore-default-extract-path:hover,
 #open-extract-folder:hover,
@@ -740,7 +751,7 @@ body:has(> #custom-background) :is(#titlebar, aside) {
   color: var(--accent-text);
 }
 
-:is(#details-workshop-id, #workshop-path, #extract-path, #extract-path-manual, #bg-url-input, #app-version, #repkg-version, #wallpaper-page-indicator) {
+:is(#details-workshop-id, .workshop-path-input, #workshop-path, #extract-path, #extract-path-manual, #bg-url-input, #app-version, #repkg-version, #wallpaper-page-indicator) {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }

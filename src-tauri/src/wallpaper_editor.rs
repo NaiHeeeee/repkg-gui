@@ -170,6 +170,7 @@ pub async fn find_wallpaper_engine_steamapps(
     candidates: Vec<String>,
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let discovered = crate::workshop_preview::discover_steam_libraries(&candidates);
         let defaults = [
             r"C:\Program Files (x86)\Steam",
             r"C:\Program Files\Steam",
@@ -181,11 +182,15 @@ pub async fn find_wallpaper_engine_steamapps(
             r"F:\SteamLibrary",
         ];
         find_installation(
-            candidates.into_iter().map(PathBuf::from).chain(
-                defaults
-                    .into_iter()
-                    .map(|root| Path::new(root).join("steamapps")),
-            ),
+            candidates
+                .into_iter()
+                .map(PathBuf::from)
+                .chain(discovered.into_iter().map(|root| root.join("steamapps")))
+                .chain(
+                    defaults
+                        .into_iter()
+                        .map(|root| Path::new(root).join("steamapps")),
+                ),
         )
     })
     .await

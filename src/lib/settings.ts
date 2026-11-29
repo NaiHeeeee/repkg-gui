@@ -3,6 +3,7 @@ import { detectLanguage, isLanguage, t } from '../i18n';
 import type { Language } from '../i18n';
 import { call, isDesktop } from './desktop';
 import { notify } from './notifications';
+import { dedupePaths, normalizePath } from './workshop';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type MediaType = 'image' | 'video';
@@ -32,6 +33,7 @@ interface Settings {
   'extract-path': string;
   'extract-path-manual': string;
   'workshop-path': string;
+  'workshop-paths': string[];
   'custom-background': BackgroundSettings | null;
 }
 
@@ -49,6 +51,7 @@ const defaults: Settings = {
   'extract-path': '',
   'extract-path-manual': '',
   'workshop-path': '',
+  'workshop-paths': [],
   'custom-background': null
 };
 
@@ -110,17 +113,23 @@ async function readSettings() {
       const value = localStorage.getItem('repkg-' + key);
       if (value !== null) stored[key] = value;
     }
-    if (typeof stored['custom-background'] === 'string') {
-      try { stored['custom-background'] = JSON.parse(stored['custom-background']); }
-      catch { delete stored['custom-background']; }
+    for (const jsonKey of ['custom-background', 'workshop-paths'] as const) {
+      if (typeof stored[jsonKey] === 'string') {
+        try { stored[jsonKey] = JSON.parse(stored[jsonKey] as string); }
+        catch { delete stored[jsonKey]; }
+      }
     }
   }
 
-  const parsed = { ...defaults };
+  const parsed = { ...defaults, 'workshop-paths': [] as string[] };
   for (const key of Object.keys(defaults) as (keyof Settings)[]) {
     const value = stored[key];
     if (key === 'custom-background') parsed[key] = readBackground(value);
-    else if (key === 'language') {
+    else if (key === 'workshop-paths') {
+      if (Array.isArray(value)) {
+        parsed[key] = dedupePaths(value.filter((item): item is string => typeof item === 'string'));
+      }
+    } else if (key === 'language') {
       if (isLanguage(value)) parsed[key] = value;
     } else if (key === 'theme') {
       if (value === 'light' || value === 'claude-light') parsed[key] = 'light';
@@ -131,8 +140,15 @@ async function readSettings() {
         Object.assign(parsed, { [key]: value === true || value === 'true' });
       }
     } else if (typeof value === 'string') {
-      Object.assign(parsed, { [key]: value });
+      const clean = key === 'workshop-path' || key === 'extract-path' || key === 'extract-path-manual'
+        ? normalizePath(value) : value;
+      Object.assign(parsed, { [key]: clean });
     }
+  }
+  if (!parsed['workshop-paths'].length && parsed['workshop-path']) {
+    parsed['workshop-paths'] = [parsed['workshop-path']];
+  } else if (parsed['workshop-paths'].length && !parsed['workshop-path']) {
+    parsed['workshop-path'] = parsed['workshop-paths'][0];
   }
   return parsed;
 }
@@ -205,11 +221,19 @@ export async function saveSetting<K extends keyof Settings>(
 ) {
   if (loaded === undefined) await initializeSettings();
   if (!loaded && kind === 'automatic') return false;
-  settings[key] = value;
+  let nextValue = value;
+  if (key === 'workshop-paths' && Array.isArray(value)) {
+    nextValue = dedupePaths(value) as Settings[K];
+    settings['workshop-path'] = (nextValue as string[])[0] ?? '';
+  } else if ((key === 'workshop-path' || key === 'extract-path' || key === 'extract-path-manual') && typeof value === 'string') {
+    nextValue = normalizePath(value) as Settings[K];
+  }
+  settings[key] = nextValue;
 
   if (!isDesktop()) {
     try {
-      localStorage.setItem('repkg-' + key, typeof value === 'object' ? JSON.stringify(value) : String(value));
+      localStorage.setItem('repkg-' + key, typeof nextValue === 'object' ? JSON.stringify(nextValue) : String(nextValue));
+      if (key === 'workshop-paths') localStorage.setItem('repkg-workshop-path', settings['workshop-path']);
       loaded = true;
       return true;
     } catch (error) {
@@ -219,7 +243,8 @@ export async function saveSetting<K extends keyof Settings>(
   }
 
   if (!loaded) {
-    recoveryEdits[key] = value;
+    recoveryEdits[key] = nextValue;
+    if (key === 'workshop-paths') recoveryEdits['workshop-path'] = settings['workshop-path'];
     if (key === 'custom-background' && kind !== 'background-preferences') recoveryReplacedBackground = true;
   }
   if (!pending) {

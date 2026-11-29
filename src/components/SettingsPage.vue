@@ -43,23 +43,32 @@
               <h3 class="text-lg font-semibold mb-4">{{ t('workshop.title') }}</h3>
               <div class="space-y-2">
                   <div class="p-4 settings-glass rounded-lg">
-                      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-                          <label for="workshop-path" class="font-medium">{{ t('workshop.custom_path') }}</label>
+                      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                          <span class="font-medium">{{ t('workshop.custom_path') }}</span>
                           <div class="ml-auto flex flex-wrap justify-end gap-2">
-                              <button id="browse-workshop-path" @click="browseWorkshop"
+                              <button id="add-workshop-path" type="button" @click="addWorkshopRow"
                                   class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
-                                  >{{ t('buttons.browse') }}</button>
-                              <button id="restore-default-path" @click="saveWorkshop(true)"
-                                  class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
-                                  >{{ t('buttons.restore_default') }}</button>
-                              <button id="save-workshop-path" @click="saveWorkshop(false)" class="glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+                                  >{{ t('buttons.add_path') }}</button>
+                              <button id="scan-workshop-paths" type="button" :disabled="scanning" @click="autoScanWorkshop"
+                                  class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md disabled:opacity-50"
+                                  >{{ t('buttons.auto_scan') }}</button>
+                              <button id="save-workshop-path" type="button" @click="saveWorkshop" class="glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
                                   >{{ t('buttons.save') }}</button>
                           </div>
                       </div>
-                      <input type="text" id="workshop-path" v-model="workshopPath"
-                          class="w-full p-2 rounded-md glass-effect border border-[var(--border-color)] text-sm mb-2"
-
-                          :placeholder="t('workshop.placeholder')">
+                      <div class="space-y-2 mb-2">
+                          <div v-for="(_, index) in workshopPaths" :key="index" class="flex items-center gap-2">
+                              <input type="text" :id="index === 0 ? 'workshop-path' : `workshop-path-${index}`" v-model="workshopPaths[index]"
+                                  class="workshop-path-input min-w-0 flex-1 p-2 rounded-md glass-effect border border-[var(--border-color)] text-sm"
+                                  :aria-label="t('workshop.custom_path')" :placeholder="t('workshop.placeholder')">
+                              <button type="button" @click="browseWorkshop(index)"
+                                  class="workshop-browse-btn shrink-0 glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+                                  >{{ t('buttons.browse') }}</button>
+                              <button type="button" @click="removeWorkshopRow(index)"
+                                  class="workshop-remove-btn shrink-0 glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+                                  :aria-label="t('buttons.remove_path')" :title="t('buttons.remove_path')">×</button>
+                          </div>
+                      </div>
                       <p class="text-xs text-[var(--text-secondary)] mt-1">{{ t('workshop.hint') }}</p>
                   </div>
               </div>
@@ -211,11 +220,12 @@ import { call, isDesktop } from '../lib/desktop';
 import { chooseFolder } from '../lib/extraction';
 import { notify } from '../lib/notifications';
 import { saveSetting, settings } from '../lib/settings';
-import { completeWorkshopPath, defaultWorkshopPath, loadWallpapers } from '../lib/workshop';
+import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers } from '../lib/workshop';
 import BackgroundSettings from './BackgroundSettings.vue';
 
 const languageOpen = ref(false);
-const workshopPath = ref(settings['workshop-path']);
+const workshopPaths = ref<string[]>(settings['workshop-paths'].length ? [...settings['workshop-paths']] : ['']);
+const scanning = ref(false);
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const systemDark = ref(systemTheme.matches);
 const dark = computed(() => settings.theme === 'dark' || (settings.theme === 'system' && systemDark.value));
@@ -232,7 +242,9 @@ watchEffect(() => {
   root.classList.toggle('system', settings.theme === 'system');
   root.classList.toggle('glass-disabled', !settings['glass-effect']);
 });
-watch(() => settings['workshop-path'], value => { workshopPath.value = value; });
+watch(() => settings['workshop-paths'], value => {
+  workshopPaths.value = value.length ? [...value] : [''];
+}, { deep: true });
 
 function updateSystemTheme(event: MediaQueryListEvent) {
   systemDark.value = event.matches;
@@ -248,18 +260,48 @@ function changeLanguage(value: Language) {
   closeLanguage();
 }
 
-async function browseWorkshop() {
-  const path = await chooseFolder();
-  if (path) workshopPath.value = path;
+function addWorkshopRow() {
+  workshopPaths.value.push('');
 }
 
-async function saveWorkshop(restore: boolean) {
-  const path = restore ? defaultWorkshopPath : workshopPath.value.trim();
-  if (!path) return notify(t('messages.enter_valid_path'));
-  const saved = restore ? path : await completeWorkshopPath(path);
-  workshopPath.value = saved;
-  if (!await saveSetting('workshop-path', saved)) return;
-  await notify(t(restore ? 'messages.path_restored' : 'messages.path_saved'));
+function removeWorkshopRow(index: number) {
+  if (workshopPaths.value.length <= 1) {
+    workshopPaths.value = [''];
+    return;
+  }
+  workshopPaths.value.splice(index, 1);
+}
+
+async function browseWorkshop(index: number) {
+  const path = await chooseFolder();
+  if (!path) return;
+  workshopPaths.value[index] = await completeWorkshopPath(path);
+}
+
+async function autoScanWorkshop() {
+  if (scanning.value) return;
+  scanning.value = true;
+  try {
+    const discovered = await discoverWorkshopPaths(workshopPaths.value);
+    if (!discovered.length) {
+      await notify(t('messages.scan_no_paths'));
+      return;
+    }
+    const merged = dedupePaths([...workshopPaths.value, ...discovered]);
+    workshopPaths.value = merged;
+    await notify(t('messages.scan_found_paths', { count: discovered.length }));
+  } finally {
+    scanning.value = false;
+  }
+}
+
+async function saveWorkshop() {
+  const raw = workshopPaths.value.map(item => item.trim()).filter(Boolean);
+  if (!raw.length) return notify(t('messages.enter_valid_path'));
+  const completed = dedupePaths(await Promise.all(raw.map(completeWorkshopPath)));
+  workshopPaths.value = completed;
+  if (!await saveSetting('workshop-paths', completed)) return;
+  await notify(t('messages.path_saved'));
   void loadWallpapers();
 }
 

@@ -85,7 +85,8 @@
     "open_folder_error": "Failed to open folder: {error}",
     "select_file_error": "Failed to select file: {error}",
     "path_saved": "Workshop path saved.",
-    "path_restored": "Default Workshop path restored.",
+    "scan_found_paths": "Found {count} Workshop paths. Review the list and click Save.",
+    "scan_no_paths": "No Steam Workshop paths were found.",
     "no_wallpaper_selected": "No wallpaper selected.",
     "empty_path": "Wallpaper path or output path is empty.",
     "extract_complete": "Extraction completed. Succeeded: {success}, Failed: {error}.",
@@ -103,6 +104,9 @@
     "restore_default": "Restore default",
     "save": "Save",
     "browse": "Browse",
+    "add_path": "Add path",
+    "auto_scan": "Auto-scan",
+    "remove_path": "Remove path",
     "sort_by_name": "Name",
     "sort_by_date": "Date",
     "extract_start": "Start extraction",
@@ -120,8 +124,8 @@
   "workshop": {
     "title": "Steam Workshop",
     "custom_path": "Wallpaper folder",
-    "hint": "Enter your Steam library folder or the full path to steamapps/workshop/content/431960.",
-    "placeholder": "Example: D:/SteamLibrary"
+    "hint": "Supports multiple Steam libraries. Enter a Steam library folder or the full path to steamapps\\workshop\\content\\431960.",
+    "placeholder": "Example: D:\\SteamLibrary"
   },
   "background": {
     "title": "Custom background",

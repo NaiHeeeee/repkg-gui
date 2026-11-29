@@ -85,7 +85,8 @@
     "open_folder_error": "開啟資料夾失敗：{error}",
     "select_file_error": "選擇檔案失敗：{error}",
     "path_saved": "已儲存工作坊路徑。",
-    "path_restored": "已還原預設工作坊路徑。",
+    "scan_found_paths": "掃描完成，共找到 {count} 個工作坊路徑，請確認後點擊「儲存」。",
+    "scan_no_paths": "找不到可用的 Steam 工作坊路徑。",
     "no_wallpaper_selected": "尚未選擇桌布。",
     "empty_path": "桌布路徑或輸出路徑為空。",
     "extract_complete": "提取完成：成功 {success} 個，失敗 {error} 個。",
@@ -103,6 +104,9 @@
     "restore_default": "還原預設",
     "save": "儲存",
     "browse": "瀏覽",
+    "add_path": "新增路徑",
+    "auto_scan": "自動掃描",
+    "remove_path": "移除路徑",
     "sort_by_name": "名稱",
     "sort_by_date": "日期",
     "extract_start": "開始提取",
@@ -120,8 +124,8 @@
   "workshop": {
     "title": "Steam 工作坊",
     "custom_path": "桌布資料夾",
-    "hint": "可輸入 Steam 遊戲庫資料夾，或直接輸入 steamapps/workshop/content/431960 的完整路徑。",
-    "placeholder": "例如 D:/SteamLibrary"
+    "hint": "支援多個 Steam 遊戲庫路徑。可輸入 Steam 遊戲庫資料夾，或直接輸入 steamapps\\workshop\\content\\431960 的完整路徑。",
+    "placeholder": "例如 D:\\SteamLibrary"
   },
   "background": {
     "title": "自訂背景",
