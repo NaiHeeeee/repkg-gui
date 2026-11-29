@@ -38,11 +38,6 @@ const VERSION_FILES = [
     path: 'src-tauri/Cargo.toml',
     pattern: /version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"/,
     type: 'toml'
-  },
-  {
-    path: 'src/index.html',
-    pattern: /<a[^>]*id="app-version"[^>]*>v([0-9]+\.[0-9]+\.[0-9]+)<\/a>/,
-    type: 'html'
   }
 ];
 

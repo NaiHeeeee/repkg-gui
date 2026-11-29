@@ -8,44 +8,91 @@ body {
 /* 主题颜色变量 */
 :root {
   color-scheme: light;
-  --bg-primary: #f3f6fb;
-  --bg-secondary: #ffffff;
-  --bg-tertiary: #e7eef8;
-  --border-color: #d2dbea;
-  --text-primary: #16243a;
-  --text-secondary: #435470;
-  --accent-color: #245bc4;
-  --accent-hover: #19499f;
-  --accent-text: #ffffff;
-  --danger-text: #a3222b;
-  --green-button: #166546;
-  --green-button-hover: #114e36;
-  --purple-button: #6d3fb3;
-  --purple-button-hover: #543092;
-  --toggle-track: #62758f;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  --bg-primary: #f5f3ec;
+  --bg-secondary: #fcfbf7;
+  --bg-tertiary: #ebe7dc;
+  --border-color: #dcd6c8;
+  --border-subtle: #e5e0d4;
+  --text-primary: #1f1e1b;
+  --text-secondary: #5c5850;
+  --text-muted: #6f6a61;
+  --accent-color: #b8502e;
+  --accent-hover: #9e4224;
+  --accent-fg: #a84524;
+  --accent-text: #fcfbf7;
+  --danger-text: #b8332a;
+  --danger-bg: #c5362c;
+  --danger-text-on-bg: #ffffff;
+  --warning-text: #9a560c;
+  --green-button: #ebf1e4;
+  --green-button-hover: #dfe8d4;
+  --green-button-text: #354f21;
+  --green-button-border: #c5d4b4;
+  --purple-button: #f1ecf5;
+  --purple-button-hover: #e6ddf0;
+  --purple-button-text: #583b75;
+  --purple-button-border: #d5c7e3;
+  --toggle-track: #8c867a;
+  --toggle-thumb: #fcfbf7;
   --glass-bg: color-mix(in srgb, var(--bg-secondary) 84%, transparent);
-  --plain-glass-bg: color-mix(in srgb, var(--bg-secondary) 94%, transparent);
-  --accent-wash: color-mix(in srgb, var(--accent-color) 20%, transparent);
+  --plain-glass-bg: var(--bg-secondary);
+  --accent-wash: color-mix(in srgb, var(--accent-color) 18%, transparent);
+  --backdrop-bg: rgb(25 24 23 / 34%);
   accent-color: var(--accent-color);
 }
 
 html.dark {
   color-scheme: dark;
-  --bg-primary: #111827;
-  --bg-secondary: #1b2638;
-  --bg-tertiary: #2b3a52;
-  --border-color: #3d4c65;
-  --text-primary: #edf3ff;
-  --text-secondary: #b9c7de;
-  --accent-color: #8fb7ff;
-  --accent-hover: #b0ccff;
-  --accent-text: #111e34;
-  --danger-text: #ffadad;
-  --green-button: #81d2a9;
-  --green-button-hover: #a4e2c0;
-  --purple-button: #c7afff;
-  --purple-button-hover: #dccbff;
-  --toggle-track: #60738e;
+  --bg-primary: #191817;
+  --bg-secondary: #22211f;
+  --bg-tertiary: #2d2b28;
+  --border-color: #3a3733;
+  --border-subtle: #2e2c28;
+  --text-primary: #ece9e2;
+  --text-secondary: #a8a39a;
+  --text-muted: #8f8a81;
+  --accent-color: #d97757;
+  --accent-hover: #e4896b;
+  --accent-fg: #e38b6d;
+  --accent-text: #191817;
+  --danger-text: #ee7e74;
+  --danger-bg: #c5362c;
+  --danger-text-on-bg: #ffffff;
+  --warning-text: #e6b462;
+  --green-button: #232b1e;
+  --green-button-hover: #2d3826;
+  --green-button-text: #b2cf95;
+  --green-button-border: #3e4d34;
+  --purple-button: #2a2330;
+  --purple-button-hover: #362d3f;
+  --purple-button-text: #cdb8e0;
+  --purple-button-border: #4a3d57;
+  --toggle-track: #706c63;
+  --toggle-thumb: #ece9e2;
+  --glass-bg: color-mix(in srgb, var(--bg-secondary) 82%, transparent);
+  --plain-glass-bg: var(--bg-secondary);
+  --accent-wash: color-mix(in srgb, var(--accent-color) 22%, transparent);
+  --backdrop-bg: rgb(10 9 8 / 68%);
+  accent-color: var(--accent-color);
+}
+
+::selection {
+  background-color: var(--accent-wash);
+  color: var(--text-primary);
+}
+
+::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+#titlebar {
+  box-shadow: inset 0 -1px 0 var(--border-subtle);
+}
+
+.app-layout > aside {
+  box-shadow: inset -1px 0 0 var(--border-subtle);
 }
 
 /* 自定义滚动条 */
@@ -100,7 +147,7 @@ html.dark {
 
 /* 鼠标移入菜单项时文字变蓝 */
 #wallpaper-context-menu .px-4.py-2:hover span {
-  color: var(--accent-color);
+  color: var(--accent-fg);
 }
 
 .app-layout {
@@ -178,13 +225,13 @@ html.dark {
 
 #copy-workshop-id {
   border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
+  background: var(--bg-tertiary);
   color: var(--text-secondary);
   transition: background-color 150ms ease, border-color 150ms ease;
 }
 
 #copy-workshop-id:not(:disabled):hover {
-  border-color: var(--accent-color);
+  border-color: var(--accent-fg);
   background-color: var(--bg-tertiary);
 }
 
@@ -197,12 +244,12 @@ html.dark {
 }
 
 #details-drawer :is(#copy-workshop-id, #close-details-drawer):focus-visible {
-  outline: 2px solid var(--accent-color);
+  outline: 2px solid var(--accent-fg);
   outline-offset: 2px;
 }
 
 #details-copy-status {
-  color: var(--accent-color);
+  color: var(--accent-fg);
 }
 
 #details-copy-status[data-error] {
@@ -250,7 +297,7 @@ html.dark {
   width: 18px;
   left: 3px;
   bottom: 3px;
-  background-color: white;
+  background-color: var(--toggle-thumb);
   transition: .4s;
   border-radius: 50%;
 }
@@ -307,33 +354,48 @@ input:checked+.toggle-slider:before {
 .btn-blue,
 .btn-green,
 .btn-purple {
-  color: var(--accent-text);
   font-weight: 600;
   transition: background-color 0.2s ease-in-out;
 }
 
 .btn-blue {
+  color: var(--accent-text);
   background-color: var(--accent-color);
 }
 
-.btn-blue:hover {
+.btn-blue:hover:not(:disabled) {
   background-color: var(--accent-hover);
 }
 
 .btn-green {
+  color: var(--green-button-text);
   background-color: var(--green-button);
+  box-shadow: inset 0 0 0 1px var(--green-button-border);
 }
 
-.btn-green:hover {
+.btn-green:hover:not(:disabled) {
   background-color: var(--green-button-hover);
 }
 
 .btn-purple {
+  color: var(--purple-button-text);
   background-color: var(--purple-button);
+  box-shadow: inset 0 0 0 1px var(--purple-button-border);
 }
 
-.btn-purple:hover {
+.btn-purple:hover:not(:disabled) {
   background-color: var(--purple-button-hover);
+}
+
+.btn-blue:disabled,
+.btn-green:disabled,
+.btn-purple:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+#open-folder-btn {
+  box-shadow: inset 0 0 0 1px var(--border-color);
 }
 
 /* 刷新图标旋转动画 */
@@ -404,19 +466,18 @@ input:checked+.toggle-slider:before {
 .glass-effect,
 .settings-glass {
   background-color: var(--glass-bg);
-  border: 2px solid var(--border-color);
+  border: 1px solid var(--border-color);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
 }
 
 .settings-glass,
-:is(input[type="text"], input[type="url"], textarea).glass-effect:not(.glass-disabled) {
+html:not(.glass-disabled) :is(input[type="text"], input[type="url"], textarea).glass-effect {
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
 }
 
-.glass-effect.glass-disabled,
-.settings-glass.glass-disabled {
+html.glass-disabled :is(.glass-effect, .settings-glass) {
   background-color: var(--plain-glass-bg);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -438,7 +499,6 @@ input:checked+.toggle-slider:before {
 
 /* 搜索图标不受毛玻璃效果影响 */
 .search-icon {
-  position: relative;
   z-index: 10;
   pointer-events: none;
   backdrop-filter: none !important;
@@ -456,7 +516,7 @@ input:checked+.toggle-slider:before {
 }
 
 .nav-link:focus-visible {
-  outline: 2px solid var(--accent-color);
+  outline: 2px solid var(--accent-fg);
   outline-offset: 2px;
 }
 
@@ -473,6 +533,7 @@ input:checked+.toggle-slider:before {
 
 .language-option[aria-pressed="true"]:hover {
   background-color: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .language-option[aria-pressed="false"] .check-icon {
@@ -498,7 +559,7 @@ input:checked+.toggle-slider:before {
 
 #content-rating-dropdown {
     background-color: var(--plain-glass-bg);
-    border: 2px solid var(--border-color);
+    border: 1px solid var(--border-color);
 }
 
 .content-rating-checkbox,
@@ -519,12 +580,13 @@ input:checked+.toggle-slider:before {
 #restore-default-extract-path:hover,
 #open-extract-folder:hover,
 #open-workshop-folder:hover,
+#select-bg-file:hover,
 #language-toggle-btn:hover,
 .language-option:not([aria-pressed="true"]):hover,
-.theme-btn:hover:not([style*="background-color: var(--accent-color)"]),
+.theme-btn:hover:not([aria-pressed="true"]),
 #dropzone:hover,
 #dropzone.is-drag-over {
-    color: var(--accent-color) !important;
+    color: var(--accent-fg) !important;
     background-color: var(--bg-tertiary) !important;
     transition: color 0.2s ease-in-out, background-color 0.2s ease-in-out;
 }
@@ -532,61 +594,34 @@ input:checked+.toggle-slider:before {
 #refresh-wallpapers:hover svg,
 #content-rating-filter-btn:hover svg,
 #content-rating-dropdown label:hover span,
+#dropzone:hover svg,
+#dropzone.is-drag-over svg,
 #dropzone:hover p,
 #dropzone.is-drag-over p {
-    color: var(--accent-color) !important;
+    color: var(--accent-fg) !important;
     transition: color 0.2s ease-in-out;
 }
 
 #dropzone:hover,
 #dropzone.is-drag-over {
-    border-color: var(--accent-color);
+    border-color: var(--accent-fg);
 }
 
 #dropzone:focus-visible {
-    outline: 2px solid var(--accent-color);
+    outline: 2px solid var(--accent-fg);
     outline-offset: 2px;
 }
 
 /* 背景预览容器动效 */
-#bg-preview-container {
-    transition: all 0.2s ease-out;
-    opacity: 0;
-    transform: translateY(-8px);
-    max-height: 0;
-    overflow: hidden;
+.background-preview-enter-active,
+.background-preview-leave-active {
+  transition: opacity 0.2s ease-out, transform 0.2s ease-out;
 }
 
-#bg-preview-container.show {
-    opacity: 1;
-    transform: translateY(0);
-    max-height: 500px;
-}
-
-#bg-preview-container .aspect-video {
-    aspect-ratio: 16 / 9;
-}
-
-#bg-preview-container .glass-effect {
-    transition: none;
-}
-
-#bg-preview-container:hover .glass-effect {
-    transform: none;
-}
-
-#bg-image-preview, #bg-video-preview {
-    transition: opacity 0.3s ease, transform 0.3s ease;
-}
-
-#bg-image-preview.fade-in, #bg-video-preview.fade-in {
-    opacity: 1;
-    transform: scale(1);
-}
-
-#bg-image-preview.fade-out, #bg-video-preview.fade-out {
-    opacity: 0;
-    transform: scale(0.95);
+.background-preview-enter-from,
+.background-preview-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
 }
 
 /* 修复不可点击区域的鼠标样式 */
@@ -604,7 +639,7 @@ p, span, div, h1, h2, h3, h4, h5, h6, li, dt, dd, th, td {
 }
 
 #app-notification::backdrop {
-  background-color: rgb(0 0 0 / 38%);
+  background-color: var(--backdrop-bg);
 }
 
 #app-notification-message {
@@ -652,6 +687,7 @@ body:has(> #custom-background) {
 
 body:has(> #custom-background) :is(#titlebar, aside) {
     background-color: transparent;
+    box-shadow: none;
 }
 
 :is(input[type="text"], input[type="url"], textarea).glass-effect {
@@ -660,17 +696,17 @@ body:has(> #custom-background) :is(#titlebar, aside) {
 
 :is(input[type="text"], input[type="url"], textarea).glass-effect:hover {
     background-color: var(--bg-tertiary);
-    border-color: var(--accent-color);
+    border-color: var(--accent-fg);
 }
 
 :is(input[type="text"], input[type="url"], textarea).glass-effect:focus {
     outline: none;
-    border-color: var(--accent-color);
+    border-color: var(--accent-fg);
     box-shadow: 0 0 0 2px var(--accent-wash);
 }
 
 .toggle-switch input:focus-visible + .toggle-slider {
-    outline: 2px solid var(--accent-color);
+    outline: 2px solid var(--accent-fg);
     outline-offset: 2px;
 }
 
@@ -695,6 +731,16 @@ body:has(> #custom-background) :is(#titlebar, aside) {
 }
 
 .wallpaper-card:hover::before {
-    border-color: var(--accent-color);
+    border-color: var(--accent-fg);
     transform: scale(1.05);
+}
+
+#settings .theme-btn[aria-pressed="true"] {
+  background-color: var(--accent-color);
+  color: var(--accent-text);
+}
+
+:is(#details-workshop-id, #workshop-path, #extract-path, #extract-path-manual, #bg-url-input, #app-version, #repkg-version, #wallpaper-page-indicator) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }

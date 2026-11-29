@@ -1,0 +1,357 @@
+<template>
+  <div class="p-4 settings-glass rounded-lg" :inert="!hydrated">
+    <div class="flex items-center justify-between mb-3">
+      <span class="font-medium">{{ t('background.title') }}</span>
+      <label class="toggle-switch">
+        <input id="custom-bg-toggle" type="checkbox" v-model="enabled" :disabled="!hydrated" :aria-label="t('background.title')" @change="persist('background-preferences')">
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+    <div v-show="enabled" id="custom-bg-controls" class="space-y-3">
+      <div>
+        <label for="bg-url-input" class="block text-sm font-medium mb-2">{{ t('background.network_url') }}</label>
+        <div class="flex gap-2">
+          <input id="bg-url-input" v-model="urlInput" type="text"
+            class="min-w-0 flex-1 p-2 rounded-md glass-effect border border-[var(--border-color)] text-sm"
+            :placeholder="t('background.enter_url')" @input="schedulePreview" @focus="previewInput"
+            @blur="endPreview" @keydown.enter.prevent="applyUrl">
+          <button id="apply-bg-url" type="button" class="glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] rounded-md"
+            @click="applyUrl">{{ t('background.apply') }}</button>
+          <button id="clear-bg-btn" type="button" class="glass-effect text-[var(--danger-text)] hover:bg-[var(--bg-tertiary)] rounded-md"
+            @click="clear">{{ t('background.clear') }}</button>
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-sm font-medium mb-2">{{ t('background.local_file') }}</label>
+        <div class="flex gap-2">
+          <input id="bg-file-input" ref="fileInput" type="file" class="hidden" :accept="acceptedExtensions" @change="selectBrowserFile">
+          <button id="select-bg-file" type="button"
+            class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+            @click="chooseLocalFile">{{ t('background.browse') }}</button>
+          <div id="selected-file-info" class="min-w-0 flex-1 text-sm text-[var(--text-secondary)] flex items-center">
+            <template v-if="pending">
+              <span class="truncate" :title="pending.name">{{ pending.name }}</span>
+              <span v-if="pending.size !== null" class="ml-2 shrink-0">({{ (pending.size / (1024 * 1024)).toFixed(1) }} MB)</span>
+              <span v-if="(pending.size ?? 0) > 200 * 1024 * 1024" class="text-[var(--warning-text)] ml-2" :title="t('background.large_file_warning')">⚠</span>
+              <button id="apply-local-bg" type="button" class="background-apply-button ml-2 shrink-0 glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] rounded-md"
+                :disabled="applying" :aria-busy="applying" @click="applyLocal">
+                <span class="background-apply-idle">{{ t('background.apply') }}</span>
+                <span class="background-apply-progress">
+                  <span class="background-apply-spinner" aria-hidden="true"></span>
+                  {{ t('background.applying') }}
+                </span>
+              </button>
+            </template>
+            <span v-else-if="restored" class="flex flex-col">
+              <span>{{ t('background.previous_file', { name: restored.name }) }}</span>
+              <span class="text-xs">{{ t(restored.key) }}</span>
+            </span>
+            <span v-else>{{ t('background.no_file_selected') }}</span>
+          </div>
+        </div>
+        <p class="text-xs text-[var(--text-secondary)] mt-1">{{ t('background.supported_formats') }}</p>
+      </div>
+
+      <Transition name="background-preview">
+        <div v-if="preview" id="bg-preview-container">
+          <label class="block text-sm font-medium mb-2">{{ t('background.preview') }}</label>
+          <div class="relative aspect-video glass-effect rounded-md overflow-hidden">
+            <img v-if="preview.type === 'image'" id="bg-image-preview" :src="preview.url" alt="" class="w-full h-full object-cover">
+            <video v-else id="bg-video-preview" :src="preview.url" class="w-full h-full object-cover" muted loop autoplay playsinline />
+          </div>
+        </div>
+      </Transition>
+
+      <div>
+        <label for="bg-opacity" class="block text-sm font-medium mb-2">{{ t('background.opacity') }}</label>
+        <input id="bg-opacity" v-model.number="opacity" type="range" min="0" max="1" step="0.01" class="w-full" :disabled="!hydrated" @input="persist('background-preferences')">
+        <span id="opacity-value" class="text-xs text-[var(--text-secondary)]">{{ t('background.opacity_value', { value: Math.round(opacity * 100) }) }}</span>
+      </div>
+      <div class="flex items-center justify-between mt-4">
+        <div>
+          <p class="font-medium">{{ t('settings.glass_effect') }}</p>
+          <p class="text-sm text-[var(--text-secondary)]">{{ t('settings.glass_effect_desc') }}</p>
+        </div>
+        <label class="toggle-switch">
+          <input id="glass-effect-toggle" type="checkbox" :checked="settings['glass-effect']" :aria-label="t('settings.glass_effect')"
+            @change="saveSetting('glass-effect', ($event.target as HTMLInputElement).checked)">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+    </div>
+  </div>
+  <Teleport to="body">
+    <div v-if="enabled && current" id="custom-background" aria-hidden="true"
+      class="fixed inset-0 -z-10 pointer-events-none overflow-hidden" :style="{ opacity }">
+      <img v-if="current.type === 'image'" :src="current.url" class="w-full h-full object-cover" alt="" draggable="false">
+      <video v-else :key="current.url" ref="backgroundVideo" :src="current.url"
+        class="w-full h-full object-cover" muted loop autoplay playsinline />
+    </div>
+  </Teleport>
+</template>
+
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { t } from '../i18n';
+import type { TranslationKey } from '../i18n';
+import { keepBackgroundVideoPlaying } from '../lib/background-playback';
+import { call, convertFileSrc, isDesktop } from '../lib/desktop';
+import { notify } from '../lib/notifications';
+import { initializeSettings, parseBackgroundUrl, saveSetting, settings, settingsRecovered } from '../lib/settings';
+import type { BackgroundSettings, MediaType } from '../lib/settings';
+
+interface Media { url: string; type: MediaType }
+interface LocalMedia extends Media {
+  name: string;
+  size: number | null;
+  mimeType: string;
+  path?: string;
+  browserFile?: boolean;
+}
+
+const mimeTypes: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo'
+};
+const extensions = Object.keys(mimeTypes);
+const acceptedExtensions = extensions.map(ext => '.' + ext).join(',');
+function mimeFor(name: string) {
+  const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();
+  return extension && Object.hasOwn(mimeTypes, extension) ? mimeTypes[extension] : undefined;
+}
+const enabled = ref(false);
+const hydrated = ref(false);
+const opacity = ref(0.3);
+const urlInput = ref('');
+const current = shallowRef<Media>();
+const preview = shallowRef<Media>();
+const pending = shallowRef<LocalMedia>();
+const appliedLocal = shallowRef<LocalMedia>();
+const restored = shallowRef<{ name: string; key: TranslationKey }>();
+const applying = ref(false);
+const fileInput = ref<HTMLInputElement>();
+const backgroundVideo = ref<HTMLVideoElement>();
+let selectionVersion = 0;
+let previewTimer: number | undefined;
+let unresolvedLocal: BackgroundSettings | undefined;
+
+function persist(kind?: 'automatic' | 'background-preferences') {
+  if (!hydrated.value) return;
+  const local = appliedLocal.value;
+  if (kind === 'background-preferences' && settings['custom-background']) {
+    return saveSetting('custom-background', {
+      ...settings['custom-background'], enabled: enabled.value, opacity: opacity.value
+    }, kind);
+  }
+  if (unresolvedLocal) {
+    return saveSetting('custom-background', { ...unresolvedLocal, enabled: enabled.value, opacity: opacity.value }, kind);
+  }
+  const state: BackgroundSettings = {
+    enabled: enabled.value, opacity: opacity.value, type: local?.browserFile ? null : current.value?.type ?? null,
+    url: local ? null : current.value?.url ?? null,
+    isLocalFile: !!local?.path, filePath: local?.path ?? null,
+    fileName: local?.name ?? null, fileSize: local?.size ?? null, fileType: local?.mimeType ?? null
+  };
+  return saveSetting('custom-background', state, kind);
+}
+
+function discardSelection() {
+  selectionVersion++;
+  applying.value = false;
+  window.clearTimeout(previewTimer);
+  if (pending.value?.browserFile && pending.value.url !== current.value?.url) URL.revokeObjectURL(pending.value.url);
+  pending.value = undefined;
+  preview.value = undefined;
+}
+
+function changeMedia(media?: Media, local?: LocalMedia) {
+  if (appliedLocal.value?.browserFile && current.value?.url !== media?.url) {
+    URL.revokeObjectURL(appliedLocal.value.url);
+  }
+  current.value = media;
+  appliedLocal.value = local;
+  unresolvedLocal = undefined;
+  restored.value = undefined;
+}
+
+function inputMedia(): Media | undefined {
+  const url = parseBackgroundUrl(urlInput.value.trim());
+  if (!url) return;
+  const mime = mimeFor(url.pathname.split('/').pop() ?? '');
+  if (!mime) return;
+  return { url: url.href, type: mime.startsWith('video/') ? 'video' : 'image' };
+}
+
+function previewInput() {
+  if (!pending.value) preview.value = inputMedia();
+}
+
+function schedulePreview() {
+  if (!hydrated.value) return;
+  discardSelection();
+  restored.value = undefined;
+  if (fileInput.value) fileInput.value.value = '';
+  previewTimer = window.setTimeout(previewInput, 500);
+}
+
+function endPreview() {
+  window.clearTimeout(previewTimer);
+  if (!pending.value) preview.value = undefined;
+}
+
+function preload(media: Media) {
+  return new Promise<void>((resolve, reject) => {
+    if (media.type === 'image') {
+      const image = new Image();
+      image.onload = () => resolve();
+      image.onerror = reject;
+      image.src = media.url;
+    } else {
+      const video = document.createElement('video');
+      function finish(error?: Event | string) {
+        video.onloadeddata = video.onerror = null;
+        video.removeAttribute('src');
+        video.load();
+        if (error) reject(error);
+        else resolve();
+      }
+      video.onloadeddata = () => finish();
+      video.onerror = error => finish(error);
+      video.preload = 'auto';
+      video.src = media.url;
+    }
+  });
+}
+
+async function applyUrl() {
+  if (!hydrated.value || !urlInput.value.trim()) return;
+  const media = inputMedia();
+  if (!media) return notify(t('background.invalid_url'));
+  discardSelection();
+  const version = selectionVersion;
+  try {
+    await preload(media);
+    if (version !== selectionVersion) return;
+    changeMedia(media);
+    await persist();
+  } catch {
+    if (version === selectionVersion) await notify(t('background.load_failed'));
+  }
+}
+
+async function chooseLocalFile() {
+  if (!hydrated.value) return;
+  const request = ++selectionVersion;
+  if (!isDesktop()) {
+    fileInput.value?.click();
+    return;
+  }
+  try {
+    const file = await call('select_background_file');
+    if (!file || request !== selectionVersion) return;
+    const mimeType = mimeFor(file.fileName);
+    if (!mimeType) return notify(t('background.invalid_file_type'));
+    discardSelection();
+    const type = mimeType.startsWith('video/') ? 'video' : 'image';
+    pending.value = {
+      url: convertFileSrc(file.filePath), type, mimeType,
+      path: file.filePath, size: file.fileSize, name: file.fileName
+    };
+    preview.value = pending.value;
+  } catch (error) {
+    if (request === selectionVersion) {
+      void notify(t('messages.select_file_error', { error: String(error) }));
+    }
+  }
+}
+
+function selectBrowserFile() {
+  if (!hydrated.value) return;
+  const file = fileInput.value?.files?.[0];
+  if (!file) return;
+  fileInput.value!.value = '';
+  const mimeType = mimeFor(file.name);
+  if (!mimeType) {
+    void notify(t('background.invalid_file_type'));
+    return;
+  }
+  discardSelection();
+  pending.value = {
+    url: URL.createObjectURL(file), type: mimeType.startsWith('video/') ? 'video' : 'image',
+    mimeType, name: file.name, size: file.size, browserFile: true
+  };
+  preview.value = pending.value;
+}
+
+async function applyLocal() {
+  const item = pending.value;
+  if (!item || applying.value) return;
+  applying.value = true;
+  try {
+    changeMedia(item, item);
+    preview.value = undefined;
+    urlInput.value = '';
+    enabled.value = true;
+    await persist();
+  } catch (error) {
+    if (pending.value === item) void notify(String(error));
+  } finally {
+    if (pending.value === item || pending.value === appliedLocal.value) applying.value = false;
+  }
+}
+
+async function clear() {
+  if (!hydrated.value) return;
+  discardSelection();
+  changeMedia();
+  urlInput.value = '';
+  if (fileInput.value) fileInput.value.value = '';
+  await persist();
+}
+
+watch(backgroundVideo, (video, _, onCleanup) => {
+  if (video) onCleanup(keepBackgroundVideoPlaying(video, () => opacity.value));
+}, { flush: 'post' });
+
+async function hydrateBackground() {
+  const version = selectionVersion;
+  const saved = settings['custom-background'];
+  enabled.value = saved?.enabled ?? false;
+  opacity.value = saved?.opacity ?? 0.3;
+  if (hydrated.value && version !== 0) return;
+  changeMedia();
+  unresolvedLocal = saved?.isLocalFile ? saved : undefined;
+  hydrated.value = true;
+  if (!saved) return;
+  if (saved.url && saved.type && !saved.isLocalFile) {
+    urlInput.value = saved.url;
+    current.value = { url: saved.url, type: saved.type };
+  }
+  if (!saved.isLocalFile) return;
+  if (!saved.fileName) return;
+  const { fileName: name, fileSize: size, fileType, type } = saved;
+  const path = isDesktop() && type && saved.filePath ? await call('resolve_background_file', {
+    filePath: saved.filePath, fileName: name, fileSize: size ?? null
+  }).catch(() => null) : null;
+  if (version !== selectionVersion || unresolvedLocal !== saved) return;
+  if (path && type) {
+    const media = { url: convertFileSrc(path), type, name, size, path, mimeType: fileType ?? mimeFor(name) ?? '' };
+    changeMedia(media, media);
+    if (path !== saved.filePath) void persist('automatic');
+  }
+  restored.value = { name, key: path ? 'background.auto_restored' : 'background.file_missing' };
+}
+
+watch(settingsRecovered, () => { void hydrateBackground(); });
+onMounted(async () => {
+  const version = selectionVersion;
+  await initializeSettings();
+  if (version === selectionVersion) await hydrateBackground();
+});
+
+onUnmounted(() => {
+  discardSelection();
+  changeMedia();
+});
+</script>

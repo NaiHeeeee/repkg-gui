@@ -1,16 +1,21 @@
 {
   "title": {
-    "main": "RePKG GUI - 壁紙引擎包提取工具"
+    "main": "RePKG GUI - Wallpaper Engine 資源提取工具"
+  },
+  "window": {
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "還原視窗",
+    "close": "關閉"
   },
   "extract": {
-    "local_wallpapers": "本地壁紙",
+    "local_wallpapers": "本機桌布",
     "manual_extract": "手動提取",
     "select_output": "提取到",
-    "extract_btn": "開始提取",
     "drag_drop": "將 .pkg 檔案拖曳到這裡，或點擊選擇",
-    "load_failed": "加載失敗",
-    "no_wallpapers": "未找到壁纸",
-    "ensure_path": "請確保Steam創意工坊路徑存在且包含壁紙文件"
+    "load_failed": "載入失敗",
+    "no_wallpapers": "找不到桌布",
+    "ensure_path": "請確認 Steam 工作坊路徑存在且包含桌布檔案。"
   },
   "wallpapers": {
     "first": "首頁",
@@ -19,17 +24,17 @@
     "next": "下一頁",
     "page": "第 {page} / {pages} 頁",
     "no_matches": "沒有符合條件的桌布",
-    "workshop_id": "創意工坊 ID",
+    "workshop_id": "工作坊 ID",
     "close_details": "關閉桌布詳情",
     "id_copied": "已複製 ID",
-    "id_copy_failed": "複製 ID 失敗"
+    "id_copy_failed": "複製 ID 失敗",
+    "untitled": "桌布 {id}"
   },
   "settings": {
     "title": "設定",
     "appearance": "外觀",
     "theme": "主題",
     "language": "語言",
-    "select_language": "選擇語言",
     "light": "淺色",
     "dark": "深色",
     "system": "跟隨系統",
@@ -37,18 +42,18 @@
     "extract_settings": "提取設定",
     "create_folder_per_wallpaper": "依桌布建立資料夾",
     "create_folder_per_wallpaper_desc": "本機桌布沿用原資料夾名稱，手動提取使用 .pkg 檔名（不含副檔名）。",
-    "overwrite_existing": "覆寫同名檔案",
-    "open_after_extract": "提取後開啟資料夾",
-    "open_after_extract_desc": "提取成功後，在檔案總管中顯示輸出位置。",
-    "open_after_import": "匯入後開啟資料夾",
-    "open_after_import_desc": "匯入桌布編輯器後，在檔案總管中開啟專案資料夾。",
     "image_only": "只提取圖片和影片",
     "image_only_desc": "只輸出圖片和影片。啟用「保留 .tex 檔案」時也會保留材質檔案。",
     "no_convert": "保留 .tex 檔案",
     "no_convert_desc": "保留原始材質格式，略過圖片轉換。",
     "flatten_structure": "不保留子資料夾",
     "flatten_structure_desc": "將提取的檔案直接放入輸出資料夾。",
+    "overwrite_existing": "覆寫同名檔案",
     "overwrite_existing_desc": "以提取的檔案取代輸出資料夾中的同名檔案。",
+    "open_after_extract": "提取後開啟資料夾",
+    "open_after_extract_desc": "提取成功後，在檔案總管中顯示輸出位置。",
+    "open_after_import": "匯入後開啟資料夾",
+    "open_after_import_desc": "匯入桌布編輯器後，在檔案總管中開啟專案資料夾。",
     "glass_effect": "毛玻璃效果",
     "glass_effect_desc": "為介面面板加上半透明模糊效果。"
   },
@@ -56,8 +61,8 @@
     "check_updates": "檢查更新",
     "checking_updates": "正在檢查更新…",
     "update_available": "有新版本 {latest}。目前版本為 {current}。",
-    "no_update": "目前沒有可用的更新。已安裝版本為 {current}。",
-    "update_failed": "無法檢查更新。請前往發行頁面查看最新版本。",
+    "no_update": "目前沒有可用的更新。目前版本為 {current}。",
+    "update_failed": "檢查更新失敗。請前往發行頁面查看最新版本。",
     "view_release": "查看發行頁面",
     "release_open_failed": "無法開啟發行頁面，請再試一次。",
     "title": "關於",
@@ -66,47 +71,46 @@
   "messages": {
     "extract_result": "提取結果",
     "notification_title": "提示",
-    "extracting": "提取中...",
-    "importing": "導入中...",
-    "extract_success": "提取完成!",
-    "extract_failed": "提取失敗: ",
+    "extracting": "提取中…",
+    "importing": "匯入中…",
+    "extract_success": "提取完成。",
+    "extract_failed": "提取失敗：{error}",
     "settings_load_failed": "無法讀取設定。這次將使用預設值。",
     "settings_save_failed": "無法儲存設定。重新啟動後可能恢復為舊值。",
-    "set_extract_path_first": "請先設置提取路徑",
+    "set_extract_path_first": "請先設定輸出資料夾路徑。",
     "enter_valid_path": "請輸入 Steam 工作坊路徑。",
-    "enter_extract_path": "請輸入提取路徑",
-    "select_pkg_files": "請先選擇要提取的 .pkg 文件",
-    "select_folder_error": "選擇文件夾失敗: ",
-    "open_folder_error": "打開文件夾失敗: ",
-    "select_file_error": "選擇文件失敗: ",
+    "enter_extract_path": "請輸入輸出資料夾路徑",
+    "select_pkg_files": "請先選擇要提取的 .pkg 檔案。",
+    "select_folder_error": "選擇資料夾失敗：{error}",
+    "open_folder_error": "開啟資料夾失敗：{error}",
+    "select_file_error": "選擇檔案失敗：{error}",
     "path_saved": "已儲存工作坊路徑。",
-    "path_restored": "已還原預設的工作坊路徑。",
-    "no_wallpaper_selected": "未選擇壁紙",
-    "cannot_get_info": "無法獲取壁紙信息或提取路徑",
-    "empty_path": "壁紙路徑或提取路徑為空",
-    "extract_complete": "提取完成！成功: {success} 個，失敗: {error} 個",
-    "import_success": "導入成功",
-    "import_failed": "導入失敗",
-    "steam_not_found": "無法找到Steam或Wallpaper Engine安裝路徑，請確保已安裝Wallpaper Engine",
-    "wallpaper_editor_not_loaded": "壁紙編輯器導入功能未加載",
-    "desktop_only": "此功能僅在桌面應用中可用",
-    "no_workshop_url": "該壁紙沒有創意工坊連結",
-    "read_project_failed": "讀取項目資訊失敗："
+    "path_restored": "已還原預設工作坊路徑。",
+    "no_wallpaper_selected": "尚未選擇桌布。",
+    "empty_path": "桌布路徑或輸出路徑為空。",
+    "extract_complete": "提取完成：成功 {success} 個，失敗 {error} 個。",
+    "import_success": "匯入成功",
+    "import_failed": "匯入失敗",
+    "steam_not_found": "找不到 Steam 或 Wallpaper Engine 安裝路徑，請確認已安裝 Wallpaper Engine。",
+    "desktop_only": "此功能僅在桌面應用程式中可用。",
+    "no_workshop_url": "此桌布沒有工作坊連結。",
+    "open_workshop_failed": "無法開啟工作坊頁面：{error}"
   },
   "buttons": {
+    "remove_file": "移除檔案",
     "confirm": "確定",
     "change": "更改",
-    "restore_default": "恢復默認",
+    "restore_default": "還原預設",
     "save": "儲存",
     "browse": "瀏覽",
     "sort_by_name": "名稱",
     "sort_by_date": "日期",
     "extract_start": "開始提取",
-    "open_in_workshop": "在創意工坊中打開",
-    "open_wallpaper_folder": "打開壁紙所在文件夾",
-    "open_extract_folder": "打開提取文件夾",
-    "import_wallpaper_editor": "導入壁紙編輯器",
-    "reload": "重新加載"
+    "open_in_workshop": "在工作坊中開啟",
+    "open_wallpaper_folder": "開啟桌布資料夾",
+    "open_extract_folder": "開啟提取資料夾",
+    "import_wallpaper_editor": "匯入桌布編輯器",
+    "reload": "重新載入"
   },
   "nav": {
     "home": "首頁",
@@ -116,7 +120,6 @@
   "workshop": {
     "title": "Steam 工作坊",
     "custom_path": "桌布資料夾",
-    "current_path": "當前路徑: {path}",
     "hint": "可輸入 Steam 遊戲庫資料夾，或直接輸入 steamapps/workshop/content/431960 的完整路徑。",
     "placeholder": "例如 D:/SteamLibrary"
   },
@@ -127,11 +130,10 @@
     "local_file": "本機檔案",
     "browse": "選擇檔案",
     "no_file_selected": "尚未選擇檔案",
-    "file_too_large": "請選擇不超過 1 GiB 的檔案。",
     "invalid_file_type": "不支援此檔案格式。請選擇下方列出的圖片或影片格式。",
     "large_file_warning": "較大的背景檔案可能降低介面流暢度。",
     "supported_formats": "圖片：JPG、PNG、GIF、WebP。影片：MP4、WebM、MOV、AVI。",
-    "previous_file": "上次使用的檔案：",
+    "previous_file": "上次使用的檔案：{name}",
     "file_missing": "找不到已儲存的背景，請重新選擇檔案。",
     "auto_restored": "已還原上次使用的背景。",
     "apply": "套用",
@@ -144,12 +146,12 @@
     "load_failed": "無法載入背景。請確認連結能直接開啟圖片或影片。"
   },
   "content_rating": {
-    "label": "內容評級",
+    "label": "內容分級",
     "everyone": "大眾",
-    "mature": "成人",
-    "questionable": "家長指導級"
+    "questionable": "家長指導",
+    "mature": "成人"
   },
   "search": {
-    "placeholder": "搜索壁紙名稱或ID"
+    "placeholder": "搜尋桌布名稱或 ID"
   }
 }

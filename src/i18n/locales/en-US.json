@@ -1,16 +1,21 @@
 {
   "title": {
-    "main": "RePKG GUI - Wallpaper Engine Package Extractor"
+    "main": "RePKG GUI - Wallpaper Engine Asset Extractor"
+  },
+  "window": {
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "close": "Close"
   },
   "extract": {
-    "local_wallpapers": "Local Wallpapers",
-    "manual_extract": "Manual Extraction",
+    "local_wallpapers": "Local wallpapers",
+    "manual_extract": "Manual extraction",
     "select_output": "Extract to",
-    "extract_btn": "Start Extract",
-    "drag_drop": "Drop .pkg files here or click to browse",
-    "load_failed": "Loading failed",
+    "drag_drop": "Drop .pkg files here, or click to select",
+    "load_failed": "Failed to load",
     "no_wallpapers": "No wallpapers found",
-    "ensure_path": "Please ensure Steam Workshop path exists and contains wallpaper files"
+    "ensure_path": "Make sure the Steam Workshop folder exists and contains wallpapers."
   },
   "wallpapers": {
     "first": "First page",
@@ -22,14 +27,14 @@
     "workshop_id": "Workshop ID",
     "close_details": "Close wallpaper details",
     "id_copied": "ID copied",
-    "id_copy_failed": "Could not copy ID"
+    "id_copy_failed": "Could not copy ID",
+    "untitled": "Wallpaper {id}"
   },
   "settings": {
     "title": "Settings",
     "appearance": "Appearance",
     "theme": "Theme",
     "language": "Language",
-    "select_language": "Choose language",
     "light": "Light",
     "dark": "Dark",
     "system": "System",
@@ -66,57 +71,55 @@
   "messages": {
     "extract_result": "Extraction result",
     "notification_title": "Notice",
-    "extracting": "Extracting...",
-    "importing": "Importing...",
-    "extract_success": "Extraction completed!",
-    "extract_failed": "Extraction failed: ",
+    "extracting": "Extracting…",
+    "importing": "Importing…",
+    "extract_success": "Extraction completed.",
+    "extract_failed": "Extraction failed: {error}",
     "settings_load_failed": "Could not load settings. Using defaults for this session.",
     "settings_save_failed": "Could not save settings. Your changes may be lost when you restart.",
-    "set_extract_path_first": "Please set extraction path first",
+    "set_extract_path_first": "Set an output folder first.",
     "enter_valid_path": "Enter a Steam Workshop path.",
-    "enter_extract_path": "Please enter extraction path",
-    "select_pkg_files": "Please select .pkg files first",
-    "select_folder_error": "Failed to select folder: ",
-    "open_folder_error": "Failed to open folder: ",
-    "select_file_error": "Failed to select file: ",
+    "enter_extract_path": "Enter output folder path",
+    "select_pkg_files": "Select at least one .pkg file first.",
+    "select_folder_error": "Failed to select folder: {error}",
+    "open_folder_error": "Failed to open folder: {error}",
+    "select_file_error": "Failed to select file: {error}",
     "path_saved": "Workshop path saved.",
     "path_restored": "Default Workshop path restored.",
-    "no_wallpaper_selected": "No wallpaper selected",
-    "cannot_get_info": "Cannot get wallpaper info or extraction path",
-    "empty_path": "Wallpaper path or extraction path is empty",
-    "extract_complete": "Extraction completed! Success: {success} files, Failed: {error} files",
-    "import_success": "Import successful",
+    "no_wallpaper_selected": "No wallpaper selected.",
+    "empty_path": "Wallpaper path or output path is empty.",
+    "extract_complete": "Extraction completed. Succeeded: {success}, Failed: {error}.",
+    "import_success": "Import completed",
     "import_failed": "Import failed",
-    "steam_not_found": "Cannot find Steam or Wallpaper Engine installation path, please ensure Wallpaper Engine is installed",
-    "wallpaper_editor_not_loaded": "Wallpaper Editor import function not loaded",
-    "desktop_only": "This feature is only available in the desktop application",
-    "no_workshop_url": "This wallpaper does not have a Workshop link",
-    "read_project_failed": "Failed to read project info: "
+    "steam_not_found": "Could not find Steam or Wallpaper Engine. Make sure Wallpaper Engine is installed.",
+    "desktop_only": "This feature is only available in the desktop app.",
+    "no_workshop_url": "This wallpaper has no Workshop link.",
+    "open_workshop_failed": "Could not open the Workshop page: {error}"
   },
   "buttons": {
+    "remove_file": "Remove file",
     "confirm": "OK",
     "change": "Change",
-    "restore_default": "Restore Default",
+    "restore_default": "Restore default",
     "save": "Save",
     "browse": "Browse",
     "sort_by_name": "Name",
     "sort_by_date": "Date",
-    "extract_start": "Start Extract",
+    "extract_start": "Start extraction",
     "open_in_workshop": "Open in Workshop",
-    "open_wallpaper_folder": "Open Wallpaper Folder",
-    "open_extract_folder": "Open Extract Folder",
-    "import_wallpaper_editor": "Import Wallpaper Editor",
+    "open_wallpaper_folder": "Open wallpaper folder",
+    "open_extract_folder": "Open output folder",
+    "import_wallpaper_editor": "Import to Wallpaper Editor",
     "reload": "Reload"
   },
   "nav": {
     "home": "Home",
-    "manual": "Manual Extract",
+    "manual": "Manual extraction",
     "settings": "Settings"
   },
   "workshop": {
     "title": "Steam Workshop",
     "custom_path": "Wallpaper folder",
-    "current_path": "Current path: {path}",
     "hint": "Enter your Steam library folder or the full path to steamapps/workshop/content/431960.",
     "placeholder": "Example: D:/SteamLibrary"
   },
@@ -127,11 +130,10 @@
     "local_file": "Local file",
     "browse": "Choose file",
     "no_file_selected": "No file selected",
-    "file_too_large": "Choose a file no larger than 1 GiB.",
     "invalid_file_type": "This file type isn't supported. Choose one of the image or video formats listed below.",
     "large_file_warning": "Large background files can slow down the interface.",
     "supported_formats": "Images: JPG, PNG, GIF, WebP. Videos: MP4, WebM, MOV, AVI.",
-    "previous_file": "Last used file:",
+    "previous_file": "Last used file: {name}",
     "file_missing": "Couldn't find the saved background. Choose a file again.",
     "auto_restored": "Restored your last background.",
     "apply": "Apply",
@@ -144,10 +146,10 @@
     "load_failed": "Couldn't load the background. Make sure the URL opens the image or video directly."
   },
   "content_rating": {
-    "label": "Content Rating",
+    "label": "Content rating",
     "everyone": "Everyone",
-    "mature": "Mature",
-    "questionable": "Parental Guidance"
+    "questionable": "Questionable",
+    "mature": "Mature"
   },
   "search": {
     "placeholder": "Search wallpaper name or ID"

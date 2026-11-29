@@ -1,8 +1,8 @@
 <h1><img src="./assets/readme/hero-motion.gif" width="100%" alt="RePKG-GUI · Wallpaper Engine scene wallpaper extraction"></h1>
 
-Browse your Steam Workshop wallpapers, batch-extract scene `.pkg` files, or import a scene into the Wallpaper Engine editor on Windows.
+Browse your Steam Workshop wallpapers, batch-extract scene `.pkg` assets, or import a scene into the Wallpaper Engine editor on Windows.
 
-**[Download for Windows](https://github.com/NaiHeeeee/repkg-gui/releases)** · [Quick start](#quick-start) · [简体中文](./README.md)
+**[Download for Windows](https://github.com/NaiHeeeee/repkg-gui/releases)** · [Quick start](#quick-start) · [Features](#features) · [简体中文](./README.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/library-dark-en.webp">
@@ -11,22 +11,22 @@ Browse your Steam Workshop wallpapers, batch-extract scene `.pkg` files, or impo
 
 ## Quick start
 
-1. Download the Windows x64 `.exe` installer from [GitHub Releases](https://github.com/NaiHeeeee/repkg-gui/releases) and launch the app.
-2. Pick a downloaded scene under **Local Wallpapers**. If the list is empty, check the Steam Workshop path in Settings (`steamapps/workshop/content/431960` under your Steam library).
-3. Open the wallpaper details and start extraction, or import the scene into the Wallpaper Engine editor to keep editing.
+1. Download the Windows x64 installer (`.exe`) from [GitHub Releases](https://github.com/NaiHeeeee/repkg-gui/releases) and launch the app.
+2. Pick a downloaded scene under **Local wallpapers**. If the list is empty, open **Settings → Steam Workshop** and enter your Steam library folder or the full path to `steamapps/workshop/content/431960`.
+3. Click a card to open its details (or right-click for quick actions), then choose **Start extraction** to export assets or **Import to Wallpaper Editor** to continue editing.
 
-If you already have `.pkg` files, open **Manual Extract**. Select one or more files, choose the destination, and start extraction. You can open the output folder when it finishes.
+If you already have `.pkg` files on disk, switch to **Manual extraction**, drop or select one or more `.pkg` files, confirm the output folder, and click **Start extraction**. Click **Open output folder** once finished to inspect the extracted files.
 
-## Features and settings
+## Features
 
-- **Browse local wallpapers** · Scan your Workshop folder, search by title or ID, and view thumbnails and details.
-- **Control extraction** · Extract images only, keep the original `.tex` files, or choose how to group outputs and handle files with the same name.
-- **Customize the interface** · Choose a light, dark, or system theme. The app supports English, Simplified Chinese, Traditional Chinese, and Japanese, with a customizable background and opacity.
+- **Browse & filter your library**: Automatically scans your Steam Workshop directory, with search by title or Workshop ID, content-rating filters, sorting by name or date, pagination, and one-click Workshop ID copy in the details drawer.
+- **Fine-grained extraction options**: Toggle **Extract images and videos only**, **Keep `.tex` files**, **Remove subfolders from output**, **Create a folder for each wallpaper**, **Overwrite files with the same name**, and automatic folder reveal after extraction or import.
+- **Adaptive appearance & localization**: Includes warm light, dark, and system-following themes; detects your system language automatically with support for English, 简体中文, 繁體中文, and 日本語; plus optional custom image/video backgrounds, opacity slider, frosted glass effect, and built-in update checks.
 
 <details>
 <summary>Run from source</summary>
 
-On Windows, install Rust stable, Node.js 22+, pnpm, and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows).
+On Windows, install Rust stable, Node.js 22.12+, pnpm, and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows).
 
 ```sh
 git clone https://github.com/NaiHeeeee/repkg-gui.git
@@ -35,7 +35,9 @@ pnpm install
 pnpm tauri dev --config src-tauri/tauri-dev.conf.json
 ```
 
-Use `pnpm run tauri:build` to build an installer or `pnpm run cmd` to open the development command menu.
+The frontend is built with Vue 3, TypeScript, Tailwind CSS, and Vite. Run `pnpm dev` for a browser preview, or `pnpm run build:frontend` to run typechecking and generate `dist`.
+
+Use `pnpm run tauri:build` to bundle an installer, or `pnpm run cmd` to open the development command menu.
 
 </details>
 

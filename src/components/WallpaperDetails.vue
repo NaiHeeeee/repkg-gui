@@ -1,0 +1,188 @@
+<template>
+  <div id="details-backdrop" :class="{ open: drawerOpen }" class="fixed inset-0 top-8 z-10" aria-hidden="true"
+      @click="closeDetails"></div>
+  <div id="details-drawer" ref="drawer" :class="{ open: drawerOpen }" :inert="!drawerOpen" class="fixed z-20 rounded-lg shadow-2xl p-5 settings-glass"
+      role="dialog" aria-modal="true" aria-labelledby="details-name">
+      <button id="close-details-drawer" ref="closeButton" type="button" @click="closeDetails"
+          class="absolute top-3 right-3 grid h-9 w-9 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]"
+          :title="t('wallpapers.close_details')">
+          <span class="sr-only">{{ t('wallpapers.close_details') }}</span>
+          <svg aria-hidden="true" class="w-4 h-4" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="m6 6 12 12M18 6 6 18"/>
+          </svg>
+      </button>
+      <div class="flex items-start gap-4 mb-4">
+          <video v-if="preview?.video" ref="previewVideo" id="details-video" :src="preview.url" class="w-24 h-24 shrink-0 object-cover rounded-xl" muted loop playsinline />
+          <img v-else-if="preview" id="details-img" :src="preview.url" alt=""
+              class="w-24 h-24 shrink-0 object-cover rounded-xl bg-[var(--bg-tertiary)]">
+          <div v-else aria-hidden="true" class="w-24 h-24 shrink-0 rounded-xl bg-[var(--bg-tertiary)]"></div>
+          <div class="min-w-0 flex-1">
+              <h3 id="details-name" class="text-lg font-semibold leading-snug break-words pr-8 mb-2">{{ selected?.name }}</h3>
+              <button id="copy-workshop-id" :disabled="!selected?.workshopId" @click="copyId" type="button"
+                  class="flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 rounded-lg text-sm">
+                  <span >{{ t('wallpapers.workshop_id') }}</span>
+                  <span id="details-workshop-id" class="font-mono text-[var(--text-primary)]">{{ selected?.workshopId || '—' }}</span>
+                  <svg aria-hidden="true" class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none"
+                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="8" y="8" width="13" height="13" rx="2"/>
+                      <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>
+                  </svg>
+              </button>
+              <p id="details-copy-status" :data-error="copyStatus === 'failed' ? '' : undefined" class="text-xs min-h-4 mt-1" role="status">{{ copyStatus ? t(copyStatus === 'failed' ? 'wallpapers.id_copy_failed' : 'wallpapers.id_copied') : '' }}</p>
+              <div id="details-contentrating" :hidden="!ratingText"
+                  class="text-xs text-[var(--text-secondary)] settings-glass rounded-xl px-2 py-0.5 inline-block">{{ ratingText }}
+              </div>
+          </div>
+      </div>
+      <div class="grid gap-2">
+          <div class="p-4 settings-glass rounded-lg border border-[var(--border-color)]">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <p class="font-medium">{{ t('extract.select_output') }}</p>
+                  <div class="flex gap-2">
+                      <button id="change-extract-path" @click="chooseExtractPath('extract-path')"
+                          class="px-3 py-1 text-sm glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+                          >{{ t('buttons.change') }}</button>
+                      <button id="restore-default-extract-path" @click="restoreExtractPaths(['extract-path'])"
+                          class="px-3 py-1 text-sm glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+                          >{{ t('buttons.restore_default') }}</button>
+                  </div>
+              </div>
+              <input type="text" id="extract-path" :value="settings['extract-path']" @input="saveSetting('extract-path', ($event.target as HTMLInputElement).value)"
+                  class="w-full p-2 rounded-md glass-effect border border-[var(--border-color)] text-sm"
+                  :placeholder="t('messages.enter_extract_path')">
+          </div>
+          <button id="open-folder-btn" @click="openFolder(selected?.path)"
+              class="w-full py-3 bg-[var(--bg-secondary)] text-[var(--text-primary)] rounded-lg font-semibold hover:bg-[var(--bg-tertiary)] transition-colors"
+              >{{ t('buttons.open_wallpaper_folder') }}</button>
+          <button id="extract-btn" :disabled="extracting" @click="selected && extractWallpaper(selected)" class="w-full py-3 rounded-lg btn-blue"
+              >{{ t(extracting ? 'messages.extracting' : 'buttons.extract_start') }}</button>
+          <button id="open-extract-folder-btn" @click="openExtractPath(settings['extract-path'])" class="w-full py-3 rounded-lg btn-green"
+              >{{ t('buttons.open_extract_folder') }}</button>
+          <button id="import-wallpaper-editor-btn" :disabled="importing" @click="selected && importWallpaper(selected)" class="w-full py-3 rounded-lg btn-purple"
+              >{{ t(importing ? 'messages.importing' : 'buttons.import_wallpaper_editor') }}</button>
+      </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { t } from '../i18n';
+import type { TranslationKey } from '../i18n';
+import { drawerOpen, detailsAnchor, closeDetails, selected } from '../lib/details';
+import { chooseExtractPath, restoreExtractPaths, extractWallpaper, extracting, importWallpaper, importing, openExtractPath, openFolder } from '../lib/extraction';
+import { saveSetting, settings } from '../lib/settings';
+import { loadWallpaperPreview } from '../lib/workshop';
+
+const drawer = ref<HTMLElement>();
+const closeButton = ref<HTMLButtonElement>();
+const previewVideo = ref<HTMLVideoElement>();
+const preview = shallowRef<Awaited<ReturnType<typeof loadWallpaperPreview>>>();
+let previewWallpaper: typeof selected.value;
+
+watch(() => drawerOpen.value ? selected.value : undefined, async (wallpaper, _, onCleanup) => {
+  if (!wallpaper || wallpaper === previewWallpaper) return;
+  previewWallpaper = undefined;
+  preview.value = undefined;
+  let cancelled = false;
+  onCleanup(() => { cancelled = true; });
+  const media = await loadWallpaperPreview(wallpaper);
+  if (!cancelled) {
+    previewWallpaper = wallpaper;
+    preview.value = media;
+  }
+});
+
+watch([drawerOpen, previewVideo], ([open, video]) => {
+  if (!video) return;
+  if (open) void video.play().catch(() => undefined);
+  else video.pause();
+}, { flush: 'post' });
+
+const copyStatus = ref<'copied' | 'failed'>();
+let copyRequest = 0;
+const ratingKeys: Record<string, TranslationKey> = {
+  everyone: 'content_rating.everyone',
+  questionable: 'content_rating.questionable',
+  mature: 'content_rating.mature'
+};
+const ratingText = computed(() => {
+  const rating = selected.value?.contentRating;
+  if (!rating) return '';
+  const key = ratingKeys[rating.toLowerCase()];
+  return key ? t(key) : rating;
+});
+
+function positionDrawer() {
+  const anchor = detailsAnchor.value;
+  const panel = drawer.value;
+  if (!drawerOpen.value || !anchor || !panel) return;
+  if (!anchor.isConnected) {
+    closeDetails();
+    return;
+  }
+  const grid = anchor.parentElement;
+  if (!grid) return;
+  const gap = 16;
+  const { clientWidth, clientHeight } = document.documentElement;
+  const titlebar = document.getElementById('titlebar');
+  const topLimit = (titlebar?.getBoundingClientRect().bottom ?? 32) + gap;
+  const bottomLimit = clientHeight - gap;
+  const rect = anchor.getBoundingClientRect();
+  const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+  const index = Array.from(grid.children).indexOf(anchor);
+  const openOnLeft = index % columns >= columns - 2;
+  const sideWidth = openOnLeft ? rect.left - 2 * gap : clientWidth - rect.right - 2 * gap;
+
+  panel.style.setProperty('--details-side-width', sideWidth + 'px');
+  panel.style.setProperty('--details-slide-x', openOnLeft ? '12px' : '-12px');
+  panel.style.maxHeight = (bottomLimit - topLimit) + 'px';
+  const { offsetWidth, offsetHeight } = panel;
+  const left = openOnLeft ? rect.left - gap - offsetWidth : rect.right + gap;
+  const anchorTop = Math.max(topLimit, rect.top);
+  const anchorBottom = Math.min(bottomLimit, rect.bottom);
+  const spaceBelow = bottomLimit - anchorTop;
+  const spaceAbove = anchorBottom - topLimit;
+  const alignBottom = offsetHeight > spaceBelow && spaceAbove > spaceBelow;
+  panel.style.maxHeight = (alignBottom ? spaceAbove : spaceBelow) + 'px';
+  panel.style.left = Math.max(gap, Math.min(left, clientWidth - gap - offsetWidth)) + 'px';
+  panel.style.top = alignBottom ? 'auto' : anchorTop + 'px';
+  panel.style.bottom = alignBottom ? (clientHeight - anchorBottom) + 'px' : 'auto';
+}
+
+async function copyId() {
+  const id = selected.value?.workshopId;
+  if (!id) return;
+  const request = ++copyRequest;
+  let outcome: typeof copyStatus.value = 'copied';
+  try {
+    await navigator.clipboard.writeText(id);
+  } catch {
+    outcome = 'failed';
+  }
+  if (request === copyRequest && drawerOpen.value) copyStatus.value = outcome;
+}
+
+function onEscape(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !document.querySelector('dialog:modal')) closeDetails();
+}
+
+watch(drawerOpen, async open => {
+  copyRequest++;
+  copyStatus.value = undefined;
+  if (!open) return;
+  await nextTick();
+  if (drawer.value) drawer.value.scrollTop = 0;
+  positionDrawer();
+  closeButton.value?.focus({ preventScroll: true });
+});
+
+onMounted(() => {
+  window.addEventListener('resize', positionDrawer);
+  document.addEventListener('keydown', onEscape);
+});
+onUnmounted(() => {
+  window.removeEventListener('resize', positionDrawer);
+  document.removeEventListener('keydown', onEscape);
+});
+</script>

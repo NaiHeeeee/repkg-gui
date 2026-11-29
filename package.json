@@ -8,27 +8,28 @@
     "remove-console": "node scripts/remove-console.js",
     "version:manage": "node scripts/version-manager.js",
     "version:build": "node scripts/version-manager.js --build",
-    "build:frontend": "gulp buildIncremental",
-    "build:frontend:full": "gulp build",
+    "build:frontend": "pnpm run typecheck && vite build",
+    "build:frontend:full": "pnpm run build:frontend",
     "tauri:build": "pnpm run build:frontend && tauri build --config src-tauri/tauri.conf.json",
     "tauri:build:version": "pnpm run build:frontend && node scripts/build-with-version.js",
     "find-unused-i18n": "node scripts/find-unused-i18n.js",
     "cmd": "node scripts/command-manager.js",
-    "gulp:dev": "gulp dev"
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2",
-    "del": "^8.0.0",
-    "gulp": "^5.0.1",
-    "gulp-changed": "^5.0.2",
-    "gulp-clean-css": "^4.3.0",
-    "gulp-htmlmin": "^5.0.1",
-    "gulp-imagemin": "^9.1.0",
-    "gulp-newer": "^1.4.0",
-    "gulp-terser": "^2.1.0"
+    "@vitejs/plugin-vue": "^6.0.11",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8",
+    "vue-tsc": "^3.3.14"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.8.0",
     "@tauri-apps/plugin-shell": "^2.3.0",
-    "@tauri-apps/plugin-upload": "~2"
+    "@tauri-apps/plugin-upload": "~2",
+    "vue": "^3.5.46"
   }
 }

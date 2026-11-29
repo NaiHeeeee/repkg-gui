@@ -149,8 +149,8 @@ function findUsedKeysInFile(filePath) {
     },
     {
       name: 'dynamic_usage',
-      pattern: /['"`]([a-zA-Z0-9_.-]+)['"`]\s*:\s*[^,]*i18n/g,
-      description: '动态键值使用'
+      pattern: /['"`]([a-z][a-z_]*(?:\.[a-z][a-z_]*)+)['"`]/g,
+      description: '变量与条件表达式使用的翻译键'
     }
   ];
 

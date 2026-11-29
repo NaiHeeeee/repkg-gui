@@ -1,16 +1,21 @@
 {
   "title": {
-    "main": "RePKG GUI - 壁纸引擎包提取工具"
+    "main": "RePKG GUI - Wallpaper Engine 资源提取工具"
+  },
+  "window": {
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "还原窗口",
+    "close": "关闭"
   },
   "extract": {
     "local_wallpapers": "本地壁纸",
     "manual_extract": "手动提取",
     "select_output": "提取到",
-    "extract_btn": "开始提取",
     "drag_drop": "将 .pkg 文件拖到这里，或点击选择",
     "load_failed": "加载失败",
     "no_wallpapers": "未找到壁纸",
-    "ensure_path": "请确保Steam创意工坊路径存在且包含壁纸文件"
+    "ensure_path": "请确保 Steam 创意工坊路径存在且包含壁纸文件。"
   },
   "wallpapers": {
     "first": "首页",
@@ -22,14 +27,14 @@
     "workshop_id": "创意工坊 ID",
     "close_details": "关闭壁纸详情",
     "id_copied": "已复制 ID",
-    "id_copy_failed": "复制 ID 失败"
+    "id_copy_failed": "复制 ID 失败",
+    "untitled": "壁纸 {id}"
   },
   "settings": {
     "title": "设置",
     "appearance": "外观",
     "theme": "主题",
     "language": "语言",
-    "select_language": "选择语言",
     "light": "浅色",
     "dark": "深色",
     "system": "跟随系统",
@@ -37,18 +42,18 @@
     "extract_settings": "提取设置",
     "create_folder_per_wallpaper": "按壁纸创建文件夹",
     "create_folder_per_wallpaper_desc": "本地壁纸沿用原文件夹名，手动提取使用 .pkg 文件名（不含扩展名）。",
-    "overwrite_existing": "覆盖同名文件",
-    "open_after_extract": "提取后打开文件夹",
-    "open_after_extract_desc": "提取成功后，在文件资源管理器中显示输出位置。",
-    "open_after_import": "导入后打开文件夹",
-    "open_after_import_desc": "导入壁纸编辑器后，在文件资源管理器中打开项目文件夹。",
     "image_only": "仅提取图片和视频",
     "image_only_desc": "仅输出图片和视频。启用「保留 .tex 文件」时也会保留纹理文件。",
     "no_convert": "保留 .tex 文件",
     "no_convert_desc": "保留原始纹理格式，跳过图片转换。",
     "flatten_structure": "不保留子文件夹",
     "flatten_structure_desc": "将提取的文件直接放入输出文件夹。",
+    "overwrite_existing": "覆盖同名文件",
     "overwrite_existing_desc": "用提取的文件替换输出文件夹中的同名文件。",
+    "open_after_extract": "提取后打开文件夹",
+    "open_after_extract_desc": "提取成功后，在文件资源管理器中显示输出位置。",
+    "open_after_import": "导入后打开文件夹",
+    "open_after_import_desc": "导入壁纸编辑器后，在文件资源管理器中打开项目文件夹。",
     "glass_effect": "毛玻璃效果",
     "glass_effect_desc": "为界面面板添加半透明模糊效果。"
   },
@@ -66,34 +71,33 @@
   "messages": {
     "extract_result": "提取结果",
     "notification_title": "提示",
-    "extracting": "提取中...",
-    "importing": "导入中...",
-    "extract_success": "提取完成!",
-    "extract_failed": "提取失败: ",
+    "extracting": "提取中…",
+    "importing": "导入中…",
+    "extract_success": "提取完成。",
+    "extract_failed": "提取失败：{error}",
     "settings_load_failed": "无法读取设置。本次使用默认值。",
     "settings_save_failed": "无法保存设置。重启后可能恢复为旧值。",
-    "set_extract_path_first": "请先设置提取路径",
+    "set_extract_path_first": "请先设置输出文件夹路径。",
     "enter_valid_path": "请输入 Steam 创意工坊路径。",
-    "enter_extract_path": "请输入提取路径",
-    "select_pkg_files": "请先选择要提取的 .pkg 文件",
-    "select_folder_error": "选择文件夹失败: ",
-    "open_folder_error": "打开文件夹失败: ",
-    "select_file_error": "选择文件失败: ",
+    "enter_extract_path": "请输入输出文件夹路径",
+    "select_pkg_files": "请先选择要提取的 .pkg 文件。",
+    "select_folder_error": "选择文件夹失败：{error}",
+    "open_folder_error": "打开文件夹失败：{error}",
+    "select_file_error": "选择文件失败：{error}",
     "path_saved": "创意工坊路径已保存。",
     "path_restored": "已恢复默认创意工坊路径。",
-    "no_wallpaper_selected": "未选择壁纸",
-    "cannot_get_info": "无法获取壁纸信息或提取路径",
-    "empty_path": "壁纸路径或提取路径为空",
-    "extract_complete": "提取完成！成功: {success} 个，失败: {error} 个",
+    "no_wallpaper_selected": "未选择壁纸。",
+    "empty_path": "壁纸路径或输出路径为空。",
+    "extract_complete": "提取完成：成功 {success} 个，失败 {error} 个。",
     "import_success": "导入成功",
     "import_failed": "导入失败",
-    "steam_not_found": "无法找到Steam或Wallpaper Engine安装路径，请确保已安装Wallpaper Engine",
-    "wallpaper_editor_not_loaded": "壁纸编辑器导入功能未加载",
-    "desktop_only": "此功能仅在桌面应用中可用",
-    "no_workshop_url": "该壁纸没有创意工坊链接",
-    "read_project_failed": "读取项目信息失败："
+    "steam_not_found": "无法找到 Steam 或 Wallpaper Engine 安装路径，请确认已安装 Wallpaper Engine。",
+    "desktop_only": "此功能仅在桌面应用中可用。",
+    "no_workshop_url": "该壁纸没有创意工坊链接。",
+    "open_workshop_failed": "无法打开创意工坊页面：{error}"
   },
   "buttons": {
+    "remove_file": "移除文件",
     "confirm": "确定",
     "change": "更改",
     "restore_default": "恢复默认",
@@ -116,7 +120,6 @@
   "workshop": {
     "title": "Steam 创意工坊",
     "custom_path": "壁纸文件夹",
-    "current_path": "当前路径: {path}",
     "hint": "可填写 Steam 库文件夹，或直接填写 steamapps/workshop/content/431960 的完整路径。",
     "placeholder": "例如 D:/SteamLibrary"
   },
@@ -127,11 +130,10 @@
     "local_file": "本地文件",
     "browse": "选择文件",
     "no_file_selected": "未选择文件",
-    "file_too_large": "请选择不超过 1 GiB 的文件。",
     "invalid_file_type": "此文件格式不受支持。请选择下方列出的图片或视频格式。",
     "large_file_warning": "较大的背景文件可能降低界面流畅度。",
     "supported_formats": "图片：JPG、PNG、GIF、WebP。视频：MP4、WebM、MOV、AVI。",
-    "previous_file": "上次使用的文件：",
+    "previous_file": "上次使用的文件：{name}",
     "file_missing": "找不到已保存的背景，请重新选择文件。",
     "auto_restored": "已恢复上次使用的背景。",
     "apply": "应用",
@@ -146,10 +148,10 @@
   "content_rating": {
     "label": "内容评级",
     "everyone": "大众",
-    "mature": "成人",
-    "questionable": "家长指导级"
+    "questionable": "家长指导",
+    "mature": "成人"
   },
   "search": {
-    "placeholder": "搜索壁纸名称或ID"
+    "placeholder": "搜索壁纸名称或 ID"
   }
 }

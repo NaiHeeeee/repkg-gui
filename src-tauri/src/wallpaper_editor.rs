@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path};
-use std::process::Command;
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Serialize, Deserialize)]
 pub struct ImportToEditorOptions {
@@ -11,324 +10,276 @@ pub struct ImportToEditorOptions {
     pub overwrite: bool,
 }
 
-#[derive(Serialize, Deserialize)]
-pub struct SteamappsPaths {
-    pub wallpaper_engine_path: String,
-    pub projects_path: String,
-    pub myprojects_path: String,
-}
-
 #[tauri::command]
 pub async fn import_to_wallpaper_editor(options: ImportToEditorOptions) -> Result<String, String> {
-    // 获取原始壁纸文件夹路径（scene.pkg的父目录）
-    let original_folder = Path::new(&options.scene_pkg_path)
-        .parent()
-        .ok_or("无法获取原始文件夹路径")?;
-    
-    // 读取project.json获取title字段
-    let original_project_json = original_folder.join("project.json");
-    let mut folder_name = options.workshop_id.clone(); // 默认使用workshop_id
-    
-    if original_project_json.exists() {
-        let project_content = fs::read_to_string(&original_project_json)
-            .map_err(|e| format!("无法读取project.json: {}", e))?;
-        
-        let project_data: serde_json::Value = serde_json::from_str(&project_content)
-            .map_err(|e| format!("project.json格式错误: {}", e))?;
-        
-        // 获取title字段作为文件夹名
-        if let Some(title) = project_data.get("title").and_then(|t| t.as_str()) {
-            // 清理文件夹名，移除非法字符
-            let safe_title = title
-                .replace(|c: char| !c.is_alphanumeric() && c != ' ' && c != '-' && c != '_', "_")
+    let repkg = crate::repkg::get_repkg_path();
+    tauri::async_runtime::spawn_blocking(move || {
+        import_wallpaper(&options, |pkg, output| {
+            let result = crate::repkg::run_repkg_command(
+                &repkg,
+                &[
+                    "extract",
+                    "-o",
+                    &output.to_string_lossy(),
+                    "--overwrite",
+                    &pkg.to_string_lossy(),
+                ],
+            )?;
+            if result.lines().next() == Some("Input file not found") {
+                return Err("无法读取待提取文件".into());
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn import_wallpaper(
+    options: &ImportToEditorOptions,
+    extract: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Result<String, String> {
+    let source = Path::new(&options.scene_pkg_path);
+    let original = source.parent().ok_or("无法获取原始文件夹路径")?;
+    let mut project = match fs::read_to_string(original.join("project.json")) {
+        Ok(contents) => Some(
+            serde_json::from_str::<serde_json::Value>(&contents)
+                .map_err(|error| format!("project.json格式错误: {error}"))?,
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("无法读取project.json: {error}")),
+    };
+    let title = project
+        .as_ref()
+        .and_then(|data| data.get("title"))
+        .and_then(|title| title.as_str());
+    let safe_title = title
+        .map(|title| {
+            title
+                .replace(
+                    |c: char| !c.is_alphanumeric() && c != ' ' && c != '-' && c != '_',
+                    "_",
+                )
                 .trim()
-                .to_string();
-            
-            if !safe_title.is_empty() {
-                folder_name = safe_title;
+                .to_owned()
+        })
+        .unwrap_or_default();
+    let name = if safe_title.is_empty() {
+        &options.workshop_id
+    } else {
+        &safe_title
+    };
+    let mut components = Path::new(name).components();
+    if !matches!(components.next(), Some(Component::Normal(part)) if part == name.as_str())
+        || components.next().is_some()
+    {
+        return Err(format!("无效的项目名称: {name}"));
+    }
+
+    let installation = wallpaper_engine_installation(Path::new(&options.steamapps_path))
+        .ok_or("目标 Steam 库中未安装 Wallpaper Engine")?;
+    let myprojects = installation.join("projects").join("myprojects");
+    fs::create_dir_all(&myprojects).map_err(|error| format!("无法创建项目目录: {error}"))?;
+    let target = myprojects.join(name);
+    let transaction = tempfile::Builder::new()
+        .prefix(".repkg-import-")
+        .tempdir_in(&myprojects)
+        .map_err(|error| format!("无法创建临时项目: {error}"))?;
+    let staged = transaction.path().join("project");
+    fs::create_dir(&staged).map_err(|error| format!("无法创建临时项目: {error}"))?;
+    let staged_pkg = staged.join("scene.pkg");
+    fs::copy(source, &staged_pkg).map_err(|error| format!("无法复制scene.pkg: {error}"))?;
+    extract(&staged_pkg, &staged).map_err(|error| format!("无法解压scene.pkg: {error}"))?;
+
+    if let Some(data) = project.as_mut() {
+        if let Some(object) = data.as_object_mut() {
+            for key in ["version", "workshopid", "workshopurl"] {
+                object.remove(key);
             }
         }
+        let contents = serde_json::to_vec_pretty(data).map_err(|error| error.to_string())?;
+        fs::write(staged.join("project.json"), contents)
+            .map_err(|error| format!("无法写入project.json: {error}"))?;
     }
-    
-    // 构建目标路径
-    let myprojects_path = Path::new(&options.steamapps_path)
-        .join("common")
-        .join("wallpaper_engine")
-        .join("projects")
-        .join("myprojects");
-    
-    let target_folder = myprojects_path.join(&folder_name);
-    
-    // 如果目标文件夹不存在则创建
-    if !target_folder.exists() {
-        fs::create_dir_all(&target_folder)
-            .map_err(|e| format!("无法创建目标文件夹: {}", e))?;
-    }
-    
-    // 构建目标scene.pkg路径
-    let target_scene_pkg = target_folder.join("scene.pkg");
-    
-    // 检查是否已存在且不允许覆盖
-    if target_scene_pkg.exists() && !options.overwrite {
-        return Err("目标文件已存在，请启用覆盖选项".to_string());
-    }
-    
-    // 复制scene.pkg文件
-    fs::copy(&options.scene_pkg_path, &target_scene_pkg)
-        .map_err(|e| format!("无法复制scene.pkg: {}", e))?;
-    
-    // 提取scene.pkg到目标文件夹
-    extract_pkg_to_folder(&options.scene_pkg_path, &target_folder.to_string_lossy().to_string())
-        .map_err(|e| format!("无法解压scene.pkg: {}", e))?;
-    
-    // 复制project.json文件
-    let target_project_json = target_folder.join("project.json");
-    
-    if original_project_json.exists() {
-        fs::copy(&original_project_json, &target_project_json)
-            .map_err(|e| format!("无法复制project.json: {}", e))?;
-        
-        // 读取并修改project.json，删除指定字段
-        let project_content = fs::read_to_string(&target_project_json)
-            .map_err(|e| format!("无法读取project.json: {}", e))?;
-        
-        let mut project_data: serde_json::Value = serde_json::from_str(&project_content)
-            .map_err(|e| format!("project.json格式错误: {}", e))?;
-        
-        // 删除指定的字段
-        if let Some(obj) = project_data.as_object_mut() {
-            obj.remove("version");
-            obj.remove("workshopid");
-            obj.remove("workshopurl");
-        }
-        
-        // 保存修改后的project.json
-        let updated_content = serde_json::to_string_pretty(&project_data)
-            .map_err(|e| format!("无法保存project.json: {}", e))?;
-        
-        fs::write(&target_project_json, updated_content)
-            .map_err(|e| format!("无法写入project.json: {}", e))?;
-    }
-    
-    // 复制preview文件（包括各种可能的预览文件格式）
-    let preview_extensions = ["jpg", "jpeg", "png", "gif", "webp", "mp4", "webm"];
-    let preview_names = ["preview", "Preview", "PREVIEW"];
-    
-    for name in &preview_names {
-        for ext in &preview_extensions {
-            let original_preview = original_folder.join(format!("{}.{}", name, ext));
-            if original_preview.exists() {
-                let target_preview = target_folder.join(format!("{}.{}", name, ext));
-                fs::copy(&original_preview, &target_preview)
-                    .map_err(|e| format!("无法复制预览文件: {}", e))?;
+    for name in ["preview", "Preview", "PREVIEW"] {
+        for ext in ["jpg", "jpeg", "png", "gif", "webp", "mp4", "webm"] {
+            let filename = format!("{name}.{ext}");
+            let preview = original.join(&filename);
+            if preview.is_file() {
+                fs::copy(&preview, staged.join(filename))
+                    .map_err(|error| format!("无法复制预览文件: {error}"))?;
                 break;
             }
         }
     }
-    
-    Ok(format!(
-        "{}",
-        target_folder.to_string_lossy()
-    ))
+
+    publish_project(transaction, &staged, &target, options.overwrite)?;
+    Ok(target.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
-pub async fn check_wallpaper_exists_in_editor(options: ImportToEditorOptions) -> Result<bool, String> {
-    let original_folder = Path::new(&options.scene_pkg_path)
-        .parent()
-        .ok_or("无法获取原始文件夹路径")?;
-    
-    // 读取project.json获取title字段
-    let original_project_json = original_folder.join("project.json");
-    let mut folder_name = options.workshop_id.clone(); // 默认使用workshop_id
-    
-    if original_project_json.exists() {
-        let project_content = fs::read_to_string(&original_project_json)
-            .map_err(|e| format!("无法读取project.json: {}", e))?;
-        
-        let project_data: serde_json::Value = serde_json::from_str(&project_content)
-            .map_err(|e| format!("project.json格式错误: {}", e))?;
-        
-        // 获取title字段作为文件夹名
-        if let Some(title) = project_data.get("title").and_then(|t| t.as_str()) {
-            // 清理文件夹名，移除非法字符
-            let safe_title = title
-                .replace(|c: char| !c.is_alphanumeric() && c != ' ' && c != '-' && c != '_', "_")
-                .trim()
-                .to_string();
-            
-            if !safe_title.is_empty() {
-                folder_name = safe_title;
+fn publish_project(
+    transaction: tempfile::TempDir,
+    staged: &Path,
+    target: &Path,
+    overwrite: bool,
+) -> Result<(), String> {
+    static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = PUBLISH.lock().map_err(|error| error.to_string())?;
+    let backup = transaction.path().join("previous");
+    let replaced = match fs::symlink_metadata(target) {
+        Ok(metadata) if overwrite && metadata.is_dir() && !metadata.file_type().is_symlink() => {
+            fs::rename(target, &backup).map_err(|error| format!("无法暂存旧项目: {error}"))?;
+            true
+        }
+        Ok(_) => return Err("目标项目已存在或不是可替换的目录".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(format!("无法检查目标项目: {error}")),
+    };
+    if let Err(error) = fs::rename(staged, target) {
+        if replaced {
+            if let Err(rollback) = fs::rename(&backup, target) {
+                let retained = transaction.keep().join("previous");
+                return Err(format!(
+                    "无法发布项目: {error}。无法恢复旧项目: {rollback}。旧项目保存在 {}",
+                    retained.display()
+                ));
             }
         }
+        return Err(format!("无法发布项目: {error}"));
     }
-
-    let myprojects_path = Path::new(&options.steamapps_path)
-        .join("common")
-        .join("wallpaper_engine")
-        .join("projects")
-        .join("myprojects");
-
-    let target_folder = myprojects_path.join(&folder_name);
-    Ok(target_folder.exists() && target_folder.join("scene.pkg").exists())
-}
-
-#[tauri::command]
-pub async fn remove_wallpaper_from_editor(options: ImportToEditorOptions) -> Result<String, String> {
-    let original_folder = Path::new(&options.scene_pkg_path)
-        .parent()
-        .ok_or("无法获取原始文件夹路径")?;
-    
-    // 读取project.json获取title字段
-    let original_project_json = original_folder.join("project.json");
-    let mut folder_name = options.workshop_id.clone(); // 默认使用workshop_id
-    
-    if original_project_json.exists() {
-        let project_content = fs::read_to_string(&original_project_json)
-            .map_err(|e| format!("无法读取project.json: {}", e))?;
-        
-        let project_data: serde_json::Value = serde_json::from_str(&project_content)
-            .map_err(|e| format!("project.json格式错误: {}", e))?;
-        
-        // 获取title字段作为文件夹名
-        if let Some(title) = project_data.get("title").and_then(|t| t.as_str()) {
-            // 清理文件夹名，移除非法字符
-            let safe_title = title
-                .replace(|c: char| !c.is_alphanumeric() && c != ' ' && c != '-' && c != '_', "_")
-                .trim()
-                .to_string();
-            
-            if !safe_title.is_empty() {
-                folder_name = safe_title;
-            }
-        }
-    }
-
-    let myprojects_path = Path::new(&options.steamapps_path)
-        .join("common")
-        .join("wallpaper_engine")
-        .join("projects")
-        .join("myprojects");
-
-    let target_folder = myprojects_path.join(&folder_name);
-    if !target_folder.exists() {
-        return Err("壁纸不存在于编辑器中".to_string());
-    }
-
-    fs::remove_dir_all(&target_folder)
-        .map_err(|e| format!("无法删除壁纸文件夹: {}", e))?;
-
-    Ok(format!("已从壁纸编辑器中删除: {}", target_folder.to_string_lossy()))
-}
-
-#[tauri::command]
-pub async fn get_steamapps_paths() -> Result<SteamappsPaths, String> {
-    // 尝试从常见的Steam安装位置查找
-    let steam_paths = vec![
-        "C:\\Program Files (x86)\\Steam",
-        "C:\\Program Files\\Steam",
-        "D:\\Steam",
-        "E:\\Steam",
-    ];
-    
-    for steam_path in steam_paths {
-        let wallpaper_engine_path = Path::new(steam_path)
-            .join("steamapps")
-            .join("common")
-            .join("wallpaper_engine");
-            
-        if wallpaper_engine_path.exists() {
-            let projects_path = wallpaper_engine_path.join("projects");
-            let myprojects_path = projects_path.join("myprojects");
-            
-            // 确保myprojects目录存在
-            if !myprojects_path.exists() {
-                fs::create_dir_all(&myprojects_path)
-                    .map_err(|e| format!("无法创建myprojects目录: {}", e))?;
-            }
-            
-            return Ok(SteamappsPaths {
-                wallpaper_engine_path: wallpaper_engine_path.to_string_lossy().to_string(),
-                projects_path: projects_path.to_string_lossy().to_string(),
-                myprojects_path: myprojects_path.to_string_lossy().to_string(),
-            });
-        }
-    }
-    
-    Err("未检测到Steam或Wallpaper Engine，请确认已正确安装".to_string())
-}
-
-#[tauri::command]
-pub async fn find_workshop_path_from_extract_path(extract_path: String) -> Result<String, String> {
-    let extract_path = Path::new(&extract_path);
-    
-    // 向上查找，找到steamapps目录
-    let mut current_path = extract_path;
-    while let Some(parent) = current_path.parent() {
-        if parent.ends_with("steamapps") {
-            return Ok(parent.to_string_lossy().to_string());
-        }
-        current_path = parent;
-    }
-    
-    // 如果没有找到，返回默认的Steam路径
-    get_steamapps_paths().await.map(|paths| paths.myprojects_path)
-}
-
-fn extract_pkg_to_folder(pkg_path: &str, output_path: &str) -> Result<(), String> {
-    let repkg_path = get_repkg_path();
-    
-    let mut args = vec!["extract", "-o", output_path, "--overwrite"];
-    args.push(pkg_path);
-    
-    let mut command = Command::new(&repkg_path);
-    command.args(&args);
-    
-    // 在 Windows 上隐藏终端窗口
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    
-    let output = command
-        .output()
-        .map_err(|e| format!("无法启动RePKG: {}", e))?;
-    
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("RePKG提取失败: {}", stderr));
-    }
-    
     Ok(())
 }
 
-fn get_repkg_path() -> String {
-    let exe_name = if cfg!(target_os = "windows") {
-        "RePKG.exe"
-    } else {
-        "RePKG"
-    };
+fn wallpaper_engine_installation(steamapps: &Path) -> Option<PathBuf> {
+    let installation = steamapps.join("common").join("wallpaper_engine");
+    ["wallpaper64.exe", "wallpaper32.exe"]
+        .iter()
+        .any(|name| installation.join(name).is_file())
+        .then_some(installation)
+}
 
-    let mut dev_path = std::env::current_dir().unwrap_or_default();
-    dev_path.push("bin");
-    dev_path.push(exe_name);
+fn find_installation(candidates: impl IntoIterator<Item = PathBuf>) -> Option<String> {
+    candidates
+        .into_iter()
+        .find(|path| wallpaper_engine_installation(path).is_some())
+        .map(|path| path.to_string_lossy().into_owned())
+}
 
-    if dev_path.exists() {
-        return dev_path.to_string_lossy().to_string();
+#[tauri::command]
+pub async fn find_wallpaper_engine_steamapps(
+    candidates: Vec<String>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let defaults = [
+            r"C:\Program Files (x86)\Steam",
+            r"C:\Program Files\Steam",
+            r"D:\Steam",
+            r"D:\SteamLibrary",
+            r"E:\Steam",
+            r"E:\SteamLibrary",
+            r"F:\Steam",
+            r"F:\SteamLibrary",
+        ];
+        find_installation(
+            candidates.into_iter().map(PathBuf::from).chain(
+                defaults
+                    .into_iter()
+                    .map(|root| Path::new(root).join("steamapps")),
+            ),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsuccessful_import_preserves_the_previous_project() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("scene.pkg");
+        fs::write(&source, b"package").unwrap();
+        fs::write(
+            root.path().join("project.json"),
+            br#"{"title":"Same scene","workshopid":"123"}"#,
+        )
+        .unwrap();
+        let target = root
+            .path()
+            .join("common/wallpaper_engine/projects/myprojects/Same scene");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(
+            root.path().join("common/wallpaper_engine/wallpaper64.exe"),
+            b"fixture",
+        )
+        .unwrap();
+        fs::write(target.join("old.txt"), b"old project").unwrap();
+        let options = ImportToEditorOptions {
+            workshop_id: "123".into(),
+            steamapps_path: root.path().to_string_lossy().into_owned(),
+            scene_pkg_path: source.to_string_lossy().into_owned(),
+            overwrite: true,
+        };
+        let failed = import_wallpaper(&options, |_, staged| {
+            fs::write(staged.join("partial.txt"), b"partial").unwrap();
+            Err("corrupt package".into())
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old project");
+        assert!(!target.join("partial.txt").exists());
+
+        let imported = import_wallpaper(&options, |_, staged| {
+            fs::write(staged.join("scene.json"), b"{}").unwrap();
+            Ok(())
+        });
+        assert!(imported.is_ok());
+        assert!(target.join("scene.json").is_file());
+        assert!(!target.join("old.txt").exists());
+        let project = fs::read(target.join("project.json")).unwrap();
+        let project: serde_json::Value = serde_json::from_slice(&project).unwrap();
+        assert_eq!(project["title"], "Same scene");
+        assert!(project.get("workshopid").is_none());
     }
 
-    if let Ok(current_exe) = std::env::current_exe() {
-        if let Some(parent) = current_exe.parent() {
-            let mut prod_path = parent.to_path_buf();
-            prod_path.push(exe_name);
-
-            if prod_path.exists() {
-                return prod_path.to_string_lossy().to_string();
-            }
-        }
+    #[test]
+    fn failed_publish_rolls_back_the_previous_project() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("existing");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("project.json"), b"old project").unwrap();
+        let transaction = tempfile::tempdir_in(root.path()).unwrap();
+        let missing = transaction.path().join("missing");
+        assert!(publish_project(transaction, &missing, &target, true).is_err());
+        assert_eq!(
+            fs::read(target.join("project.json")).unwrap(),
+            b"old project"
+        );
     }
 
-    dev_path.to_string_lossy().to_string()
+    #[test]
+    fn workshop_only_library_is_skipped_and_never_created_as_an_installation() {
+        let root = tempfile::tempdir().unwrap();
+        let workshop = root.path().join("workshop-library").join("steamapps");
+        let real = root.path().join("program-library").join("steamapps");
+        let install = real.join("common/wallpaper_engine");
+        fs::create_dir_all(&install).unwrap();
+        fs::write(install.join("wallpaper32.exe"), b"fixture").unwrap();
+        fs::create_dir_all(&workshop).unwrap();
+        let package = workshop.join("scene.pkg");
+        fs::write(&package, b"fixture").unwrap();
+        assert_eq!(
+            find_installation([workshop.clone(), real.clone()]),
+            Some(real.to_string_lossy().into_owned())
+        );
+        let options = ImportToEditorOptions {
+            workshop_id: "123".into(),
+            steamapps_path: workshop.to_string_lossy().into_owned(),
+            scene_pkg_path: package.to_string_lossy().into_owned(),
+            overwrite: true,
+        };
+        assert!(import_wallpaper(&options, |_, _| panic!("unexpected extraction")).is_err());
+        assert!(!workshop.join("common").exists());
+    }
 }

@@ -3,7 +3,8 @@
   "productName": "repkg-gui",
   "identifier": "com.naihe.repkg-gui",
   "build": {
-    "frontendDist": "../src"
+    "beforeDevCommand": "pnpm run dev",
+    "devUrl": "http://localhost:1420"
   },
   "app": {
     "withGlobalTauri": true,

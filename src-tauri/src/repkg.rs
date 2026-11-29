@@ -20,16 +20,6 @@ const MEDIA_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "mp4", "webm", "bmp", "tif", "tiff", "webp", "avi", "mov", "mkv",
 ];
 
-#[derive(Serialize, Deserialize)]
-pub struct InfoOptions {
-    pub sort: bool,
-    pub sort_by: Option<String>,
-    pub tex: bool,
-    pub project_info: Option<String>,
-    pub print_entries: bool,
-    pub title_filter: Option<String>,
-}
-
 #[tauri::command]
 pub async fn extract_pkg(input: String, options: ExtractOptions) -> Result<String, String> {
     let repkg_path = get_repkg_path();
@@ -215,45 +205,7 @@ fn output_error(path: &Path, error: io::Error) -> String {
     format!("无法写入提取路径 {}: {error}", path.display())
 }
 
-#[tauri::command]
-pub async fn info_pkg(input: String, options: InfoOptions) -> Result<String, String> {
-    let repkg_path = get_repkg_path();
-
-    let mut args = vec!["info"];
-
-    if options.sort {
-        args.push("-s");
-    }
-
-    if let Some(sort_by) = &options.sort_by {
-        args.push("-b");
-        args.push(sort_by);
-    }
-
-    if options.tex {
-        args.push("-t");
-    }
-
-    if let Some(project_info) = &options.project_info {
-        args.push("-p");
-        args.push(project_info);
-    }
-
-    if options.print_entries {
-        args.push("-e");
-    }
-
-    if let Some(title_filter) = &options.title_filter {
-        args.push("--title-filter");
-        args.push(title_filter);
-    }
-
-    args.push(&input);
-
-    run_repkg_command(&repkg_path, &args)
-}
-
-fn get_repkg_path() -> String {
+pub(crate) fn get_repkg_path() -> String {
     // 根据操作系统选择正确的 RePKG 可执行文件
     let exe_name = if cfg!(target_os = "windows") {
         "RePKG.exe"
@@ -324,7 +276,7 @@ pub fn get_file_info(path: String) -> Result<FileInfo, String> {
     })
 }
 
-fn run_repkg_command(repkg_path: &str, args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_repkg_command(repkg_path: &str, args: &[&str]) -> Result<String, String> {
     // 检查 RePKG 可执行文件是否存在
     if !Path::new(repkg_path).exists() {
         return Err(format!("RePKG Not Found: {}", repkg_path));

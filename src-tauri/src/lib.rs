@@ -1,32 +1,24 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 // 引入 RePKG 模块
 mod repkg;
-use repkg::{extract_pkg, get_file_info, info_pkg};
+use repkg::{extract_pkg, get_file_info};
 
 // 引入壁纸编辑器模块
 mod wallpaper_editor;
-use wallpaper_editor::{import_to_wallpaper_editor, get_steamapps_paths, find_workshop_path_from_extract_path, check_wallpaper_exists_in_editor, remove_wallpaper_from_editor};
+use wallpaper_editor::{find_wallpaper_engine_steamapps, import_to_wallpaper_editor};
+mod workshop_preview;
+use workshop_preview::{read_workshop_directory, resolve_workshop_preview, WorkshopLibrary};
 
 // 使用Tauri v2的dialog插件
 use tauri_plugin_dialog::DialogExt;
-
-// 从 repkg 模块导入 FileInfo 结构体
-use repkg::FileInfo;
-
-#[derive(Serialize, Deserialize)]
-struct WallpaperData {
-    id: String,
-    name: String,
-    image: String,
-    path: String,
-}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,12 +29,6 @@ struct BackgroundFileInfo {
 }
 
 const LEGACY_BACKGROUND_STEM_LEN: usize = 160;
-
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
 
 #[tauri::command]
 async fn get_home_dir() -> Result<String, String> {
@@ -59,37 +45,31 @@ async fn select_folder(app: tauri::AppHandle) -> Result<Option<String>, String> 
     Ok(path.map(|p| p.to_string()))
 }
 
-#[tauri::command]
-async fn read_workshop_directory(path: String) -> Result<Vec<FileInfo>, String> {
-    let mut folders = Vec::new();
+#[cfg(test)]
+mod workshop_tests {
+    use super::*;
 
-    match fs::read_dir(&path) {
-        Ok(entries) => {
-            for entry in entries.flatten() {
-                let metadata = entry.metadata().map_err(|e| e.to_string())?;
-                if metadata.is_dir() {
-                    let file_info = fs::metadata(&entry.path()).map_err(|e| e.to_string())?;
-                    let modified = file_info.modified().map_err(|e| e.to_string())?;
-                    let modified = chrono::DateTime::<chrono::Utc>::from(modified);
-
-                    folders.push(FileInfo {
-                        name: entry.file_name().to_string_lossy().to_string(),
-                        is_dir: true,
-                        size: file_info.len(),
-                        modified,
-                    });
-                }
-            }
-            Ok(folders)
+    #[test]
+    fn shell_accepts_only_known_workshop_and_release_urls() {
+        for url in [
+            "steam://url/CommunityFilePage/123",
+            "https://steamcommunity.com/sharedfiles/filedetails/?id=123",
+            "https://github.com/naiheeeee/repkg-gui/releases/latest",
+            "https://github.com/naiheeeee/repkg-gui/releases/tag/v0.8.2",
+        ] {
+            assert!(is_allowed_shell_url(url), "{url}");
         }
-        Err(e) => Err(format!("无法读取目录: {}", e)),
+        for url in [
+            "file:///C:/wallpaper.png",
+            r"\\server\wallpaper.png",
+            "steam://run/123",
+            "steam://url/CommunityFilePage/123?x=1",
+            "https://steamcommunity.com.example/sharedfiles/filedetails/?id=123",
+            "https://github.com/naiheeeee/repkg-gui/releases/tag/..",
+        ] {
+            assert!(!is_allowed_shell_url(url), "{url}");
+        }
     }
-}
-
-#[tauri::command]
-async fn read_json_file(path: String) -> Result<serde_json::Value, String> {
-    let content = fs::read_to_string(&path).map_err(|e| format!("无法读取文件: {}", e))?;
-    serde_json::from_str(&content).map_err(|e| format!("JSON解析错误: {}", e))
 }
 
 #[tauri::command]
@@ -97,53 +77,7 @@ async fn check_file_exists(path: String) -> Result<bool, String> {
     Ok(Path::new(&path).exists())
 }
 
-#[tauri::command]
-async fn read_directory_files(path: String) -> Result<Vec<FileInfo>, String> {
-    let mut files = Vec::new();
-
-    match fs::read_dir(&path) {
-        Ok(entries) => {
-            for entry in entries.flatten() {
-                let metadata = entry.metadata().map_err(|e| e.to_string())?;
-                let file_info = fs::metadata(&entry.path()).map_err(|e| e.to_string())?;
-                let modified = file_info.modified().map_err(|e| e.to_string())?;
-                let modified = chrono::DateTime::<chrono::Utc>::from(modified);
-
-                files.push(FileInfo {
-                    name: entry.file_name().to_string_lossy().to_string(),
-                    is_dir: metadata.is_dir(),
-                    size: file_info.len(),
-                    modified,
-                });
-            }
-            Ok(files)
-        }
-        Err(e) => Err(format!("无法读取目录: {}", e)),
-    }
-}
-
-#[tauri::command]
-async fn read_image_as_base64(path: String) -> Result<String, String> {
-    use base64::Engine;
-
-    let image_data = fs::read(&path).map_err(|e| format!("无法读取图片文件: {}", e))?;
-
-    Ok(base64::engine::general_purpose::STANDARD.encode(image_data))
-}
-
-#[tauri::command]
-async fn file_exists(path: String) -> Result<bool, String> {
-    Path::new(&path).try_exists().map_err(|e| format!("无法检查文件: {e}"))
-}
-
-#[tauri::command]
-async fn read_text_file(path: String) -> Result<String, String> {
-    fs::read_to_string(&path).map_err(|e| format!("无法读取文件: {}", e))
-}
-
-#[tauri::command]
-async fn write_text_file(path: String, contents: String) -> Result<(), String> {
-    let path = std::path::absolute(&path).map_err(|e| format!("无法解析文件路径: {e}"))?;
+fn replace_text_file(path: &Path, contents: &str) -> Result<(), String> {
     let directory = path.parent().ok_or("文件路径没有父目录")?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory)
         .map_err(|e| format!("无法创建临时文件: {e}"))?;
@@ -152,9 +86,89 @@ async fn write_text_file(path: String, contents: String) -> Result<(), String> {
         .and_then(|()| temporary.as_file().sync_all())
         .map_err(|e| format!("无法写入文件: {e}"))?;
     temporary
-        .persist(&path)
+        .persist(path)
         .map_err(|e| format!("无法替换文件: {}", e.error))?;
     Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+enum SettingsFile {
+    Missing,
+    Ready { value: serde_json::Value },
+    Invalid { revision: String },
+}
+
+fn settings_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => fs::read(path).map(Some),
+        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidInput, "设置路径不是普通文件")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn read_settings(path: &Path) -> io::Result<SettingsFile> {
+    let Some(bytes) = settings_bytes(path)? else {
+        return Ok(SettingsFile::Missing);
+    };
+    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(value) if value.is_object() => Ok(SettingsFile::Ready { value }),
+        _ => Ok(SettingsFile::Invalid { revision: format!("{:x}", Sha256::digest(bytes)) }),
+    }
+}
+
+#[tauri::command]
+async fn read_settings_file() -> Result<SettingsFile, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        read_settings(Path::new("settings.json")).map_err(|e| format!("无法读取设置: {e}"))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn write_settings_file(revision: Option<String>, contents: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        static SETTINGS_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = SETTINGS_WRITE.lock().map_err(|e| e.to_string())?;
+        let path = std::path::absolute("settings.json").map_err(|e| e.to_string())?;
+        if !serde_json::from_str::<serde_json::Value>(&contents).is_ok_and(|value| value.is_object()) {
+            return Err("新设置格式无效".into());
+        }
+        if let Some(revision) = revision {
+            recover_settings(&path, &revision, &contents)
+        } else {
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_file() => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error.to_string()),
+                _ => return Err("设置路径不是普通文件".into()),
+            }
+            replace_text_file(&path, &contents)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn recover_settings(path: &Path, revision: &str, contents: &str) -> Result<(), String> {
+    let check = || {
+        let current = settings_bytes(path).map_err(|e| format!("无法读取原设置: {e}"))?
+            .ok_or("原设置文件已移除，请重试")?;
+        if format!("{:x}", Sha256::digest(&current)) != revision
+            || serde_json::from_slice::<serde_json::Value>(&current).is_ok_and(|value| value.is_object()) {
+            return Err("原设置文件已改变，请重试".to_string());
+        }
+        Ok(current)
+    };
+    let previous = check()?;
+    let directory = path.parent().ok_or("设置文件没有父目录")?;
+    let mut backup = tempfile::Builder::new().prefix("settings.json.").suffix(".bak")
+        .tempfile_in(directory).map_err(|e| format!("无法创建设置备份: {e}"))?;
+    backup.write_all(&previous).and_then(|()| backup.as_file().sync_all())
+        .map_err(|e| format!("无法写入设置备份: {e}"))?;
+    backup.keep().map_err(|e| format!("无法保留设置备份: {e}"))?;
+    check()?;
+    replace_text_file(path, contents)
 }
 
 #[tauri::command]
@@ -251,9 +265,26 @@ async fn close_window(window: tauri::Window) -> Result<(), String> {
 
 #[tauri::command]
 async fn open_shell(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    if !is_allowed_shell_url(&path) {
+        return Err("不支持的链接".into());
+    }
     app.opener()
         .open_url(&path, None::<&str>)
         .map_err(|e| format!("无法打开链接: {}", e))
+}
+
+fn is_allowed_shell_url(path: &str) -> bool {
+    const STEAM: &str = "steam://url/CommunityFilePage/";
+    const COMMUNITY: &str = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
+    const RELEASE: &str = "https://github.com/naiheeeee/repkg-gui/releases/";
+    if let Some(id) = path.strip_prefix(STEAM).or_else(|| path.strip_prefix(COMMUNITY)) {
+        return !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+    }
+    let Some(release) = path.strip_prefix(RELEASE) else { return false };
+    release == "latest" || release.strip_prefix("tag/").is_some_and(|tag| {
+        !tag.is_empty() && tag != "." && tag != ".."
+            && tag.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte))
+    })
 }
 
 #[tauri::command]
@@ -288,24 +319,27 @@ async fn is_window_maximized(window: tauri::Window) -> Result<bool, String> {
     window.is_maximized().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-async fn get_background_dir() -> Result<String, String> {
-    let background_dir = dirs::data_dir()
+fn background_dir() -> Result<PathBuf, String> {
+    Ok(dirs::data_dir()
         .ok_or("无法获取数据目录")?
         .join("repkg-gui")
-        .join("backgrounds");
-    
-    // 确保目录存在
-    std::fs::create_dir_all(&background_dir).map_err(|e| format!("无法创建背景目录: {}", e))?;
-    
-    Ok(background_dir.to_string_lossy().to_string())
+        .join("backgrounds"))
 }
 
+const BACKGROUND_IMAGES: [&str; 5] = ["jpg", "jpeg", "png", "gif", "webp"];
+const BACKGROUND_VIDEOS: [&str; 4] = ["mp4", "webm", "mov", "avi"];
+const BACKGROUND_IMAGE_LIMIT: u64 = 64 * 1024 * 1024;
+
 #[tauri::command]
-async fn copy_background_file(source_path: String) -> Result<BackgroundFileInfo, String> {
-    let background_dir = PathBuf::from(get_background_dir().await?);
+async fn select_background_file(app: tauri::AppHandle) -> Result<Option<BackgroundFileInfo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        cache_background_file(Path::new(&source_path), &background_dir)
+        let extensions: Vec<_> = BACKGROUND_IMAGES.into_iter().chain(BACKGROUND_VIDEOS).collect();
+        let Some(selected) = app.dialog().file().add_filter("Images and videos", &extensions)
+            .blocking_pick_file() else { return Ok(None) };
+        let source = selected.into_path().map_err(|error| error.to_string())?;
+        let directory = background_dir()?;
+        fs::create_dir_all(&directory).map_err(|error| format!("无法创建背景目录: {error}"))?;
+        cache_background_file(&source, &directory).map(Some)
             .map_err(|error| format!("无法复制背景文件: {error}"))
     })
     .await
@@ -336,7 +370,15 @@ fn cache_background_file(source: &Path, directory: &Path) -> io::Result<Backgrou
         .unwrap_or_default()
         .to_string_lossy()
         .to_ascii_lowercase();
+    let image = BACKGROUND_IMAGES.contains(&extension.as_str());
+    if !image && !BACKGROUND_VIDEOS.contains(&extension.as_str()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "不支持的背景格式"));
+    }
     let mut input = fs::File::open(source)?;
+    let metadata = input.metadata()?;
+    if !metadata.is_file() || image && metadata.len() > BACKGROUND_IMAGE_LIMIT {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "背景图片文件无效或超过 64 MiB"));
+    }
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 1024 * 1024];
@@ -346,9 +388,12 @@ fn cache_background_file(source: &Path, directory: &Path) -> io::Result<Backgrou
         if count == 0 {
             break;
         }
+        file_size += count as u64;
+        if image && file_size > BACKGROUND_IMAGE_LIMIT {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "背景图片超过 64 MiB"));
+        }
         temporary.write_all(&buffer[..count])?;
         hash.update(&buffer[..count]);
-        file_size += count as u64;
     }
 
     let target_path = directory.join(format!("{:x}.{extension}", hash.finalize()));
@@ -388,21 +433,21 @@ async fn resolve_background_file(
     file_name: String,
     file_size: Option<u64>,
 ) -> Result<Option<String>, String> {
-    let path = Path::new(&file_path);
-    if path.is_file() {
-        return Ok(Some(file_path));
-    }
-    let Some(file_size) = file_size else {
-        return Ok(None);
-    };
-
-    let background_dir = dirs::data_dir()
-        .ok_or("无法获取数据目录")?
-        .join("repkg-gui")
-        .join("backgrounds");
-    find_cached_background(&background_dir, path, Path::new(&file_name), file_size)
-        .map(|path| path.map(|path| path.to_string_lossy().into_owned()))
-        .map_err(|error| format!("无法查找背景文件: {error}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&file_path);
+        let directory = background_dir()?;
+        if fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+            && directory.canonicalize().is_ok_and(|root| {
+                path.canonicalize().is_ok_and(|file| file.parent() == Some(root.as_path()))
+            })
+        {
+            return Ok(Some(file_path));
+        }
+        let Some(file_size) = file_size else { return Ok(None) };
+        find_cached_background(&directory, path, Path::new(&file_name), file_size)
+            .map(|path| path.map(|path| path.to_string_lossy().into_owned()))
+            .map_err(|error| format!("无法查找背景文件: {error}"))
+    }).await.map_err(|error| error.to_string())?
 }
 
 fn find_cached_background(
@@ -462,78 +507,31 @@ fn find_cached_background(
     Ok(found)
 }
 
-#[tauri::command]
-async fn write_background_chunk(
-    file_path: String,
-    chunk_data: Vec<u8>,
-    chunk_index: usize,
-    is_last_chunk: bool
-) -> Result<(), String> {
-    use std::fs;
-    use std::io::Write;
-    
-    let path = std::path::Path::new(&file_path);
-    
-    // 如果是第一个块，创建新文件；否则追加到现有文件
-    let mut file = if chunk_index == 0 {
-        fs::File::create(path).map_err(|e| format!("无法创建文件: {}", e))?
-    } else {
-        fs::OpenOptions::new()
-            .append(true)
-            .open(path)
-            .map_err(|e| format!("无法打开文件进行追加: {}", e))?
-    };
-    
-    // 写入数据块
-    file.write_all(&chunk_data).map_err(|e| format!("无法写入文件块: {}", e))?;
-    
-    // 如果是最后一个块，确保文件被正确关闭
-    if is_last_chunk {
-        file.sync_all().map_err(|e| format!("无法同步文件: {}", e))?;
-    }
-    
-    Ok(())
-}
-
-#[tauri::command]
-async fn get_background_file_path(file_name: String) -> Result<String, String> {
-    
-    // 构建背景文件路径
-    let background_dir = dirs::data_dir()
-        .ok_or("无法获取数据目录")?
-        .join("repkg-gui")
-        .join("backgrounds");
-    
-    let file_path = background_dir.join(&file_name);
-    
-    // 检查文件是否存在
-    if !file_path.exists() {
-        return Err("背景文件不存在".to_string());
-    }
-    
-    // 返回文件路径
-    Ok(file_path.to_string_lossy().to_string())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(WorkshopLibrary::default())
+        .register_asynchronous_uri_scheme_protocol("workshop-preview", |context, request, responder| {
+            let library = context.app_handle().state::<WorkshopLibrary>();
+            let preview = (context.webview_label() == "main")
+                .then(|| request.uri().path().strip_prefix('/').and_then(|key| library.lookup(key)))
+                .flatten();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(workshop_preview::serve(preview, request));
+            });
+        })
         .plugin(tauri_plugin_upload::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            greet,
             get_home_dir,
+            read_settings_file,
+            write_settings_file,
             select_folder,
             read_workshop_directory,
-            read_json_file,
+            resolve_workshop_preview,
             check_file_exists,
-            read_directory_files,
-            read_image_as_base64,
-            file_exists,
-            read_text_file,
-            write_text_file,
             open_folder,
             open_shell,
             get_latest_release_tag,
@@ -544,18 +542,11 @@ pub fn run() {
             close_window,
             is_window_maximized,
             extract_pkg,
-            info_pkg,
             get_file_info,
             import_to_wallpaper_editor,
-            get_steamapps_paths,
-            find_workshop_path_from_extract_path,
-            check_wallpaper_exists_in_editor,
-            remove_wallpaper_from_editor,
-            get_background_dir,
-            copy_background_file,
+            find_wallpaper_engine_steamapps,
             resolve_background_file,
-            write_background_chunk,
-            get_background_file_path
+            select_background_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -566,17 +557,36 @@ mod settings_tests {
     use super::*;
 
     #[test]
+    fn recovery_preserves_corrupt_settings_and_refuses_to_replace_changed_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let broken = b"{\"theme\":\"\xff\"}";
+        fs::write(&path, broken).unwrap();
+        let SettingsFile::Invalid { revision } = read_settings(&path).unwrap() else {
+            panic!("invalid UTF-8 settings were accepted");
+        };
+        let repaired = r#"{"theme":"dark"}"#;
+        assert!(recover_settings(&path, "stale contents", repaired).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        recover_settings(&path, &revision, repaired).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), repaired);
+        let backup = fs::read_dir(dir.path()).unwrap().flatten()
+            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "bak"))
+            .unwrap();
+        assert_eq!(fs::read(backup.path()).unwrap(), broken);
+        assert!(recover_settings(&path, &revision, "{}").is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), repaired);
+    }
+
+    #[test]
     fn settings_file_can_be_replaced_without_leaving_temporary_files() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("settings.json");
         let contents = r#"{"overwrite-files":true}"#;
         fs::write(&path, r#"{"overwrite-files":false,"only-images":false}"#).unwrap();
 
-        tauri::async_runtime::block_on(write_text_file(
-            path.to_string_lossy().into_owned(),
-            contents.into(),
-        ))
-        .unwrap();
+        replace_text_file(&path, contents).unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
@@ -631,5 +641,22 @@ mod settings_tests {
             find_cached_background(&directory, &missing, &source, 5).unwrap(),
             Some(PathBuf::from(first.file_path))
         );
+    }
+
+    #[test]
+    fn background_cache_checks_supported_formats_and_image_size() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = directory.path().join("cache");
+        fs::create_dir(&cache).unwrap();
+        let unsupported = directory.path().join("not-a-background.txt");
+        fs::write(&unsupported, b"fixture").unwrap();
+        assert!(cache_background_file(&unsupported, &cache).is_err());
+        let image = directory.path().join("large.png");
+        fs::File::create(&image).unwrap().set_len(BACKGROUND_IMAGE_LIMIT + 1).unwrap();
+        assert!(cache_background_file(&image, &cache).is_err());
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+        fs::write(&image, b"small fixture").unwrap();
+        let cached = cache_background_file(&image, &cache).unwrap();
+        assert_eq!(fs::read(cached.file_path).unwrap(), b"small fixture");
     }
 }

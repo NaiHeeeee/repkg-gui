@@ -2,15 +2,20 @@
   "title": {
     "main": "RePKG GUI - Wallpaper Engine パッケージ抽出ツール"
   },
+  "window": {
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "元に戻す",
+    "close": "閉じる"
+  },
   "extract": {
     "local_wallpapers": "ローカルの壁紙",
     "manual_extract": "手動抽出",
     "select_output": "出力先",
-    "extract_btn": "抽出開始",
     "drag_drop": "ここに .pkg ファイルをドロップするか、クリックして選択",
     "load_failed": "読み込み失敗",
     "no_wallpapers": "壁紙が見つかりません",
-    "ensure_path": "Steamワークショップのパスが正しく、壁紙ファイルが含まれているか確認してください"
+    "ensure_path": "Steam ワークショップのパスが存在し、壁紙ファイルが含まれているか確認してください。"
   },
   "wallpapers": {
     "first": "最初のページ",
@@ -21,15 +26,15 @@
     "no_matches": "条件に一致する壁紙がありません",
     "workshop_id": "ワークショップ ID",
     "close_details": "壁紙の詳細を閉じる",
-    "id_copied": "IDをコピーしました",
-    "id_copy_failed": "IDをコピーできませんでした"
+    "id_copied": "ID をコピーしました",
+    "id_copy_failed": "ID をコピーできませんでした",
+    "untitled": "壁紙 {id}"
   },
   "settings": {
     "title": "設定",
     "appearance": "外観",
     "theme": "テーマ",
     "language": "言語",
-    "select_language": "言語を選択",
     "light": "ライト",
     "dark": "ダーク",
     "system": "システムに従う",
@@ -66,34 +71,33 @@
   "messages": {
     "extract_result": "抽出結果",
     "notification_title": "お知らせ",
-    "extracting": "抽出中...",
-    "importing": "インポート中...",
-    "extract_success": "抽出が完了しました",
-    "extract_failed": "抽出失敗: ",
+    "extracting": "抽出中…",
+    "importing": "インポート中…",
+    "extract_success": "抽出が完了しました。",
+    "extract_failed": "抽出に失敗しました：{error}",
     "settings_load_failed": "設定を読み込めませんでした。今回は既定値を使用します。",
     "settings_save_failed": "設定を保存できませんでした。再起動すると以前の設定に戻ることがあります。",
-    "set_extract_path_first": "先に出力先パスを設定してください",
+    "set_extract_path_first": "先に出力先フォルダーを設定してください。",
     "enter_valid_path": "Steam ワークショップのパスを入力してください。",
-    "enter_extract_path": "出力先パスを入力してください",
-    "select_pkg_files": "先に.pkgファイルを選択してください",
-    "select_folder_error": "フォルダの選択に失敗しました: ",
-    "open_folder_error": "フォルダを開けませんでした: ",
-    "select_file_error": "ファイルの選択に失敗しました: ",
+    "enter_extract_path": "出力先フォルダーのパスを入力",
+    "select_pkg_files": "先に .pkg ファイルを選択してください。",
+    "select_folder_error": "フォルダーの選択に失敗しました：{error}",
+    "open_folder_error": "フォルダーを開けませんでした：{error}",
+    "select_file_error": "ファイルの選択に失敗しました：{error}",
     "path_saved": "ワークショップのパスを保存しました。",
     "path_restored": "ワークショップのパスを既定値に戻しました。",
-    "no_wallpaper_selected": "壁紙が選択されていません",
-    "cannot_get_info": "壁紙情報または出力先パスを取得できません",
-    "empty_path": "壁紙のパスまたは出力先パスが空です",
-    "extract_complete": "抽出完了！ 成功: {success}、失敗: {error}",
-    "import_success": "インポート成功",
-    "import_failed": "インポート失敗",
-    "steam_not_found": "SteamまたはWallpaper Engineのインストール場所が見つかりません。Wallpaper Engineがインストールされているか確認してください",
-    "wallpaper_editor_not_loaded": "壁紙エディタのインポート機能が利用できません",
-    "desktop_only": "この機能はデスクトップ版アプリでのみ利用可能です",
-    "no_workshop_url": "この壁紙にはワークショップのリンクがありません",
-    "read_project_failed": "プロジェクト情報の読み込みに失敗しました: "
+    "no_wallpaper_selected": "壁紙が選択されていません。",
+    "empty_path": "壁紙のパスまたは出力先パスが空です。",
+    "extract_complete": "抽出が完了しました。成功：{success} 件、失敗：{error} 件",
+    "import_success": "インポートが完了しました",
+    "import_failed": "インポートに失敗しました",
+    "steam_not_found": "Steam または Wallpaper Engine のインストール先が見つかりません。Wallpaper Engine がインストールされているか確認してください。",
+    "desktop_only": "この機能はデスクトップ版アプリでのみ利用できます。",
+    "no_workshop_url": "この壁紙にはワークショップのリンクがありません。",
+    "open_workshop_failed": "ワークショップページを開けませんでした：{error}"
   },
   "buttons": {
+    "remove_file": "ファイルを削除",
     "confirm": "OK",
     "change": "変更",
     "restore_default": "リセット",
@@ -103,9 +107,9 @@
     "sort_by_date": "日付順",
     "extract_start": "抽出開始",
     "open_in_workshop": "ワークショップで開く",
-    "open_wallpaper_folder": "元のフォルダを開く",
-    "open_extract_folder": "出力先フォルダを開く",
-    "import_wallpaper_editor": "エディタにインポート",
+    "open_wallpaper_folder": "元のフォルダーを開く",
+    "open_extract_folder": "出力先フォルダーを開く",
+    "import_wallpaper_editor": "壁紙エディターにインポート",
     "reload": "再読み込み"
   },
   "nav": {
@@ -116,7 +120,6 @@
   "workshop": {
     "title": "Steam ワークショップ",
     "custom_path": "壁紙フォルダー",
-    "current_path": "現在のパス: {path}",
     "hint": "Steam ライブラリフォルダー、または steamapps/workshop/content/431960 までのフルパスを入力できます。",
     "placeholder": "例：D:/SteamLibrary"
   },
@@ -127,11 +130,10 @@
     "local_file": "ローカルファイル",
     "browse": "ファイルを選択",
     "no_file_selected": "ファイル未選択",
-    "file_too_large": "1 GiB 以下のファイルを選択してください。",
     "invalid_file_type": "このファイル形式には対応していません。下記の画像または動画の形式を選択してください。",
     "large_file_warning": "背景ファイルのサイズが大きいと、動作が重くなる場合があります。",
     "supported_formats": "画像：JPG、PNG、GIF、WebP。動画：MP4、WebM、MOV、AVI。",
-    "previous_file": "前回使用したファイル：",
+    "previous_file": "前回使用したファイル：{name}",
     "file_missing": "保存した背景が見つかりません。ファイルを選び直してください。",
     "auto_restored": "前回使用した背景を復元しました。",
     "apply": "適用",
@@ -146,10 +148,10 @@
   "content_rating": {
     "label": "コンテンツレーティング",
     "everyone": "全年齢",
-    "mature": "成人向け",
-    "questionable": "要確認"
+    "questionable": "要確認",
+    "mature": "成人向け"
   },
   "search": {
-    "placeholder": "名前またはIDで検索"
+    "placeholder": "壁紙名または ID で検索"
   }
 }

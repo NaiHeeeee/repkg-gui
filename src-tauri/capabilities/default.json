@@ -8,47 +8,11 @@
   "permissions": [
     "core:default",
     "opener:default",
-    "shell:allow-open",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
+    "core:window:allow-destroy",
     "core:window:allow-is-maximized",
-    "dialog:allow-message",
-    "dialog:allow-open",
-    {
-      "identifier": "fs:allow-read-file",
-      "allow": [
-        {
-          "path": "C:/Program Files (x86)/Steam/steamapps/workshop/content/431960/**/*"
-        },
-        {
-          "path": "C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\431960\\**\\*"
-        },
-        {
-          "path": "**/steamapps/workshop/content/431960/**/*"
-        },
-        {
-          "path": "**/*.pkg"
-        },
-        {
-          "path": "$DATA/repkg-gui/backgrounds/**/*"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-read-dir",
-      "allow": [
-        {
-          "path": "C:/Program Files (x86)/Steam/steamapps/workshop/content/431960/*"
-        },
-        {
-          "path": "C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\431960\\*"
-        },
-        {
-          "path": "**/steamapps/workshop/content/431960/*"
-        }
-      ]
-    },
-    "upload:default"
+    "dialog:allow-open"
   ]
 }
