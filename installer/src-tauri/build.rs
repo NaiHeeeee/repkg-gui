@@ -29,32 +29,42 @@ fn strip_verbatim_prefix(path: PathBuf) -> String {
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
-fn main() {
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR missing"));
-    let version = read_app_version(&manifest_dir);
-
-    println!("cargo:rerun-if-env-changed=REPKG_INNER_SETUP_PATH");
-    println!("cargo:rustc-env=REPKG_APP_VERSION={version}");
-
-    let raw_setup_path = match env::var("REPKG_INNER_SETUP_PATH") {
+fn resolve_required_asset(env_key: &str, default_path: PathBuf, hint: &str) -> String {
+    println!("cargo:rerun-if-env-changed={env_key}");
+    let raw_path = match env::var(env_key) {
         Ok(val) if !val.trim().is_empty() => PathBuf::from(val),
-        _ => manifest_dir.join(format!(
-            "../../src-tauri/target/release/bundle/nsis/repkg-gui_{version}_x64-setup.exe"
-        )),
+        _ => default_path,
     };
 
-    if !raw_setup_path.exists() {
-        panic!(
-            "Inner NSIS setup not found at: {}\nPlease build the main NSIS package first: pnpm tauri build --bundles nsis",
-            raw_setup_path.display()
-        );
+    if !raw_path.exists() {
+        panic!("Required asset not found at: {}\n{hint}", raw_path.display());
     }
 
-    let canonical = fs::canonicalize(&raw_setup_path).unwrap_or(raw_setup_path);
+    let canonical = fs::canonicalize(&raw_path).unwrap_or(raw_path);
     let clean_path = strip_verbatim_prefix(canonical);
-
     println!("cargo:rerun-if-changed={clean_path}");
-    println!("cargo:rustc-env=REPKG_INNER_SETUP_PATH={clean_path}");
+    clean_path
+}
+
+fn main() {
+    let manifest_dir =
+        PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR missing"));
+    let version = read_app_version(&manifest_dir);
+    println!("cargo:rustc-env=REPKG_APP_VERSION={version}");
+
+    let main_exe = resolve_required_asset(
+        "REPKG_MAIN_EXE_PATH",
+        manifest_dir.join("../../src-tauri/target/release/repkg-gui.exe"),
+        "Please build the main app first: pnpm run build:frontend && cargo build --release (in src-tauri)",
+    );
+    let bin_exe = resolve_required_asset(
+        "REPKG_BIN_EXE_PATH",
+        manifest_dir.join("../../src-tauri/bin/RePKG.exe"),
+        "Expected RePKG.exe inside src-tauri/bin/",
+    );
+
+    println!("cargo:rustc-env=REPKG_MAIN_EXE_PATH={main_exe}");
+    println!("cargo:rustc-env=REPKG_BIN_EXE_PATH={bin_exe}");
 
     tauri_build::build();
 }

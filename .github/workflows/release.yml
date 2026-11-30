@@ -42,8 +42,10 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Windows x64 installer
-        run: pnpm run tauri:build
+      - name: Build Windows x64 app and installer
+        run: |
+          pnpm run tauri:build
+          pnpm run build:installer
 
       - name: Package portable ZIP
         env:
@@ -67,5 +69,5 @@ jobs:
           body_path: ${{ runner.temp }}/release-notes.md
           fail_on_unmatched_files: true
           files: |
-            src-tauri/target/release/bundle/nsis/repkg-gui_${{ steps.version.outputs.number }}_x64-setup.exe
+            src-tauri/target/release/bundle/installer/repkg-gui_${{ steps.version.outputs.number }}_x64-installer.exe
             src-tauri/target/release/repkg-gui_${{ steps.version.outputs.number }}_x64.zip

@@ -45,8 +45,7 @@
     }
   },
   "bundle": {
-    "active": true,
-    "targets": "nsis",
+    "active": false,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -61,23 +60,6 @@
     "copyright": "Copyright © 2024-2026 NaiHe",
     "category": "Utility",
     "shortDescription": "RePKG 图形化管理工具",
-    "longDescription": "repkg-gui 是一款用于 Wallpaper Engine 壁纸资源包解包和管理的图形化工具。",
-    "licenseFile": "../LICENSE",
-    "windows": {
-      "nsis": {
-        "languages": [
-          "SimpChinese",
-          "English",
-          "TradChinese",
-          "Japanese"
-        ],
-        "displayLanguageSelector": false,
-        "installMode": "both",
-        "compression": "lzma",
-        "installerIcon": "icons/icon.ico",
-        "installerHooks": "nsis/windows.nsh",
-        "startMenuFolder": "repkg-gui"
-      }
-    }
+    "longDescription": "repkg-gui 是一款用于 Wallpaper Engine 壁纸资源包解包和管理的图形化工具。"
   }
 }
