@@ -72,7 +72,7 @@
           "Japanese"
         ],
         "displayLanguageSelector": false,
-        "installMode": "currentUser",
+        "installMode": "both",
         "compression": "lzma",
         "installerIcon": "icons/icon.ico",
         "installerHooks": "nsis/windows.nsh",

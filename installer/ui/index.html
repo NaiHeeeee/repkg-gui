@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>repkg-gui 安装程序</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="window-shell">
+    <!-- 左侧品牌与步骤导航栏 -->
+    <aside class="sidebar">
+      <div class="sidebar-top-bar"></div>
+      <svg class="sidebar-bg" viewBox="0 0 248 490" fill="none" aria-hidden="true">
+        <g class="sidebar-grid-lines" stroke-width="1" opacity="0.42">
+          <path d="M-20 310 L124 226 L268 310" />
+          <path d="M-20 350 L124 266 L268 350" />
+          <path d="M-20 390 L124 306 L268 390" />
+          <path d="M124 226 V420" opacity="0.55" />
+        </g>
+        <circle class="sidebar-grid-circle" cx="124" cy="94" r="74" stroke-width="1" stroke-dasharray="3 5" opacity="0.7" />
+      </svg>
+
+      <div class="brand-block">
+        <div class="logo-wrap" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" width="58" height="58" viewBox="0 0 512 512" fill="none">
+            <defs>
+              <linearGradient id="tile-bg" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#282724" />
+                <stop offset="100%" stop-color="#191816" />
+              </linearGradient>
+              <linearGradient id="tile-rim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#48453F" />
+                <stop offset="100%" stop-color="#2B2926" />
+              </linearGradient>
+              <linearGradient id="accent-arrow" x1="256" y1="104" x2="256" y2="270" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#E89274" />
+                <stop offset="100%" stop-color="#D46E4D" />
+              </linearGradient>
+            </defs>
+            <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#tile-bg)" />
+            <rect x="25.5" y="25.5" width="461" height="461" rx="106.5" stroke="url(#tile-rim)" stroke-width="3" />
+            <polygon points="144,235 256,171 368,235 256,299" fill="#131210" />
+            <ellipse cx="256" cy="239" rx="68" ry="32" fill="#D97757" opacity="0.18" />
+            <path d="M144 235 L212 196" stroke="#706B62" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M300 196 L368 235" stroke="#706B62" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M256 263 V109" stroke="url(#accent-arrow)" stroke-width="26" stroke-linecap="round" />
+            <path d="M196 169 L256 109 L316 169" stroke="url(#accent-arrow)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" />
+            <polygon points="144,235 256,299 256,407 144,343" fill="#302D29" />
+            <polygon points="256,299 368,235 368,343 256,407" fill="#24221E" />
+            <path d="M144 235 V343 L256 407 L368 343 V235" stroke="#ECE9E2" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M144 235 L256 299 L368 235" stroke="#ECE9E2" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M256 299 V407" stroke="#ECE9E2" stroke-width="18" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div class="brand-title-row">
+          <span class="brand-name">repkg-gui</span>
+          <span class="version-pill" id="app-version">v0.9.0</span>
+        </div>
+        <p class="brand-tagline" data-i18n="tagline">Wallpaper Engine PKG 工具箱</p>
+      </div>
+
+      <nav class="step-rail" aria-label="安装步骤">
+        <div class="step-item is-active" data-step="setup" aria-current="step">
+          <span class="step-dot" aria-hidden="true">
+            <span class="step-num">1</span>
+            <svg class="step-check" width="11" height="11" viewBox="0 0 12 12" fill="none">
+              <path d="M2.2 6.2L4.8 8.8L9.8 3.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="step-label" data-i18n="stepSetup">安装配置</span>
+        </div>
+        <div class="step-line" aria-hidden="true"></div>
+        <div class="step-item" data-step="installing">
+          <span class="step-dot" aria-hidden="true">
+            <span class="step-num">2</span>
+            <svg class="step-check" width="11" height="11" viewBox="0 0 12 12" fill="none">
+              <path d="M2.2 6.2L4.8 8.8L9.8 3.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="step-label" data-i18n="stepInstalling">正在安装</span>
+        </div>
+        <div class="step-line" aria-hidden="true"></div>
+        <div class="step-item" data-step="done">
+          <span class="step-dot" aria-hidden="true">
+            <span class="step-num">3</span>
+            <svg class="step-check" width="11" height="11" viewBox="0 0 12 12" fill="none">
+              <path d="M2.2 6.2L4.8 8.8L9.8 3.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="step-label" data-i18n="stepDone">安装完成</span>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span class="copyright-text" id="copyright-text">Copyright &copy; 2024-2026 NaiHe</span>
+      </div>
+    </aside>
+
+    <!-- 右侧主内容区 -->
+    <main class="content-area">
+      <!-- 自定义无边框标题栏 -->
+      <header class="titlebar" data-tauri-drag-region>
+        <div class="titlebar-drag" data-tauri-drag-region>
+          <span class="titlebar-caption" data-i18n="windowCaption">安装向导</span>
+        </div>
+        <div class="titlebar-actions">
+          <div class="lang-segmented" role="group" aria-label="Language">
+            <button type="button" class="lang-seg-btn is-selected" id="lang-zh" data-lang="zh" aria-pressed="true" title="简体中文">中</button>
+            <button type="button" class="lang-seg-btn" id="lang-en" data-lang="en" aria-pressed="false" title="English">EN</button>
+          </div>
+          <button type="button" class="win-btn" id="btn-minimize" aria-label="最小化" title="最小化">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.5 6H9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button type="button" class="win-btn win-btn-close" id="btn-close" aria-label="关闭" title="关闭">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M3 3L9 9M9 3L3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- 视图 1：安装配置 -->
+      <section class="view is-active" id="view-setup">
+        <div class="view-body">
+          <div class="view-head">
+            <h1 class="view-title" data-i18n="welcomeTitle">欢迎安装 repkg-gui</h1>
+            <p class="view-desc" data-i18n="welcomeDesc">
+              用于 Wallpaper Engine 壁纸资源包解包、预览与管理的桌面工具。选择安装位置并确认选项即可开始。
+            </p>
+          </div>
+
+          <div class="upgrade-banner" id="upgrade-banner" role="status" hidden>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.35" />
+              <path d="M8 7V11M8 4.8V5.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <span id="upgrade-banner-text"></span>
+          </div>
+
+          <div class="scope-grid" role="radiogroup" aria-label="安装范围">
+            <label class="scope-card">
+              <input type="radio" name="install-scope" value="currentUser" id="scope-current-user" checked />
+              <span class="scope-card-body">
+                <span class="scope-card-head">
+                  <span class="scope-radio-dot" aria-hidden="true"></span>
+                  <span class="scope-title" data-i18n="scopeCurrentTitle">仅为我安装</span>
+                </span>
+                <span class="scope-sub" data-i18n="scopeCurrentSub">个人用户（无需管理员权限）</span>
+              </span>
+            </label>
+
+            <label class="scope-card">
+              <input type="radio" name="install-scope" value="allUsers" id="scope-all-users" />
+              <span class="scope-card-body">
+                <span class="scope-card-head">
+                  <span class="scope-radio-dot" aria-hidden="true"></span>
+                  <span class="scope-title" data-i18n="scopeAllTitle">为所有用户安装</span>
+                  <svg class="uac-shield-mini" width="13" height="14" viewBox="0 0 14 15" fill="none" aria-hidden="true">
+                    <path d="M7 1.2L12.2 3.2V6.9C12.2 10.2 9.9 12.8 7 13.8C4.1 12.8 1.8 10.2 1.8 6.9V3.2L7 1.2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                    <path d="M7 1.2V13.8M1.8 6.8H12.2" stroke="currentColor" stroke-width="1.15" />
+                  </svg>
+                </span>
+                <span class="scope-sub" data-i18n="scopeAllSub">为这台电脑的任何人安装</span>
+              </span>
+            </label>
+          </div>
+
+          <div class="setting-card">
+            <div class="setting-card-head">
+              <label class="field-label" for="install-dir-input" data-i18n="installPathLabel">安装目录</label>
+              <span class="space-meta" id="space-meta"></span>
+            </div>
+            <div class="path-row">
+              <input
+                id="install-dir-input"
+                class="path-input"
+                type="text"
+                spellcheck="false"
+                autocomplete="off"
+                aria-describedby="space-meta path-error"
+                value=""
+              />
+              <button type="button" class="btn-secondary" id="btn-browse">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2 4.5C2 3.67 2.67 3 3.5 3H6.2L7.7 4.5H12.5C13.33 4.5 14 5.17 14 6V11.5C14 12.33 13.33 13 12.5 13H3.5C2.67 13 2 12.33 2 11.5V4.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                </svg>
+                <span data-i18n="browseBtn">浏览...</span>
+              </button>
+            </div>
+            <p class="field-error" id="path-error" role="alert" hidden></p>
+          </div>
+
+          <div class="options-card">
+            <div class="option-row">
+              <label class="checkbox-row">
+                <input type="checkbox" id="chk-shortcuts" checked />
+                <span class="checkbox-box" aria-hidden="true">
+                  <svg width="11" height="9" viewBox="0 0 11 9" fill="none">
+                    <path d="M1.5 4.5L4.2 7.2L9.5 1.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
+                <span class="checkbox-text" data-i18n="createShortcuts">创建桌面和开始菜单快捷方式</span>
+              </label>
+            </div>
+            <div class="option-divider"></div>
+            <div class="option-row option-row-between">
+              <label class="checkbox-row">
+                <input type="checkbox" id="chk-license" />
+                <span class="checkbox-box" aria-hidden="true">
+                  <svg width="11" height="9" viewBox="0 0 11 9" fill="none">
+                    <path d="M1.5 4.5L4.2 7.2L9.5 1.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
+                <span class="checkbox-text" data-i18n="agreeLicense">我已阅读并同意 MIT 许可协议</span>
+              </label>
+              <button type="button" class="link-btn" id="btn-view-license" data-i18n="viewLicense">查看协议</button>
+            </div>
+          </div>
+        </div>
+
+        <footer class="view-footer">
+          <button type="button" class="btn-ghost" id="btn-cancel" data-i18n="cancelBtn">取消</button>
+          <button type="button" class="btn-primary" id="btn-install">
+            <svg class="btn-uac-icon" id="install-uac-icon" width="14" height="15" viewBox="0 0 14 15" fill="none" aria-hidden="true" hidden>
+              <path d="M7 1.2L12.2 3.2V6.9C12.2 10.2 9.9 12.8 7 13.8C4.1 12.8 1.8 10.2 1.8 6.9V3.2L7 1.2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+              <path d="M7 1.2V13.8M1.8 6.8H12.2" stroke="currentColor" stroke-width="1.15" />
+            </svg>
+            <span data-i18n="installBtn">立即安装</span>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </footer>
+      </section>
+
+      <!-- 视图 2：正在安装 -->
+      <section class="view" id="view-installing">
+        <div class="view-body view-body-center">
+          <div class="installing-card" aria-busy="true" aria-live="polite">
+            <div class="progress-header">
+              <span class="progress-title" id="progress-stage-text" data-i18n="stagePreparing">正在准备安装文件...</span>
+              <span class="progress-percent" id="progress-percent-text">0%</span>
+            </div>
+            <div
+              class="progress-track"
+              id="progress-track"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+              aria-labelledby="progress-stage-text"
+            >
+              <div class="progress-fill" id="progress-fill"></div>
+            </div>
+
+            <ul class="stage-checklist" aria-label="安装阶段明细">
+              <li class="stage-item is-active" id="stage-item-extract">
+                <span class="stage-icon" aria-hidden="true"></span>
+                <span class="stage-name" data-i18n="checkExtract">释放内置安装包资源</span>
+              </li>
+              <li class="stage-item" id="stage-item-write">
+                <span class="stage-icon" aria-hidden="true"></span>
+                <span class="stage-name" data-i18n="checkWrite">静默写入程序文件</span>
+              </li>
+              <li class="stage-item" id="stage-item-finish">
+                <span class="stage-icon" aria-hidden="true"></span>
+                <span class="stage-name" data-i18n="checkShortcut">配置系统快捷方式与卸载信息</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="target-box">
+            <span class="target-label" data-i18n="targetDirLabel">目标路径</span>
+            <code class="target-path" id="installing-target-path"></code>
+          </div>
+        </div>
+
+        <footer class="view-footer footer-between">
+          <span class="footer-note" data-i18n="doNotClose">安装过程中请勿关闭窗口</span>
+          <span class="footer-note-muted">Silent NSIS Engine</span>
+        </footer>
+      </section>
+
+      <!-- 视图 3：安装完成 -->
+      <section class="view" id="view-done" role="status" aria-live="polite">
+        <div class="view-body view-body-center">
+          <div class="status-badge status-success" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+              <path d="M5 12.5L9.5 17L19 7.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <h1 class="view-title center-text" data-i18n="doneTitle">安装完成</h1>
+          <p class="view-desc center-text" data-i18n="doneDesc">repkg-gui 已成功安装到您的计算机。</p>
+
+          <div class="target-box">
+            <span class="target-label" data-i18n="installedToLabel">安装位置</span>
+            <code class="target-path" id="done-target-path"></code>
+          </div>
+
+          <label class="checkbox-row center-checkbox">
+            <input type="checkbox" id="chk-launch" checked />
+            <span class="checkbox-box" aria-hidden="true">
+              <svg width="11" height="9" viewBox="0 0 11 9" fill="none">
+                <path d="M1.5 4.5L4.2 7.2L9.5 1.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <span class="checkbox-text" data-i18n="launchAfterDone">立即启动 repkg-gui</span>
+          </label>
+        </div>
+
+        <footer class="view-footer">
+          <button type="button" class="btn-primary" id="btn-finish">完成并启动</button>
+        </footer>
+      </section>
+
+      <!-- 视图 4：安装失败 -->
+      <section class="view" id="view-error">
+        <div class="view-body view-body-center">
+          <div class="status-badge status-error" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <path d="M7 7L17 17M17 7L7 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+            </svg>
+          </div>
+          <h1 class="view-title center-text" data-i18n="errorTitle">安装未能完成</h1>
+          <div class="error-box" id="error-message-box" role="alert"></div>
+        </div>
+
+        <footer class="view-footer">
+          <button type="button" class="btn-ghost" id="btn-error-close" data-i18n="closeBtn">关闭</button>
+          <button type="button" class="btn-primary" id="btn-retry" data-i18n="retryBtn">返回重试</button>
+        </footer>
+      </section>
+    </main>
+
+    <!-- MIT 许可协议弹窗 -->
+    <div class="modal-backdrop" id="license-modal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="license-modal-title">
+        <div class="modal-header">
+          <h2 id="license-modal-title" data-i18n="licenseModalTitle">MIT 许可协议</h2>
+          <button type="button" class="win-btn" id="btn-close-license" aria-label="关闭协议弹窗" title="关闭">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M3 3L9 9M9 3L3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <pre class="license-content" id="license-content" tabindex="0"></pre>
+        <div class="modal-footer">
+          <button type="button" class="btn-primary" id="btn-accept-license" data-i18n="closeModalBtn">我知道了</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="main.js"></script>
+</body>
+</html>
