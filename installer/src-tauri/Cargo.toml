@@ -1,6 +1,6 @@
 [package]
 name = "repkg-gui-installer"
-version = "0.9.0"
+version = "0.9.1"
 description = "repkg-gui 安装程序"
 authors = ["NaiHe"]
 edition = "2021"
