@@ -38,12 +38,50 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { t } from '../i18n';
 import { call, isDesktop } from '../lib/desktop';
-import { flushSettings } from '../lib/settings';
+import { extracting, importing, manualExtracting } from '../lib/extraction';
+import { notify } from '../lib/notifications';
+import { closeUnsavedPrompt, flushSettings } from '../lib/settings';
 
 const maximized = ref(false);
 let closeListener: Promise<() => void> | undefined;
+let closing = false;
+let allowClose = false;
 const restoreIcon = 'M597.333333 395.861333V192a21.333333 21.333333 0 0 0-42.666666 0v256a21.333333 21.333333 0 0 0 21.333333 21.333333h256a21.333333 21.333333 0 0 0 0-42.666666h-205.12L890.24 163.306667a21.333333 21.333333 0 0 0-30.165333-30.165334L597.333333 395.861333z m-170.666666 232.277334V832a21.333333 21.333333 0 0 0 42.666666 0V576a21.333333 21.333333 0 0 0-21.333333-21.333333H192a21.333333 21.333333 0 0 0 0 42.666666h205.12L133.76 860.693333a21.333333 21.333333 0 0 0 30.165333 30.165334L426.666667 628.138667z';
 const maximizeIcon = 'M170.666667 822.528V618.666667a21.333333 21.333333 0 0 0-42.666667 0v256a21.333333 21.333333 0 0 0 21.333333 21.333333h256a21.333333 21.333333 0 0 0 0-42.666667H200.213333L463.573333 589.973333a21.333333 21.333333 0 0 0-30.165333-30.165333L170.666667 822.528zM853.333333 201.472L590.592 464.192a21.333333 21.333333 0 1 1-30.165333-30.165333L823.786667 170.666667H618.666667a21.333333 21.333333 0 0 1 0-42.666667h256a21.333333 21.333333 0 0 1 21.333333 21.333333v256a21.333333 21.333333 0 0 1-42.666667 0V201.472z';
+
+async function isBusy() {
+  if (extracting.value || manualExtracting.value || importing.value) return true;
+  return await call('has_active_tasks').catch(() => false);
+}
+
+async function handleCloseRequested(event: { preventDefault: () => void }) {
+  if (allowClose) return;
+  event.preventDefault();
+  if (closing) return;
+  closing = true;
+  try {
+    if (await isBusy()) {
+      void notify(t('messages.close_busy'));
+      return;
+    }
+    const saved = await flushSettings();
+    if (!saved) {
+      const choice = await new Promise<'return' | 'discard'>(choose => {
+        closeUnsavedPrompt.value = { choose };
+      });
+      closeUnsavedPrompt.value = undefined;
+      if (choice === 'return') return;
+    }
+    if (await isBusy()) {
+      void notify(t('messages.close_busy'));
+      return;
+    }
+    allowClose = true;
+    await getCurrentWindow().destroy();
+  } finally {
+    closing = false;
+  }
+}
 
 async function updateMaximized() {
   if (isDesktop()) maximized.value = await call('is_window_maximized').catch(() => false);
@@ -56,13 +94,12 @@ async function windowAction(action: 'minimize' | 'maximize' | 'close') {
     await call(maximized.value ? 'unmaximize_window' : 'maximize_window').catch(() => undefined);
     await updateMaximized();
   } else {
-    if (action === 'close') await flushSettings();
     await call(action === 'minimize' ? 'minimize_window' : 'close_window').catch(() => undefined);
   }
 }
 
 onMounted(() => {
-  if (isDesktop()) closeListener = getCurrentWindow().onCloseRequested(flushSettings);
+  if (isDesktop()) closeListener = getCurrentWindow().onCloseRequested(handleCloseRequested);
   void updateMaximized();
   window.addEventListener('resize', updateMaximized);
 });

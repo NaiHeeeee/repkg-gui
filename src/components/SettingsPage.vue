@@ -2,6 +2,10 @@
   <div id="settings" class="page p-8">
       <div class="max-w-2xl mx-auto space-y-8">
           <h2 class="text-2xl font-bold">{{ t('settings.title') }}</h2>
+          <div v-if="isDesktop()">
+              <button type="button" class="glass-effect rounded-md px-3 py-2" @click="legacyFile?.click()">{{ t('buttons.import_settings') }}</button>
+              <input ref="legacyFile" type="file" accept=".json" hidden @change="importSettings">
+          </div>
           <!-- 外观设置 -->
           <div>
               <h3 class="text-lg font-semibold mb-4">{{ t('settings.appearance') }}</h3>
@@ -52,19 +56,19 @@
                               <button id="scan-workshop-paths" type="button" :disabled="scanning" @click="autoScanWorkshop"
                                   class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md disabled:opacity-50"
                                   >{{ t('buttons.auto_scan') }}</button>
-                              <button id="save-workshop-path" type="button" @click="saveWorkshop" class="glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+                              <button id="save-workshop-path" type="button" :disabled="savingWorkshopPaths" @click="saveWorkshop" class="glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] transition-colors rounded-md disabled:opacity-50"
                                   >{{ t('buttons.save') }}</button>
                           </div>
                       </div>
                       <div class="space-y-2 mb-2">
-                          <div v-for="(_, index) in workshopPaths" :key="index" class="flex items-center gap-2">
-                              <input type="text" :id="index === 0 ? 'workshop-path' : `workshop-path-${index}`" v-model="workshopPaths[index]"
+                          <div v-for="(row, index) in workshopPaths" :key="row.id" class="flex items-center gap-2">
+                              <input type="text" :id="index === 0 ? 'workshop-path' : `workshop-path-${index}`" v-model="row.value"
                                   class="workshop-path-input min-w-0 flex-1 p-2 rounded-md glass-effect border border-[var(--border-color)] text-sm"
                                   :aria-label="t('workshop.custom_path')" :placeholder="t('workshop.placeholder')">
-                              <button type="button" @click="browseWorkshop(index)"
+                              <button type="button" @click="browseWorkshop(row.id)"
                                   class="workshop-browse-btn shrink-0 glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
                                   >{{ t('buttons.browse') }}</button>
-                              <button type="button" @click="removeWorkshopRow(index)"
+                              <button type="button" @click="removeWorkshopRow(row.id)"
                                   class="workshop-remove-btn shrink-0 glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
                                   :aria-label="t('buttons.remove_path')" :title="t('buttons.remove_path')">×</button>
                           </div>
@@ -219,12 +223,31 @@ import type { Language, TranslationKey, TranslationParams } from '../i18n';
 import { call, isDesktop } from '../lib/desktop';
 import { chooseFolder } from '../lib/extraction';
 import { notify } from '../lib/notifications';
-import { saveSetting, settings } from '../lib/settings';
-import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers } from '../lib/workshop';
+import { importLegacySettings, saveSetting, settings } from '../lib/settings';
+import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
 import BackgroundSettings from './BackgroundSettings.vue';
 
 const languageOpen = ref(false);
-const workshopPaths = ref<string[]>(settings['workshop-paths'].length ? [...settings['workshop-paths']] : ['']);
+const legacyFile = ref<HTMLInputElement>();
+
+async function importSettings() {
+  const input = legacyFile.value;
+  const file = input?.files?.[0];
+  if (!input || !file) return;
+  input.value = '';
+  try {
+    if (await importLegacySettings(file)) {
+      void loadWallpapers();
+      await notify(t('messages.import_success'));
+    }
+  } catch (error) {
+    await notify(t('messages.import_failed') + '\n' + String(error));
+  }
+}
+let nextWorkshopRowId = 1;
+const makeWorkshopRow = (value = '') => ({ id: nextWorkshopRowId++, value });
+const toWorkshopRows = (paths: readonly string[]) => (paths.length ? paths : ['']).map(makeWorkshopRow);
+const workshopPaths = ref(toWorkshopRows(settings['workshop-paths']));
 const scanning = ref(false);
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const systemDark = ref(systemTheme.matches);
@@ -243,7 +266,7 @@ watchEffect(() => {
   root.classList.toggle('glass-disabled', !settings['glass-effect']);
 });
 watch(() => settings['workshop-paths'], value => {
-  workshopPaths.value = value.length ? [...value] : [''];
+  workshopPaths.value = toWorkshopRows(value);
 }, { deep: true });
 
 function updateSystemTheme(event: MediaQueryListEvent) {
@@ -261,34 +284,39 @@ function changeLanguage(value: Language) {
 }
 
 function addWorkshopRow() {
-  workshopPaths.value.push('');
+  workshopPaths.value.push(makeWorkshopRow());
 }
 
-function removeWorkshopRow(index: number) {
+function removeWorkshopRow(id: number) {
+  const index = workshopPaths.value.findIndex(row => row.id === id);
+  if (index === -1) return;
   if (workshopPaths.value.length <= 1) {
-    workshopPaths.value = [''];
+    workshopPaths.value = [makeWorkshopRow()];
     return;
   }
   workshopPaths.value.splice(index, 1);
 }
 
-async function browseWorkshop(index: number) {
+async function browseWorkshop(id: number) {
   const path = await chooseFolder();
   if (!path) return;
-  workshopPaths.value[index] = await completeWorkshopPath(path);
+  const completed = await completeWorkshopPath(path);
+  const row = workshopPaths.value.find(item => item.id === id);
+  if (row) row.value = completed;
 }
 
 async function autoScanWorkshop() {
   if (scanning.value) return;
   scanning.value = true;
   try {
-    const discovered = await discoverWorkshopPaths(workshopPaths.value);
+    const current = workshopPaths.value.map(row => row.value);
+    const discovered = await discoverWorkshopPaths(current);
     if (!discovered.length) {
       await notify(t('messages.scan_no_paths'));
       return;
     }
-    const merged = dedupePaths([...workshopPaths.value, ...discovered]);
-    workshopPaths.value = merged;
+    const merged = dedupePaths([...current, ...discovered]);
+    workshopPaths.value = toWorkshopRows(merged);
     await notify(t('messages.scan_found_paths', { count: discovered.length }));
   } finally {
     scanning.value = false;
@@ -296,13 +324,9 @@ async function autoScanWorkshop() {
 }
 
 async function saveWorkshop() {
-  const raw = workshopPaths.value.map(item => item.trim()).filter(Boolean);
+  const raw = workshopPaths.value.map(row => row.value.trim()).filter(Boolean);
   if (!raw.length) return notify(t('messages.enter_valid_path'));
-  const completed = dedupePaths(await Promise.all(raw.map(completeWorkshopPath)));
-  workshopPaths.value = completed;
-  if (!await saveSetting('workshop-paths', completed)) return;
-  await notify(t('messages.path_saved'));
-  void loadWallpapers();
+  if (await saveWorkshopPaths(raw)) await notify(t('messages.path_saved'));
 }
 
 const installedVersion = isDesktop() ? getVersion().then(value => {

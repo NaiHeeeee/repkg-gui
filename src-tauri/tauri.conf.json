@@ -7,7 +7,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "withGlobalTauri": true,
+    "withGlobalTauri": false,
     "windows": [
       {
         "title": "repkg-gui",
@@ -18,11 +18,24 @@
         "decorations": false,
         "transparent": false,
         "center": true,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-background-media-suspend --disable-backgrounding-occluded-windows"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required --disable-background-media-suspend --disable-backgrounding-occluded-windows"
       }
     ],
     "security": {
-      "csp": null,
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' https://fonts.googleapis.com",
+        "font-src": "'self' https://fonts.gstatic.com",
+        "img-src": "'self' data: asset: workshop-preview: http: https:",
+        "media-src": "'self' asset: workshop-preview: http: https:",
+        "connect-src": "'self' ipc: http://ipc.localhost https://ipc.localhost https://api.github.com",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "frame-ancestors": "'none'",
+        "frame-src": "'none'",
+        "form-action": "'none'"
+      },
       "assetProtocol": {
         "enable": true,
         "scope": [
@@ -42,7 +55,7 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "./bin/*"
+      "./bin/RePKG.exe"
     ],
     "publisher": "NaiHe",
     "copyright": "Copyright © 2024-2026 NaiHe",

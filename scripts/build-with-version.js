@@ -26,6 +26,11 @@ const versionManager = spawn(process.platform === 'win32' ? 'node' : 'node', ['s
   shell: process.platform === 'win32'
 });
 
+versionManager.on('error', (error) => {
+  console.error(`${colors.red}❌ 无法启动版本管理脚本: ${error.message}${colors.reset}`);
+  process.exit(1);
+});
+
 versionManager.on('close', (code) => {
   if (code === 0) {
     console.log(`\n${colors.green}✅ 版本检查完成，开始构建...${colors.reset}\n`);
@@ -42,11 +47,11 @@ versionManager.on('close', (code) => {
         console.log(`\n${colors.green}🎉 构建成功完成！${colors.reset}`);
       } else {
         console.log(`\n${colors.red}❌ 构建失败，错误码: ${buildCode}${colors.reset}`);
-        process.exit(buildCode);
+        process.exit(buildCode ?? 1);
       }
     });
   } else {
     console.log(`\n${colors.yellow}⚠️  版本管理被中断，取消构建${colors.reset}`);
-    process.exit(code);
+    process.exit(code ?? 1);
   }
 });

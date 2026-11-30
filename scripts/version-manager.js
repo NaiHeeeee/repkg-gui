@@ -8,6 +8,7 @@
 import fs from 'fs';
 import path from 'path';
 import readline from 'readline';
+import { fileURLToPath } from 'url';
 
 // 颜色工具
 const colors = {
@@ -189,20 +190,71 @@ function showCurrentVersion() {
 }
 
 /**
- * 更新所有文件的版本号
+ * 原子更新所有文件的版本号：先写入同目录临时文件再替换原文件，任一失败时回滚并抛出错误
  */
-async function updateAllVersions(newVersion) {
+export async function updateAllVersions(newVersion, io = fs) {
   console.log(`${colors.cyan}🔄 正在更新版本号...${colors.reset}\n`);
-  
-  let successCount = 0;
-  
-  VERSION_FILES.forEach(fileConfig => {
-    if (updateVersionInFile(fileConfig, newVersion)) {
-      successCount++;
+
+  const prepared = [];
+  for (const [index, fileConfig] of VERSION_FILES.entries()) {
+    const filePath = fileConfig.path;
+    const content = io.readFileSync(filePath, 'utf8');
+    const match = content.match(fileConfig.pattern);
+    if (!match) {
+      throw new Error(`在 ${filePath} 中未找到版本号`);
     }
-  });
-  
-  console.log(`\n${colors.green}✅ 版本号更新完成！${colors.reset} ${successCount}/${VERSION_FILES.length} 个文件已更新`);
+    const oldVersion = match[1];
+    const newContent = content.replace(fileConfig.pattern, match[0].replace(oldVersion, newVersion));
+    const tempPath = `${filePath}.ver-tmp-${process.pid}-${index}`;
+    prepared.push({ filePath, tempPath, originalContent: content, oldVersion, newContent });
+  }
+
+  const cleanupTemps = (items) => {
+    for (const item of items) {
+      try {
+        io.rmSync(item.tempPath, { force: true });
+      } catch {}
+    }
+  };
+
+  try {
+    for (const item of prepared) {
+      io.writeFileSync(item.tempPath, item.newContent, 'utf8');
+    }
+  } catch (error) {
+    cleanupTemps(prepared);
+    throw error;
+  }
+
+  const replaced = [];
+  try {
+    for (const item of prepared) {
+      io.renameSync(item.tempPath, item.filePath);
+      replaced.push(item);
+      console.log(`${colors.green}✅ ${item.filePath}${colors.reset}: ${colors.cyan}${item.oldVersion}${colors.reset} → ${colors.green}${newVersion}${colors.reset}`);
+    }
+  } catch (error) {
+    cleanupTemps(prepared.slice(replaced.length));
+    for (const item of replaced.reverse()) {
+      const restoreTemp = `${item.filePath}.ver-restore-${process.pid}`;
+      try {
+        io.writeFileSync(restoreTemp, item.originalContent, 'utf8');
+        io.renameSync(restoreTemp, item.filePath);
+      } catch (rollbackError) {
+        try {
+          io.rmSync(restoreTemp, { force: true });
+        } catch {}
+        try {
+          io.writeFileSync(item.filePath, item.originalContent, 'utf8');
+        } catch (fallbackError) {
+          console.error(`${colors.red}❌ 回滚 ${item.filePath} 失败:${colors.reset}`, fallbackError.message ?? rollbackError);
+        }
+      }
+    }
+    throw error;
+  }
+
+  console.log(`\n${colors.green}✅ 版本号更新完成！${colors.reset} ${replaced.length}/${VERSION_FILES.length} 个文件已更新`);
 }
 
 /**
@@ -287,12 +339,12 @@ async function main() {
  */
 async function checkBuildCommand() {
   const args = process.argv.slice(2);
-  
+
   if (args.includes('--build')) {
     console.log(`${colors.cyan}🔨 构建模式检测${colors.reset}\n`);
-    
+
     const { currentVersion, versionDetails } = showCurrentVersion();
-    
+
     // 检查并提示统一版本
     const unifiedVersion = await promptForUnifiedVersion(versionDetails);
     if (unifiedVersion) {
@@ -300,39 +352,39 @@ async function checkBuildCommand() {
       console.log(`\n${colors.green}🎉 所有文件版本号已统一为 v${unifiedVersion}${colors.reset}`);
       return;
     }
-    
+
     // 在构建模式下直接提示版本更新
     const rl = readline.createInterface({
       input: process.stdin,
       output: process.stdout
     });
-    
+
     console.log(`${colors.cyan}💡 构建模式下版本更新${colors.reset}`);
     console.log(`${colors.gray}  直接输入新版本号即可更新${colors.reset}`);
     console.log(`${colors.gray}  直接回车保持当前版本${colors.reset}\n`);
-    
-    rl.question(`${colors.cyan}请输入新版本号${colors.reset} (当前: ${colors.yellow}v${currentVersion}${colors.reset}, 直接回车跳过): `, async (input) => {
-      const cleanInput = input.replace(/[^\d.]/g, '').replace(/\.{2,}/g, '.').trim();
-      
-      if (cleanInput === '') {
-        console.log(`${colors.green}✅ 保持当前版本，继续执行构建命令${colors.reset}`);
-      } else if (!isValidVersion(cleanInput)) {
-        console.log(`${colors.red}❌ 无效的版本号格式，保持当前版本${colors.reset}`);
-      } else if (compareVersions(cleanInput, currentVersion) <= 0) {
-        console.log(`${colors.red}❌ 新版本号必须大于当前版本，保持当前版本${colors.reset}`);
-      } else {
-        await updateAllVersions(cleanInput);
-        console.log(`\n${colors.green}🎉 版本号已更新为 v${cleanInput}${colors.reset}`);
-        console.log(`${colors.green}✅ 可以继续执行构建命令${colors.reset}`);
-      }
-      
-      rl.close();
+
+    const input = await new Promise((resolve) => {
+      rl.question(`${colors.cyan}请输入新版本号${colors.reset} (当前: ${colors.yellow}v${currentVersion}${colors.reset}, 直接回车跳过): `, (answer) => {
+        rl.close();
+        resolve(answer);
+      });
     });
+
+    const cleanInput = input.replace(/[^\d.]/g, '').replace(/\.{2,}/g, '.').trim();
+
+    if (cleanInput === '') {
+      console.log(`${colors.green}✅ 保持当前版本，继续执行构建命令${colors.reset}`);
+    } else if (!isValidVersion(cleanInput)) {
+      console.log(`${colors.red}❌ 无效的版本号格式，保持当前版本${colors.reset}`);
+    } else if (compareVersions(cleanInput, currentVersion) <= 0) {
+      console.log(`${colors.red}❌ 新版本号必须大于当前版本，保持当前版本${colors.reset}`);
+    } else {
+      await updateAllVersions(cleanInput);
+      console.log(`\n${colors.green}🎉 版本号已更新为 v${cleanInput}${colors.reset}`);
+      console.log(`${colors.green}✅ 可以继续执行构建命令${colors.reset}`);
+    }
   } else {
-    main().catch(error => {
-      console.error(`${colors.red}❌ 主函数执行出错:${colors.reset}`, error);
-      process.exit(1);
-    });
+    await main();
   }
 }
 
@@ -348,4 +400,9 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 // 启动脚本
-checkBuildCommand();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  checkBuildCommand().catch(error => {
+    console.error(`${colors.red}❌ 版本管理执行失败:${colors.reset}`, error.message ?? error);
+    process.exit(1);
+  });
+}

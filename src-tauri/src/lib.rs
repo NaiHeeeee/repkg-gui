@@ -1,15 +1,18 @@
+use fs2::FileExt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 // 引入 RePKG 模块
 mod repkg;
-use repkg::{extract_pkg, get_file_info};
+use repkg::{extract_pkg, get_file_info, retry_extract_recovery};
 
 // 引入壁纸编辑器模块
 mod wallpaper_editor;
@@ -80,15 +83,19 @@ async fn check_file_exists(path: String) -> Result<bool, String> {
     Ok(Path::new(&path).exists())
 }
 
-fn replace_text_file(path: &Path, contents: &str) -> Result<(), String> {
+fn stage_settings_file(path: &Path, contents: &[u8]) -> Result<tempfile::NamedTempFile, String> {
     let directory = path.parent().ok_or("文件路径没有父目录")?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory)
         .map_err(|e| format!("无法创建临时文件: {e}"))?;
     temporary
-        .write_all(contents.as_bytes())
+        .write_all(contents)
         .and_then(|()| temporary.as_file().sync_all())
         .map_err(|e| format!("无法写入文件: {e}"))?;
-    temporary
+    Ok(temporary)
+}
+
+fn replace_text_file(path: &Path, contents: &str) -> Result<(), String> {
+    stage_settings_file(path, contents.as_bytes())?
         .persist(path)
         .map_err(|e| format!("无法替换文件: {}", e.error))?;
     Ok(())
@@ -100,6 +107,8 @@ enum SettingsFile {
     Missing,
     Ready { value: serde_json::Value },
     Invalid { revision: String },
+    #[serde(rename = "migration_blocked")]
+    MigrationBlocked { path: PathBuf, message: String },
 }
 
 fn settings_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -121,36 +130,147 @@ fn read_settings(path: &Path) -> io::Result<SettingsFile> {
     }
 }
 
+fn settings_path() -> Result<PathBuf, String> {
+    Ok(application_data_dir()?.join("settings.json"))
+}
+
+fn migrate_legacy_settings(path: &Path, legacy: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(format!("无法检查设置目录: {error}")),
+    }
+    let contents = match settings_bytes(legacy) {
+        Ok(Some(contents)) => contents,
+        Ok(None) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => return Ok(()),
+        Err(error) => return Err(format!("无法读取旧设置: {error}")),
+    };
+    create_initial_settings(path, &contents)
+}
+
+fn create_initial_settings(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let directory = path.parent().ok_or("设置文件没有父目录")?;
+    fs::create_dir_all(directory).map_err(|error| format!("无法创建设置目录: {error}"))?;
+    match stage_settings_file(path, contents)?.persist_noclobber(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(format!("无法建立设置文件: {}", error.error)),
+    }
+}
+
+fn read_settings_with_migration(
+    path: &Path,
+    legacy: Option<&Path>,
+    use_new_settings: bool,
+) -> Result<SettingsFile, String> {
+    let read = || read_settings(path).map_err(|error| format!("无法读取设置: {error}"));
+    let current = read()?;
+    if !matches!(current, SettingsFile::Missing) {
+        return Ok(current);
+    }
+    if use_new_settings {
+        create_initial_settings(path, b"{}")?;
+    } else if let Some(legacy) = legacy {
+        if let Err(message) = migrate_legacy_settings(path, legacy) {
+            return Ok(SettingsFile::MigrationBlocked { path: legacy.to_path_buf(), message });
+        }
+    }
+    read()
+}
+
 #[tauri::command]
-async fn read_settings_file() -> Result<SettingsFile, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        read_settings(Path::new("settings.json")).map_err(|e| format!("无法读取设置: {e}"))
+async fn read_settings_file(use_new_settings: Option<bool>) -> Result<SettingsFile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let legacy = std::env::current_exe().ok().map(|exe| exe.with_file_name("settings.json"));
+        read_settings_with_migration(&settings_path()?, legacy.as_deref(), use_new_settings.unwrap_or(false))
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn write_settings_file(revision: Option<String>, contents: String) -> Result<(), String> {
+async fn write_settings_file(
+    revision: Option<String>,
+    changes: serde_json::Map<String, serde_json::Value>,
+    background_preferences_only: Option<bool>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        static SETTINGS_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _lock = SETTINGS_WRITE.lock().map_err(|e| e.to_string())?;
-        let path = std::path::absolute("settings.json").map_err(|e| e.to_string())?;
-        if !serde_json::from_str::<serde_json::Value>(&contents).is_ok_and(|value| value.is_object()) {
-            return Err("新设置格式无效".into());
-        }
-        if let Some(revision) = revision {
-            recover_settings(&path, &revision, &contents)
-        } else {
-            match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.is_file() => (),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-                Err(error) => return Err(error.to_string()),
-                _ => return Err("设置路径不是普通文件".into()),
-            }
-            replace_text_file(&path, &contents)
-        }
+        let path = settings_path()?;
+        merge_settings(
+            &path,
+            revision.as_deref(),
+            changes,
+            background_preferences_only.unwrap_or(false),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn merge_settings(
+    path: &Path,
+    revision: Option<&str>,
+    changes: serde_json::Map<String, serde_json::Value>,
+    background_preferences_only: bool,
+) -> Result<(), String> {
+    static SETTINGS_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _thread_lock = SETTINGS_WRITE.lock().map_err(|e| e.to_string())?;
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("无法创建设置目录: {e}"))?;
+    }
+    let lock_path = path.with_extension("json.lock");
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| format!("无法打开设置锁文件: {e}"))?;
+    lock_file
+        .lock_exclusive()
+        .map_err(|e| format!("无法锁定设置文件: {e}"))?;
+
+    let result = (|| {
+        if let Some(revision) = revision {
+            let contents = serde_json::to_string_pretty(&serde_json::Value::Object(changes))
+                .map_err(|e| format!("无法序列化设置: {e}"))?;
+            return recover_settings(path, revision, &contents);
+        }
+
+        let mut merged = match settings_bytes(path).map_err(|e| format!("无法读取原设置: {e}"))? {
+            Some(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                Ok(serde_json::Value::Object(object)) => object,
+                _ => return Err(format!("SETTINGS_CORRUPT:{:x}", Sha256::digest(&bytes))),
+            },
+            None => serde_json::Map::new(),
+        };
+
+        for (key, value) in changes {
+            if key == "custom-background" && background_preferences_only {
+                if let (
+                    Some(serde_json::Value::Object(existing)),
+                    serde_json::Value::Object(incoming),
+                ) = (merged.get_mut("custom-background"), &value)
+                {
+                    if let Some(enabled) = incoming.get("enabled") {
+                        existing.insert("enabled".into(), enabled.clone());
+                    }
+                    if let Some(opacity) = incoming.get("opacity") {
+                        existing.insert("opacity".into(), opacity.clone());
+                    }
+                    continue;
+                }
+            }
+            merged.insert(key, value);
+        }
+
+        let contents = serde_json::to_string_pretty(&serde_json::Value::Object(merged))
+            .map_err(|e| format!("无法序列化设置: {e}"))?;
+        replace_text_file(path, &contents)
+    })();
+
+    let _ = FileExt::unlock(&lock_file);
+    result
 }
 
 fn recover_settings(path: &Path, revision: &str, contents: &str) -> Result<(), String> {
@@ -261,6 +381,33 @@ async fn refresh_background_webview(window: tauri::WebviewWindow) -> Result<bool
     }
 }
 
+#[derive(Default)]
+pub(crate) struct ActiveTasks(Arc<AtomicUsize>);
+
+pub(crate) struct TaskGuard(Arc<AtomicUsize>);
+
+impl ActiveTasks {
+    pub(crate) fn start(&self) -> TaskGuard {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        TaskGuard(Arc::clone(&self.0))
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+}
+
+impl Drop for TaskGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+fn has_active_tasks(tasks: tauri::State<'_, ActiveTasks>) -> bool {
+    tasks.is_busy()
+}
+
 #[tauri::command]
 async fn close_window(window: tauri::Window) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
@@ -322,11 +469,12 @@ async fn is_window_maximized(window: tauri::Window) -> Result<bool, String> {
     window.is_maximized().map_err(|e| e.to_string())
 }
 
+fn application_data_dir() -> Result<PathBuf, String> {
+    Ok(dirs::data_dir().ok_or("无法获取数据目录")?.join("repkg-gui"))
+}
+
 fn background_dir() -> Result<PathBuf, String> {
-    Ok(dirs::data_dir()
-        .ok_or("无法获取数据目录")?
-        .join("repkg-gui")
-        .join("backgrounds"))
+    Ok(application_data_dir()?.join("backgrounds"))
 }
 
 const BACKGROUND_IMAGES: [&str; 5] = ["jpg", "jpeg", "png", "gif", "webp"];
@@ -514,6 +662,14 @@ fn find_cached_background(
 pub fn run() {
     tauri::Builder::default()
         .manage(WorkshopLibrary::default())
+        .manage(ActiveTasks::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<ActiveTasks>().is_busy() {
+                    api.prevent_close();
+                }
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("workshop-preview", |context, request, responder| {
             let library = context.app_handle().state::<WorkshopLibrary>();
             let preview = (context.webview_label() == "main")
@@ -523,9 +679,7 @@ pub fn run() {
                 responder.respond(workshop_preview::serve(preview, request));
             });
         })
-        .plugin(tauri_plugin_upload::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_home_dir,
@@ -544,9 +698,11 @@ pub fn run() {
             maximize_window,
             unmaximize_window,
             refresh_background_webview,
+            has_active_tasks,
             close_window,
             is_window_maximized,
             extract_pkg,
+            retry_extract_recovery,
             get_file_info,
             import_to_wallpaper_editor,
             find_wallpaper_engine_steamapps,
@@ -560,6 +716,59 @@ pub fn run() {
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_legacy_settings_can_be_retried_or_bypassed_explicitly() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let legacy = temporary.path().join("settings.json");
+        let path = temporary.path().join("fresh/settings.json");
+        let retry = temporary.path().join("retry/settings.json");
+        let original = r#"{"theme":"dark"}"#;
+        fs::write(&legacy, original).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&legacy).unwrap();
+        let read = |path, use_new| read_settings_with_migration(path, Some(&legacy), use_new).unwrap();
+        assert!(matches!(read(&path, false), SettingsFile::MigrationBlocked { .. }));
+        assert!(matches!(read(&retry, false), SettingsFile::MigrationBlocked { .. }));
+        assert!(!path.exists());
+        assert!(matches!(read(&path, true), SettingsFile::Ready { .. }));
+        let changes = serde_json::json!({ "theme": "light" });
+        merge_settings(&path, None, changes.as_object().unwrap().clone(), false).unwrap();
+        assert!(matches!(read(&path, false), SettingsFile::Ready { value } if value == changes));
+        drop(lock);
+        assert!(matches!(read(&retry, false), SettingsFile::Ready { value } if value["theme"] == "dark"));
+        assert_eq!(fs::read_to_string(legacy).unwrap(), original);
+    }
+
+    #[test]
+    fn legacy_settings_are_copied_once_and_recovered_in_the_fixed_directory() {
+        let temporary = tempfile::tempdir().unwrap();
+        let legacy = temporary.path().join("settings.json");
+        let directory = temporary.path().join("data");
+        let path = directory.join("settings.json");
+        let broken = b"{\"theme\":\"\xff\"}";
+        fs::write(&legacy, broken).unwrap();
+        migrate_legacy_settings(&path, &legacy).unwrap();
+        let SettingsFile::Invalid { revision } = read_settings(&path).unwrap() else {
+            panic!("legacy settings were not copied verbatim");
+        };
+
+        let changes = serde_json::json!({ "theme": "dark" });
+        merge_settings(&path, Some(&revision), changes.as_object().unwrap().clone(), false).unwrap();
+        migrate_legacy_settings(&path, &legacy).unwrap();
+        let SettingsFile::Ready { value } = read_settings(&path).unwrap() else {
+            panic!("migration replaced the repaired settings");
+        };
+        assert_eq!(value, changes);
+        assert_eq!(fs::read(legacy).unwrap(), broken);
+        assert!(directory.join("settings.json.lock").is_file());
+        let backup = fs::read_dir(directory).unwrap().flatten()
+            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "bak"))
+            .unwrap();
+        assert_eq!(fs::read(backup.path()).unwrap(), broken);
+    }
 
     #[test]
     fn recovery_preserves_corrupt_settings_and_refuses_to_replace_changed_content() {
@@ -595,6 +804,93 @@ mod settings_tests {
 
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn incremental_settings_write_merges_and_reads_back_cleanly() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let initial = serde_json::json!({
+            "theme": "light",
+            "custom-background": { "enabled": true, "url": "https://example.com/bg.jpg", "opacity": 0.4 }
+        });
+        merge_settings(
+            &path,
+            None,
+            initial.as_object().unwrap().clone(),
+            false,
+        )
+        .unwrap();
+
+        let partial = serde_json::json!({
+            "language": "en-US",
+            "custom-background": { "enabled": false, "url": null, "opacity": 0.9 }
+        });
+        merge_settings(
+            &path,
+            None,
+            partial.as_object().unwrap().clone(),
+            true,
+        )
+        .unwrap();
+
+        let SettingsFile::Ready { value } = read_settings(&path).unwrap() else {
+            panic!("expected ready settings file");
+        };
+        assert_eq!(value["theme"], "light");
+        assert_eq!(value["language"], "en-US");
+        assert_eq!(value["custom-background"]["enabled"], false);
+        assert_eq!(value["custom-background"]["opacity"], 0.9);
+        assert_eq!(value["custom-background"]["url"], "https://example.com/bg.jpg");
+    }
+
+    #[test]
+    fn independent_writers_merge_fields_under_the_file_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        fs::write(&path, br#"{"custom-background":{"url":"new.jpg","opacity":0.1}}"#).unwrap();
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for change in [
+                serde_json::json!({"theme":"dark"}),
+                serde_json::json!({"custom-background":{"url":"stale.jpg","opacity":0.8}}),
+            ] {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    merge_settings(path, None, change.as_object().unwrap().clone(), true).unwrap();
+                });
+            }
+        });
+        let SettingsFile::Ready { value } = read_settings(&path).unwrap() else {
+            panic!("expected ready settings file");
+        };
+        assert_eq!(value["theme"], "dark");
+        assert_eq!(value["custom-background"]["url"], "new.jpg");
+        assert_eq!(value["custom-background"]["opacity"], 0.8);
+    }
+
+    #[test]
+    fn opacity_patch_preserves_enabled_state_set_by_another_instance() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        fs::write(
+            &path,
+            br#"{"custom-background":{"enabled":false,"opacity":0.3,"url":"https://example.com/bg.jpg"}}"#,
+        )
+        .unwrap();
+
+        let opacity_patch = serde_json::json!({
+            "custom-background": { "opacity": 0.85 }
+        });
+        merge_settings(&path, None, opacity_patch.as_object().unwrap().clone(), true).unwrap();
+
+        let SettingsFile::Ready { value } = read_settings(&path).unwrap() else {
+            panic!("expected ready settings file");
+        };
+        assert_eq!(value["custom-background"]["enabled"], false);
+        assert_eq!(value["custom-background"]["opacity"], 0.85);
+        assert_eq!(value["custom-background"]["url"], "https://example.com/bg.jpg");
     }
 
     #[test]
@@ -663,5 +959,21 @@ mod settings_tests {
         fs::write(&image, b"small fixture").unwrap();
         let cached = cache_background_file(&image, &cache).unwrap();
         assert_eq!(fs::read(cached.file_path).unwrap(), b"small fixture");
+    }
+
+    #[test]
+    fn active_tasks_tracks_concurrent_guards_and_resets_on_drop() {
+        let tasks = ActiveTasks::default();
+        assert!(!tasks.is_busy());
+        {
+            let _first = tasks.start();
+            assert!(tasks.is_busy());
+            {
+                let _second = tasks.start();
+                assert!(tasks.is_busy());
+            }
+            assert!(tasks.is_busy());
+        }
+        assert!(!tasks.is_busy());
     }
 }

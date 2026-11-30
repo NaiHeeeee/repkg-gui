@@ -5,6 +5,7 @@ interface Notification {
   message: string;
   titleKey: TranslationKey;
   duration: number;
+  action?: { labelKey: TranslationKey; run: () => void };
   finish: () => void;
 }
 
@@ -13,11 +14,15 @@ let queue = Promise.resolve();
 
 export function notify(
   message: string,
-  { titleKey = 'messages.notification_title', duration = 0 }: { titleKey?: TranslationKey; duration?: number } = {}
+  { titleKey = 'messages.notification_title', duration = 0, action }: {
+    titleKey?: TranslationKey;
+    duration?: number;
+    action?: Notification['action'];
+  } = {}
 ) {
   queue = queue.then(() => new Promise<void>(resolve => {
     const item: Notification = {
-      message, titleKey, duration,
+      message, titleKey, duration, action,
       finish() {
         if (notification.value !== item) return;
         notification.value = undefined;

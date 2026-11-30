@@ -42,11 +42,41 @@
         </main>
         <WallpaperDetails />
     </div>
+    <dialog id="import-conflict" ref="conflictDialog" class="rounded-xl p-5 shadow-2xl"
+        aria-labelledby="import-conflict-message" @close="finishConflict">
+        <p id="import-conflict-message">{{ t('messages.project_exists', { path: importConflict?.path ?? '' }) }}</p>
+        <form method="dialog" class="mt-5 flex justify-end gap-2">
+            <button value="cancel" class="glass-effect rounded-md px-3">{{ t('buttons.cancel') }}</button>
+            <button value="replace" :disabled="!importConflict?.canReplace" class="glass-effect rounded-md px-3 disabled:opacity-50">{{ t('buttons.replace_project') }}</button>
+            <button value="copy" autofocus class="btn-blue rounded-md px-3">{{ t('buttons.save_copy') }}</button>
+        </form>
+    </dialog>
+    <dialog id="close-unsaved" ref="closeUnsavedDialog" class="rounded-xl p-5 shadow-2xl"
+        aria-labelledby="close-unsaved-message" @close="finishCloseUnsaved">
+        <p id="close-unsaved-message">{{ t('messages.close_unsaved_settings') }}</p>
+        <form method="dialog" class="mt-5 flex justify-end gap-2">
+            <button value="discard" class="glass-effect rounded-md px-3">{{ t('buttons.discard_and_close') }}</button>
+            <button value="return" autofocus class="btn-blue rounded-md px-3">{{ t('buttons.return_to_app') }}</button>
+        </form>
+    </dialog>
+    <dialog ref="legacyMigrationDialog" class="max-w-lg rounded-xl p-5 shadow-2xl"
+        aria-labelledby="legacy-migration-message" @cancel.prevent @close="finishLegacyMigration">
+        <p id="legacy-migration-message">{{ t('messages.legacy_migration_blocked') }}</p>
+        <p class="mt-2 break-all text-sm text-[var(--text-secondary)]">{{ legacyMigrationPrompt?.path }}</p>
+        <p class="mt-1 text-sm text-[var(--text-secondary)]">{{ legacyMigrationPrompt?.message }}</p>
+        <form method="dialog" class="mt-5 flex flex-wrap justify-end gap-2">
+            <button value="new" type="submit" class="glass-effect rounded-md px-3">{{ t('buttons.use_new_settings') }}</button>
+            <button value="retry" type="submit" autofocus class="btn-blue rounded-md px-3">{{ t('buttons.retry_migration') }}</button>
+        </form>
+    </dialog>
     <dialog id="app-notification" ref="dialog" @close="finishNotification" class="rounded-xl p-5 shadow-2xl"
         aria-labelledby="app-notification-title" aria-describedby="app-notification-message">
         <h2 id="app-notification-title" class="text-lg font-semibold">{{ t(notification?.titleKey ?? 'messages.notification_title') }}</h2>
-        <p id="app-notification-message" class="mt-2 text-sm text-[var(--text-secondary)]">{{ notification?.message }}</p>
-        <form method="dialog" class="mt-5 flex justify-end">
+        <p id="app-notification-message" class="mt-2 max-h-[60vh] overflow-y-auto whitespace-pre-wrap break-words text-sm text-[var(--text-secondary)]">{{ notification?.message }}</p>
+        <form method="dialog" class="mt-5 flex flex-wrap justify-end gap-2">
+            <button v-if="notification?.action" type="button"
+                class="glass-effect rounded-md px-3" @click="runNotificationAction"
+                >{{ t(notification.action.labelKey) }}</button>
             <button type="submit" autofocus
                 class="btn-blue min-h-10 px-4 py-2 text-sm rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-fg)]"
                 >{{ t('buttons.confirm') }}</button>
@@ -58,9 +88,9 @@
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { setLanguage, t } from './i18n';
 import { drawerOpen } from './lib/details';
-import { initializeSettings, settings } from './lib/settings';
+import { closeUnsavedPrompt, initializeSettings, legacyMigrationPrompt, settings } from './lib/settings';
 import { notification } from './lib/notifications';
-import { restoreExtractPaths } from './lib/extraction';
+import { importConflict, restoreExtractPaths } from './lib/extraction';
 import { loadWallpapers } from './lib/workshop';
 import TitleBar from './components/TitleBar.vue';
 import ManualExtract from './components/ManualExtract.vue';
@@ -71,6 +101,62 @@ import WallpaperDetails from './components/WallpaperDetails.vue';
 type Page = 'home' | 'manual' | 'settings';
 const page = ref<Page>('home');
 const dialog = ref<HTMLDialogElement>();
+const conflictDialog = ref<HTMLDialogElement>();
+const closeUnsavedDialog = ref<HTMLDialogElement>();
+const legacyMigrationDialog = ref<HTMLDialogElement>();
+
+watch(legacyMigrationPrompt, prompt => {
+  const element = legacyMigrationDialog.value;
+  if (prompt && element && !element.open) {
+    element.returnValue = 'retry';
+    element.showModal();
+  }
+}, { flush: 'post' });
+
+function finishLegacyMigration() {
+  const element = legacyMigrationDialog.value;
+  if (element && !element.open) {
+    legacyMigrationPrompt.value?.choose(element.returnValue === 'new' ? 'new' : 'retry');
+  }
+}
+
+watch(closeUnsavedPrompt, prompt => {
+  if (!prompt) return;
+  const element = closeUnsavedDialog.value;
+  if (!element) return prompt.choose('return');
+  element.returnValue = 'return';
+  try {
+    element.showModal();
+  } catch {
+    prompt.choose('return');
+    if (element.open) element.close();
+  }
+}, { flush: 'post' });
+
+function finishCloseUnsaved() {
+  if (closeUnsavedDialog.value?.open) return;
+  const choice = closeUnsavedDialog.value?.returnValue;
+  closeUnsavedPrompt.value?.choose(choice === 'discard' ? 'discard' : 'return');
+}
+
+watch(importConflict, conflict => {
+  if (!conflict) return;
+  const element = conflictDialog.value;
+  if (!element) return conflict.choose('cancel');
+  element.returnValue = 'cancel';
+  try {
+    element.showModal();
+  } catch {
+    conflict.choose('cancel');
+    if (element.open) element.close();
+  }
+}, { flush: 'post' });
+
+function finishConflict() {
+  if (conflictDialog.value?.open) return;
+  const choice = conflictDialog.value?.returnValue;
+  importConflict.value?.choose(choice === 'copy' || choice === 'replace' ? choice : 'cancel');
+}
 
 function navigate(nextPage: Page) {
   page.value = nextPage;
@@ -105,6 +191,12 @@ function finishNotification() {
   if (!dialog.value?.open) notification.value?.finish();
 }
 
+function runNotificationAction() {
+  const action = notification.value?.action;
+  dialog.value?.close();
+  action?.run();
+}
+
 function blockContextMenu(event: MouseEvent) {
   event.preventDefault();
 }
@@ -124,6 +216,8 @@ onMounted(async () => {
   void loadWallpapers();
 });
 onUnmounted(() => {
+  closeUnsavedPrompt.value?.choose('return');
+  importConflict.value?.choose('cancel');
   notification.value?.finish();
   window.removeEventListener('contextmenu', blockContextMenu);
   window.removeEventListener('dragstart', blockImageDrag);

@@ -3,7 +3,7 @@
     <div class="flex items-center justify-between mb-3">
       <span class="font-medium">{{ t('background.title') }}</span>
       <label class="toggle-switch">
-        <input id="custom-bg-toggle" type="checkbox" v-model="enabled" :disabled="!hydrated" :aria-label="t('background.title')" @change="persist('background-preferences')">
+        <input id="custom-bg-toggle" type="checkbox" v-model="enabled" :disabled="!hydrated" :aria-label="t('background.title')" @change="persistPreference({ enabled })">
         <span class="toggle-slider"></span>
       </label>
     </div>
@@ -65,7 +65,7 @@
 
       <div>
         <label for="bg-opacity" class="block text-sm font-medium mb-2">{{ t('background.opacity') }}</label>
-        <input id="bg-opacity" v-model.number="opacity" type="range" min="0" max="1" step="0.01" class="w-full" :disabled="!hydrated" @input="persist('background-preferences')">
+        <input id="bg-opacity" v-model.number="opacity" type="range" min="0" max="1" step="0.01" class="w-full" :disabled="!hydrated" @input="persistPreference({ opacity })">
         <span id="opacity-value" class="text-xs text-[var(--text-secondary)]">{{ t('background.opacity_value', { value: Math.round(opacity * 100) }) }}</span>
       </div>
       <div class="flex items-center justify-between mt-4">
@@ -98,7 +98,7 @@ import type { TranslationKey } from '../i18n';
 import { keepBackgroundVideoPlaying } from '../lib/background-playback';
 import { call, convertFileSrc, isDesktop } from '../lib/desktop';
 import { notify } from '../lib/notifications';
-import { initializeSettings, parseBackgroundUrl, saveSetting, settings, settingsRecovered } from '../lib/settings';
+import { backgroundImported, initializeSettings, parseBackgroundUrl, saveBackgroundPreference, saveSetting, settings, settingsRecovered } from '../lib/settings';
 import type { BackgroundSettings, MediaType } from '../lib/settings';
 
 interface Media { url: string; type: MediaType }
@@ -136,24 +136,27 @@ let selectionVersion = 0;
 let previewTimer: number | undefined;
 let unresolvedLocal: BackgroundSettings | undefined;
 
-function persist(kind?: 'automatic' | 'background-preferences') {
-  if (!hydrated.value) return;
+function buildState(): BackgroundSettings {
   const local = appliedLocal.value;
-  if (kind === 'background-preferences' && settings['custom-background']) {
-    return saveSetting('custom-background', {
-      ...settings['custom-background'], enabled: enabled.value, opacity: opacity.value
-    }, kind);
-  }
   if (unresolvedLocal) {
-    return saveSetting('custom-background', { ...unresolvedLocal, enabled: enabled.value, opacity: opacity.value }, kind);
+    return { ...unresolvedLocal, enabled: enabled.value, opacity: opacity.value };
   }
-  const state: BackgroundSettings = {
+  return {
     enabled: enabled.value, opacity: opacity.value, type: local?.browserFile ? null : current.value?.type ?? null,
     url: local ? null : current.value?.url ?? null,
     isLocalFile: !!local?.path, filePath: local?.path ?? null,
     fileName: local?.name ?? null, fileSize: local?.size ?? null, fileType: local?.mimeType ?? null
   };
-  return saveSetting('custom-background', state, kind);
+}
+
+function persist(kind?: 'automatic') {
+  if (!hydrated.value) return;
+  return saveSetting('custom-background', buildState(), kind);
+}
+
+function persistPreference(patch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity'>>) {
+  if (!hydrated.value) return;
+  return saveBackgroundPreference(patch);
 }
 
 function discardSelection() {
@@ -314,13 +317,16 @@ watch(backgroundVideo, (video, _, onCleanup) => {
   if (video) onCleanup(keepBackgroundVideoPlaying(video, () => opacity.value));
 }, { flush: 'post' });
 
-async function hydrateBackground() {
+async function hydrateBackground(imported = false) {
+  if (imported) discardSelection();
   const version = selectionVersion;
   const saved = settings['custom-background'];
   enabled.value = saved?.enabled ?? false;
   opacity.value = saved?.opacity ?? 0.3;
-  if (hydrated.value && version !== 0) return;
+  if (!imported && hydrated.value && version !== 0) return;
   changeMedia();
+  urlInput.value = '';
+  if (fileInput.value) fileInput.value.value = '';
   unresolvedLocal = saved?.isLocalFile ? saved : undefined;
   hydrated.value = true;
   if (!saved) return;
@@ -344,6 +350,7 @@ async function hydrateBackground() {
 }
 
 watch(settingsRecovered, () => { void hydrateBackground(); });
+watch(backgroundImported, () => { void hydrateBackground(true); }, { flush: 'sync' });
 onMounted(async () => {
   const version = selectionVersion;
   await initializeSettings();

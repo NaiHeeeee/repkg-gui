@@ -1,4 +1,4 @@
-import { ref, shallowReactive } from 'vue';
+import { ref, shallowReactive, shallowRef } from 'vue';
 import { detectLanguage, isLanguage, t } from '../i18n';
 import type { Language } from '../i18n';
 import { call, isDesktop } from './desktop';
@@ -57,14 +57,31 @@ const defaults: Settings = {
 
 export const settings = shallowReactive({ ...defaults });
 export const settingsRecovered = ref(0);
+export const backgroundImported = ref(0);
+export const legacyMigrationPrompt = shallowRef<{
+  path: string;
+  message: string;
+  choose: (choice: 'retry' | 'new') => void;
+}>();
+export const closeUnsavedPrompt = shallowRef<{ choose: (choice: 'return' | 'discard') => void }>();
 let initialization: Promise<boolean> | undefined;
 let loaded: boolean | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let pending: { done: Promise<boolean>; finish: (saved: boolean) => void } | undefined;
 let writing: Promise<void> | undefined;
 let saveFailurePending = false;
-let recoveryEdits: Partial<Settings> = {};
-let recoveryReplacedBackground = false;
+let edits: Partial<Settings> = {};
+let backgroundPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity'>> = {};
+let replacedBackground = false;
+let workshopPathRevision = 0;
+
+export function getWorkshopPathRevision() {
+  return workshopPathRevision;
+}
+
+export function bumpWorkshopPathRevision() {
+  return ++workshopPathRevision;
+}
 
 class InvalidSettings extends Error {
   constructor(readonly revision: string) {
@@ -105,7 +122,15 @@ function readBackground(value: unknown): BackgroundSettings | null {
 async function readSettings() {
   const stored: Record<string, unknown> = Object.create(null);
   if (isDesktop()) {
-    const file = await call('read_settings_file');
+    let file = await call('read_settings_file');
+    while (file.status === 'migration_blocked') {
+      const { path, message } = file;
+      const choice = await new Promise<'retry' | 'new'>(choose => {
+        legacyMigrationPrompt.value = { path, message, choose };
+      });
+      legacyMigrationPrompt.value = undefined;
+      file = await call('read_settings_file', { useNewSettings: choice === 'new' });
+    }
     if (file.status === 'invalid') throw new InvalidSettings(file.revision);
     if (file.status === 'ready') Object.assign(stored, file.value);
   } else {
@@ -121,6 +146,10 @@ async function readSettings() {
     }
   }
 
+  return parseSettings(stored);
+}
+
+function parseSettings(stored: Record<string, unknown>) {
   const parsed = { ...defaults, 'workshop-paths': [] as string[] };
   for (const key of Object.keys(defaults) as (keyof Settings)[]) {
     const value = stored[key];
@@ -170,29 +199,157 @@ function reportSaveFailure(error: unknown) {
   void notify(t('messages.settings_save_failed') + '\n' + error).finally(() => { saveFailurePending = false; });
 }
 
+function emptyBackground(): BackgroundSettings {
+  return {
+    enabled: false,
+    url: null,
+    type: null,
+    opacity: 0.3,
+    isLocalFile: false,
+    fileName: null,
+    fileSize: null,
+    fileType: null,
+    filePath: null,
+  };
+}
+
 async function writeDesktopSettings() {
+  const changes = edits;
+  const bgPatch = backgroundPatch;
+  const replaceBackground = replacedBackground;
+  edits = {};
+  backgroundPatch = {};
+  replacedBackground = false;
+  try {
+    await persistChanges(changes, replaceBackground, bgPatch);
+  } catch (error) {
+    edits = { ...changes, ...edits };
+    if (
+      replaceBackground &&
+      !replacedBackground &&
+      Object.keys(backgroundPatch).length > 0
+    ) {
+      edits['custom-background'] = {
+        ...(changes['custom-background'] ?? emptyBackground()),
+        ...backgroundPatch,
+      };
+      backgroundPatch = {};
+    } else if (!replacedBackground) {
+      backgroundPatch = { ...bgPatch, ...backgroundPatch };
+    }
+    replacedBackground ||= replaceBackground;
+    throw error;
+  }
+}
+
+function buildPayload(
+  changes: Partial<Settings>,
+  replaceBackground: boolean,
+  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity'>>,
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = { ...changes };
+  if (Object.keys(bgPatch).length > 0) {
+    if (!replaceBackground) {
+      payload['custom-background'] = { ...bgPatch };
+    } else {
+      payload['custom-background'] = {
+        ...((payload['custom-background'] as BackgroundSettings | null) ?? emptyBackground()),
+        ...bgPatch,
+      };
+    }
+  }
+  return payload;
+}
+
+async function recoverAndWrite(
+  revision: string,
+  changes: Partial<Settings>,
+  replaceBackground: boolean,
+  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity'>>,
+) {
+  const currentBg = settings['custom-background'];
+  const fullChanges: Partial<Settings> = {
+    ...settings,
+    ...changes,
+    ...(!replaceBackground && Object.keys(bgPatch).length > 0 && currentBg
+      ? { 'custom-background': { ...currentBg, ...bgPatch } }
+      : {}),
+  };
+  await call('write_settings_file', {
+    revision,
+    changes: fullChanges,
+    backgroundPreferencesOnly: false,
+  });
+}
+
+function applyRestoredSettings(
+  restored: Settings,
+  changes: Partial<Settings>,
+  replaceBackground: boolean,
+  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity'>>,
+) {
+  let mergedBackground: BackgroundSettings | null = restored['custom-background'];
+  if (replaceBackground && Object.hasOwn(changes, 'custom-background')) {
+    mergedBackground = changes['custom-background'] ?? null;
+  }
+  if (Object.keys(bgPatch).length > 0) {
+    mergedBackground = { ...(mergedBackground ?? emptyBackground()), ...bgPatch };
+  }
+  if (replacedBackground && Object.hasOwn(edits, 'custom-background')) {
+    mergedBackground = edits['custom-background'] ?? null;
+  }
+  if (Object.keys(backgroundPatch).length > 0) {
+    mergedBackground = { ...(mergedBackground ?? emptyBackground()), ...backgroundPatch };
+  }
+  Object.assign(settings, restored, changes, edits);
+  settings['custom-background'] = mergedBackground;
+  settingsRecovered.value++;
+}
+
+async function persistChanges(
+  changes: Partial<Settings>,
+  replaceBackground: boolean,
+  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity'>>,
+) {
   let revision: string | undefined;
   if (!loaded) {
     try {
       const restored = await readSettings();
-      const oldBackground = restored['custom-background'];
-      const editedBackground = recoveryEdits['custom-background'];
-      if (!recoveryReplacedBackground && oldBackground && editedBackground) {
-        const { enabled, opacity } = editedBackground;
-        recoveryEdits['custom-background'] = { ...oldBackground, enabled, opacity };
-      }
-      Object.assign(settings, restored, recoveryEdits);
-      settingsRecovered.value++;
+      applyRestoredSettings(restored, changes, replaceBackground, bgPatch);
     } catch (error) {
       if (!(error instanceof InvalidSettings)) throw error;
       revision = error.revision;
     }
   }
-  const contents = JSON.stringify(settings, null, 2);
-  await call('write_settings_file', { revision, contents });
+  if (revision) {
+    await recoverAndWrite(revision, changes, replaceBackground, bgPatch);
+    loaded = true;
+    return;
+  }
+  try {
+    await call('write_settings_file', {
+      revision: undefined,
+      changes: buildPayload(changes, replaceBackground, bgPatch),
+      backgroundPreferencesOnly: !replaceBackground,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.startsWith('SETTINGS_CORRUPT:')) throw error;
+    loaded = false;
+    try {
+      const restored = await readSettings();
+      applyRestoredSettings(restored, changes, replaceBackground, bgPatch);
+      await call('write_settings_file', {
+        revision: undefined,
+        changes: buildPayload(changes, replaceBackground, bgPatch),
+        backgroundPreferencesOnly: !replaceBackground,
+      });
+    } catch (readError) {
+      if (!(readError instanceof InvalidSettings)) throw readError;
+      await recoverAndWrite(readError.revision, changes, replaceBackground, bgPatch);
+    }
+  }
   loaded = true;
-  recoveryEdits = {};
-  recoveryReplacedBackground = false;
 }
 
 function writePending() {
@@ -208,17 +365,72 @@ function writePending() {
   return writing;
 }
 
+function ensurePending() {
+  if (!pending) {
+    let finish!: (saved: boolean) => void;
+    const done = new Promise<boolean>(resolve => { finish = resolve; });
+    pending = { done, finish };
+  }
+  return pending;
+}
+
+function hasPendingEdits() {
+  return Object.keys(edits).length > 0 || Object.keys(backgroundPatch).length > 0;
+}
+
 export async function flushSettings() {
-  while (writing || pending) {
+  let retried = false;
+  while (writing || pending || (isDesktop() && !retried && hasPendingEdits())) {
     clearTimeout(timer);
     timer = undefined;
-    await writePending();
+    if (!writing && !pending) {
+      retried = true;
+      ensurePending();
+    }
+    await (writing ?? writePending());
   }
+  return !hasPendingEdits() && !pending && !writing;
+}
+
+export async function saveBackgroundPreference(
+  patch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity'>>,
+) {
+  if (loaded === undefined) await initializeSettings();
+  const base = (replacedBackground ? edits['custom-background'] : settings['custom-background']) ?? emptyBackground();
+  settings['custom-background'] = { ...base, ...patch };
+
+  if (!isDesktop()) {
+    try {
+      localStorage.setItem('repkg-custom-background', JSON.stringify(settings['custom-background']));
+      loaded = true;
+      return true;
+    } catch (error) {
+      reportSaveFailure(error);
+      return false;
+    }
+  }
+
+  if (replacedBackground) {
+    edits['custom-background'] = settings['custom-background'];
+  } else {
+    backgroundPatch = { ...backgroundPatch, ...patch };
+  }
+  const batch = ensurePending();
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    timer = undefined;
+    await writing;
+    if (timer === undefined) void writePending();
+  }, 250);
+  return batch.done;
 }
 
 export async function saveSetting<K extends keyof Settings>(
-  key: K, value: Settings[K], kind?: 'automatic' | 'background-preferences'
+  key: K, value: Settings[K], kind?: 'automatic'
 ) {
+  if ((key === 'workshop-paths' || key === 'workshop-path') && kind !== 'automatic') {
+    bumpWorkshopPathRevision();
+  }
   if (loaded === undefined) await initializeSettings();
   if (!loaded && kind === 'automatic') return false;
   let nextValue = value;
@@ -242,21 +454,64 @@ export async function saveSetting<K extends keyof Settings>(
     }
   }
 
-  if (!loaded) {
-    recoveryEdits[key] = nextValue;
-    if (key === 'workshop-paths') recoveryEdits['workshop-path'] = settings['workshop-path'];
-    if (key === 'custom-background' && kind !== 'background-preferences') recoveryReplacedBackground = true;
+  edits[key] = nextValue;
+  if (key === 'workshop-paths') edits['workshop-path'] = settings['workshop-path'];
+  if (key === 'custom-background') {
+    replacedBackground = true;
+    backgroundPatch = {};
   }
-  if (!pending) {
-    let finish!: (saved: boolean) => void;
-    const done = new Promise<boolean>(resolve => { finish = resolve; });
-    pending = { done, finish };
-  }
+  const batch = ensurePending();
   clearTimeout(timer);
   timer = setTimeout(async () => {
     timer = undefined;
     await writing;
     if (timer === undefined) void writePending();
   }, 250);
-  return pending.done;
+  return batch.done;
+}
+
+function isValidBackground(value: unknown) {
+  if (value === null) return true;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const data = value as Record<string, unknown>;
+  if ('enabled' in data && typeof data.enabled !== 'boolean') return false;
+  if ('opacity' in data && (typeof data.opacity !== 'number' || !Number.isFinite(data.opacity))) return false;
+  if ('isLocalFile' in data && typeof data.isLocalFile !== 'boolean') return false;
+  if ('type' in data && data.type !== null && data.type !== 'image' && data.type !== 'video') return false;
+  if ('url' in data && data.url !== null && !parseBackgroundUrl(data.url)) return false;
+  for (const field of ['fileName', 'fileType', 'filePath'] as const) {
+    if (field in data && data[field] !== null && typeof data[field] !== 'string') return false;
+  }
+  if ('fileSize' in data && data.fileSize !== null
+    && (typeof data.fileSize !== 'number' || !Number.isSafeInteger(data.fileSize) || data.fileSize < 0)) {
+    return false;
+  }
+  return true;
+}
+
+function validateImportedSetting(key: keyof Settings, value: unknown) {
+  if (key === 'custom-background') return isValidBackground(value);
+  if (key === 'workshop-paths') return Array.isArray(value) && value.every(item => typeof item === 'string');
+  if (key === 'language') return isLanguage(value);
+  if (key === 'theme') {
+    return value === 'light' || value === 'claude-light' || value === 'dark' || value === 'claude-dark' || value === 'system';
+  }
+  if (typeof defaults[key] === 'boolean') return typeof value === 'boolean' || value === 'true' || value === 'false';
+  return typeof value === 'string';
+}
+
+export async function importLegacySettings(file: File) {
+  const stored = JSON.parse(await file.text());
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw new Error(file.name);
+  const keys = (Object.keys(defaults) as (keyof Settings)[]).filter(key => Object.hasOwn(stored, key));
+  if (!keys.length) throw new Error(file.name);
+  for (const key of keys) {
+    if (!validateImportedSetting(key, stored[key])) throw new Error(`Invalid setting: ${key}`);
+  }
+  const parsed = parseSettings(stored);
+  if (keys.includes('workshop-path') && !keys.includes('workshop-paths')) keys.push('workshop-paths');
+  if (loaded === undefined) await initializeSettings();
+  const saves = keys.map(key => saveSetting(key, parsed[key]));
+  if (keys.includes('custom-background')) backgroundImported.value++;
+  return (await Promise.all(saves)).every(Boolean);
 }

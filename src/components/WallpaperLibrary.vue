@@ -75,20 +75,29 @@
           </div>
       </div>
 
+      <div v-if="status !== 'loading' && scanErrors.length" class="mb-4 rounded-lg bg-[var(--bg-secondary)] p-3 text-sm" role="status">
+          <h3 class="font-medium">{{ t('wallpapers.unreadable_folders') }}</h3>
+          <ul class="mt-1 list-disc space-y-1 pl-5 text-[var(--text-secondary)]">
+              <li v-for="error in scanErrors" :key="error.path">
+                  <span class="break-all">{{ error.path }}</span>
+                  <span class="block">{{ error.message }}</span>
+              </li>
+          </ul>
+      </div>
       <div id="wallpaper-grid" :aria-busy="status === 'loading'" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
           <div v-if="status === 'loading'" class="pointer-events-none fixed inset-0 grid place-items-center">
               <SpinnerIcon class="w-20 h-20 text-[var(--accent-fg)]" />
           </div>
           <div v-else-if="status === 'error'" class="col-span-full flex flex-col items-center py-16">
               <h3 class="text-lg font-semibold text-[var(--danger-text)] mb-2">{{ t('extract.load_failed') }}</h3>
-              <p class="text-sm text-[var(--text-secondary)] mb-4">{{ loadError }}</p>
+              <p v-if="loadError" class="text-sm text-[var(--text-secondary)] mb-4">{{ loadError }}</p>
               <button id="retry-wallpapers" type="button" class="btn-blue rounded-lg px-4 py-2" @click="load">{{ t('buttons.reload') }}</button>
           </div>
           <div v-else-if="!matching.length" class="col-span-full text-center py-12">
               <h3 class="text-sm font-medium">{{ t(wallpapers.length ? 'wallpapers.no_matches' : 'extract.no_wallpapers') }}</h3>
               <p v-if="!wallpapers.length" class="mt-1 text-sm text-[var(--text-secondary)]">{{ t('extract.ensure_path') }}</p>
           </div>
-          <WallpaperCard v-for="wallpaper in visibleWallpapers" v-else :key="wallpaper.id" :wallpaper="wallpaper"
+          <WallpaperCard v-for="wallpaper in visibleWallpapers" v-else :key="wallpaper.key" :wallpaper="wallpaper"
               @select="showDetails" @menu="showMenu" />
       </div>
       <div id="wallpaper-pagination" :hidden="status !== 'ready' || pageCount < 2" class="mt-6">
@@ -138,7 +147,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { t } from '../i18n';
 import { showDetails } from '../lib/details';
 import type { CardSelection } from '../lib/details';
-import { loadWallpapers as load, status, loadError, wallpapers } from '../lib/workshop';
+import { loadWallpapers as load, status, loadError, scanErrors, wallpapers } from '../lib/workshop';
 import SpinnerIcon from './SpinnerIcon.vue';
 import WallpaperCard from './WallpaperCard.vue';
 import WallpaperMenu from './WallpaperMenu.vue';

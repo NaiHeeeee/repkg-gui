@@ -23,31 +23,59 @@ export interface BackgroundFile {
 }
 
 interface WorkshopFolderEntry {
+  key: string;
   name: string;
   path: string;
+  workshopId: string | null;
   modified: string | null;
   project: ProjectInfo | null;
 }
 
+export interface WorkshopPathError {
+  path: string;
+  message: string;
+}
+
+interface WorkshopListing {
+  generation: number;
+  folders: WorkshopFolderEntry[];
+  errors: WorkshopPathError[];
+}
+
+export interface ExtractionRecovery {
+  recoveryConflicts: { target: string; backup: string | null; message: string }[];
+  cleanupWarnings: string[];
+  unreadableLogs: { path: string; message: string; blockedPaths: string[] | null }[];
+}
+
+export interface ExtractionResult extends ExtractionRecovery {
+  output: string;
+  skippedPaths: string[];
+  publishedFiles: number;
+}
+
 interface CommandResults {
-  read_settings_file: { status: 'missing' } | { status: 'ready'; value: Record<string, unknown> } | { status: 'invalid'; revision: string };
+  read_settings_file: { status: 'missing' } | { status: 'ready'; value: Record<string, unknown> }
+    | { status: 'invalid'; revision: string } | { status: 'migration_blocked'; path: string; message: string };
   write_settings_file: void;
   get_home_dir: string;
   select_folder: string | null;
   check_file_exists: boolean;
   discover_workshop_paths: string[];
-  read_workshop_directories: { generation: number; folders: WorkshopFolderEntry[] };
-  read_workshop_directory: { generation: number; folders: WorkshopFolderEntry[] };
+  read_workshop_directories: WorkshopListing;
+  read_workshop_directory: WorkshopListing;
   resolve_workshop_preview: boolean | null;
   get_file_info: FileInfo;
   open_folder: void;
   open_shell: void;
-  extract_pkg: string;
+  extract_pkg: ExtractionResult;
+  retry_extract_recovery: ExtractionRecovery;
   find_wallpaper_engine_steamapps: string | null;
   import_to_wallpaper_editor: string;
   select_background_file: BackgroundFile | null;
   resolve_background_file: string | null;
   refresh_background_webview: boolean;
+  has_active_tasks: boolean;
   get_latest_release_tag: string;
   is_window_maximized: boolean;
   minimize_window: void;
