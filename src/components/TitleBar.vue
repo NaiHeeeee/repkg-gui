@@ -2,7 +2,6 @@
   <header id="titlebar"
       class="h-8 bg-[var(--bg-secondary)] flex items-center justify-between px-2 drag-region fixed top-0 left-0 right-0 z-50">
       <div class="flex items-center space-x-2">
-          <!-- <img src="assets/icon.svg" alt="Icon" class="w-4 h-4"> -->
           <span class="text-xs font-medium">RePKG-GUI</span>
       </div>
       <div class="flex items-center space-x-1 no-drag">

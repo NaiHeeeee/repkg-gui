@@ -78,34 +78,6 @@ function compareVersions(v1, v2) {
 }
 
 /**
- * 更新文件中的版本号
- */
-function updateVersionInFile(fileConfig, newVersion) {
-  const filePath = fileConfig.path;
-  
-  try {
-    let content = fs.readFileSync(filePath, 'utf8');
-    const match = content.match(fileConfig.pattern);
-    
-    if (!match) {
-      console.warn(`${colors.yellow}⚠️  在 ${filePath} 中未找到版本号${colors.reset}`);
-      return false;
-    }
-    
-    const oldVersion = match[1];
-    const newContent = content.replace(fileConfig.pattern, match[0].replace(oldVersion, newVersion));
-    
-    fs.writeFileSync(filePath, newContent, 'utf8');
-    console.log(`${colors.green}✅ ${filePath}${colors.reset}: ${colors.cyan}${oldVersion}${colors.reset} → ${colors.green}${newVersion}${colors.reset}`);
-    
-    return true;
-  } catch (error) {
-    console.error(`${colors.red}❌ 更新 ${filePath} 失败:${colors.reset}`, error.message);
-    return false;
-  }
-}
-
-/**
  * 交互式获取新版本号
  */
 async function getNewVersion(currentVersion) {

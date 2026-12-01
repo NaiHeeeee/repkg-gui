@@ -5,7 +5,7 @@ import { call, isDesktop } from './desktop';
 import { notify } from './notifications';
 import { dedupePaths, normalizePath } from './workshop';
 
-export type Theme = 'system' | 'light' | 'dark';
+type Theme = 'system' | 'light' | 'dark';
 export type MediaType = 'image' | 'video';
 export interface BackgroundSettings {
   enabled: boolean;
@@ -392,6 +392,17 @@ export async function flushSettings() {
   return !hasPendingEdits() && !pending && !writing;
 }
 
+function scheduleDesktopWrite() {
+  const batch = ensurePending();
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    timer = undefined;
+    await writing;
+    if (timer === undefined) void writePending();
+  }, 250);
+  return batch.done;
+}
+
 export async function saveBackgroundPreference(
   patch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity'>>,
 ) {
@@ -415,14 +426,7 @@ export async function saveBackgroundPreference(
   } else {
     backgroundPatch = { ...backgroundPatch, ...patch };
   }
-  const batch = ensurePending();
-  clearTimeout(timer);
-  timer = setTimeout(async () => {
-    timer = undefined;
-    await writing;
-    if (timer === undefined) void writePending();
-  }, 250);
-  return batch.done;
+  return scheduleDesktopWrite();
 }
 
 export async function saveSetting<K extends keyof Settings>(
@@ -460,14 +464,7 @@ export async function saveSetting<K extends keyof Settings>(
     replacedBackground = true;
     backgroundPatch = {};
   }
-  const batch = ensurePending();
-  clearTimeout(timer);
-  timer = setTimeout(async () => {
-    timer = undefined;
-    await writing;
-    if (timer === undefined) void writePending();
-  }, 250);
-  return batch.done;
+  return scheduleDesktopWrite();
 }
 
 function isValidBackground(value: unknown) {

@@ -22,7 +22,6 @@ struct WorkshopFolder {
 struct WorkshopProject {
     title: Option<String>,
     contentrating: Option<String>,
-    workshopurl: Option<String>,
 }
 
 #[derive(Default)]
@@ -70,7 +69,7 @@ struct WorkshopScanResult {
 impl WorkshopLibrary {
     pub(crate) fn lookup(&self, key: &str) -> Option<Arc<PreviewEntry>> {
         let (generation, index) = key.split_once('-')?;
-        let scan = self.scan.lock().ok()?;
+        let scan = self.scan.lock().unwrap_or_else(|error| error.into_inner());
         if generation.parse::<u64>().ok()? != scan.generation {
             return None;
         }
@@ -123,7 +122,7 @@ pub(crate) fn parse_libraryfolders_vdf(contents: &str) -> Vec<PathBuf> {
     for line in contents.lines() {
         let trimmed = line.trim();
         let mut tokens = Vec::new();
-        let mut chars = trimmed.chars().peekable();
+        let mut chars = trimmed.chars();
         while let Some(ch) = chars.next() {
             if ch != '"' {
                 continue;
@@ -487,7 +486,6 @@ fn scan_workshop(path: &Path) -> Result<Vec<(WorkshopFolder, PathBuf)>, String> 
                 project: data.as_ref().map(|_| WorkshopProject {
                     title: field("title").map(str::to_owned),
                     contentrating: field("contentrating").map(str::to_owned),
-                    workshopurl: field("workshopurl").map(str::to_owned),
                 }),
             },
             folder,
@@ -598,14 +596,6 @@ pub(crate) async fn read_workshop_directories(
         folders,
         errors,
     })
-}
-
-#[tauri::command]
-pub(crate) async fn read_workshop_directory(
-    app: tauri::AppHandle,
-    path: String,
-) -> Result<WorkshopListing, String> {
-    read_workshop_directories(app, vec![path]).await
 }
 
 const MAX_PREVIEW_CHUNK_BYTES: u64 = 1024 * 1024;

@@ -89,7 +89,7 @@ export async function chooseFolder() {
 
 export async function chooseExtractPath(key: ExtractPathKey) {
   const path = await chooseFolder();
-  if (path) await saveSetting(key, normalizePath(path));
+  if (path) await saveSetting(key, path);
 }
 
 export async function restoreExtractPaths(keys: ExtractPathKey[], automatic = false) {
@@ -175,7 +175,7 @@ export async function extractPackages(files: readonly PackageFile[]) {
       }
       try {
         const extraction = await call('extract_pkg', {
-          input: file.path, options: { ...options, output: path, folder_name: folderName }
+          input: file.path, options: { ...options, output: normalizePath(path), folder_name: folderName }
         });
         latestRecovery = extraction;
         extraction.skippedPaths.forEach(path => skippedPaths.add(path));
@@ -207,7 +207,7 @@ export async function importWallpaper(wallpaper: Wallpaper) {
   if (!wallpaper.path) return notify(t('messages.no_wallpaper_selected'));
   importing.value = true;
   try {
-    const candidates = [wallpaper.path, ...settings['workshop-paths'], settings['workshop-path'], settings['extract-path']]
+    const candidates = [wallpaper.path, ...settings['workshop-paths'], settings['extract-path']]
       .map(steamappsFromPath).filter((path): path is string => !!path);
     const steamapps = await call('find_wallpaper_engine_steamapps', { candidates });
     if (!steamapps) {
@@ -242,7 +242,7 @@ export async function importWallpaper(wallpaper: Wallpaper) {
       }
     }
     await notify(t('messages.import_success') + '\n' + output);
-    if (settings['auto-open-import-folder']) await call('open_folder', { path: output }).catch(() => undefined);
+    if (settings['auto-open-import-folder']) await openFolder(output, 3000);
   } catch (error) {
     await notify(t('messages.import_failed') + '\n' + error);
   } finally {

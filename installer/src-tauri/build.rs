@@ -1,27 +1,13 @@
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-fn read_app_version(manifest_dir: &Path) -> String {
-    let conf_path = manifest_dir.join("../../src-tauri/tauri.conf.json");
-    if let Ok(content) = fs::read_to_string(&conf_path) {
-        println!("cargo:rerun-if-changed={}", conf_path.display());
-        if let Some(pos) = content.find("\"version\"") {
-            let rest = &content[pos + "\"version\"".len()..];
-            if let Some(colon) = rest.find(':') {
-                let after_colon = rest[colon + 1..].trim_start();
-                if let Some(stripped) = after_colon.strip_prefix('"') {
-                    if let Some(end_quote) = stripped.find('"') {
-                        let ver = stripped[..end_quote].trim();
-                        if !ver.is_empty() {
-                            return ver.to_string();
-                        }
-                    }
-                }
-            }
-        }
+fn read_app_version() -> String {
+    println!("cargo:rerun-if-env-changed=REPKG_APP_VERSION");
+    match env::var("REPKG_APP_VERSION") {
+        Ok(ver) if !ver.trim().is_empty() => ver.trim().to_string(),
+        _ => env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.9.1".to_string()),
     }
-    env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.9.0".to_string())
 }
 
 fn strip_verbatim_prefix(path: PathBuf) -> String {
@@ -49,7 +35,7 @@ fn resolve_required_asset(env_key: &str, default_path: PathBuf, hint: &str) -> S
 fn main() {
     let manifest_dir =
         PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR missing"));
-    let version = read_app_version(&manifest_dir);
+    let version = read_app_version();
     println!("cargo:rustc-env=REPKG_APP_VERSION={version}");
 
     let main_exe = resolve_required_asset(

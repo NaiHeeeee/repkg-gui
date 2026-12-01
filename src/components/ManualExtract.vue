@@ -46,7 +46,7 @@
           </div>
 
           <!-- 手动提取按钮 -->
-          <button id="manual-extract-btn" @click="extract" :disabled="busy" class="mt-4 w-full py-3 rounded-lg btn-blue">{{ t(busy ? 'messages.extracting' : 'buttons.extract_start') }}</button>
+          <button id="manual-extract-btn" @click="extractPackages([...files])" :disabled="manualExtracting" class="mt-4 w-full py-3 rounded-lg btn-blue">{{ t(manualExtracting ? 'messages.extracting' : 'buttons.extract_start') }}</button>
           <button id="open-manual-extract-folder-btn" @click="openExtractPath(settings['extract-path-manual'])" class="mt-2 w-full py-3 rounded-lg btn-green"
               >{{ t('buttons.open_extract_folder') }}</button>
       </div>
@@ -58,7 +58,7 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { t } from '../i18n';
 import { call, isDesktop, selectFiles } from '../lib/desktop';
-import { chooseExtractPath, extractPackages, openExtractPath, restoreExtractPaths } from '../lib/extraction';
+import { chooseExtractPath, extractPackages, manualExtracting, openExtractPath, restoreExtractPaths } from '../lib/extraction';
 import type { PackageFile } from '../lib/extraction';
 import { notify } from '../lib/notifications';
 import { saveSetting, settings } from '../lib/settings';
@@ -67,7 +67,6 @@ const dropzone = ref<HTMLElement>();
 const fileInput = ref<HTMLInputElement>();
 const files = ref<PackageFile[]>([]);
 const dragging = ref(false);
-const busy = ref(false);
 const desktop = isDesktop();
 const isPackage = (name: string) => /\.pkg$/i.test(name);
 let stopListening: (() => void) | undefined;
@@ -133,16 +132,6 @@ function drop(event: DragEvent) {
   event.preventDefault();
   dragging.value = false;
   addBrowserFiles(event.dataTransfer?.files);
-}
-
-async function extract() {
-  if (busy.value) return;
-  busy.value = true;
-  try {
-    await extractPackages([...files.value]);
-  } finally {
-    busy.value = false;
-  }
 }
 
 onMounted(async () => {

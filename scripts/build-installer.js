@@ -36,6 +36,7 @@ execSync('cargo build --release', {
   stdio: 'inherit',
   env: {
     ...process.env,
+    REPKG_APP_VERSION: version,
     REPKG_MAIN_EXE_PATH: mainExePath,
     REPKG_BIN_EXE_PATH: repkgBinPath,
   },

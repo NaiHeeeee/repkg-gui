@@ -55,12 +55,12 @@
         </div>
         <div class="brand-title-row">
           <span class="brand-name">repkg-gui</span>
-          <span class="version-pill" id="app-version">v0.9.0</span>
+          <span class="version-pill" id="app-version">v0.9.1</span>
         </div>
         <p class="brand-tagline" data-i18n="tagline">Wallpaper Engine PKG 工具箱</p>
       </div>
 
-      <nav class="step-rail" aria-label="安装步骤">
+      <nav class="step-rail" data-i18n-aria="navSteps" aria-label="安装步骤">
         <div class="step-item is-active" data-step="setup" aria-current="step">
           <span class="step-dot" aria-hidden="true">
             <span class="step-num">1</span>
@@ -101,20 +101,18 @@
     <main class="content-area">
       <!-- 自定义无边框标题栏 -->
       <header class="titlebar" data-tauri-drag-region>
-        <div class="titlebar-drag" data-tauri-drag-region>
-          <span class="titlebar-caption" data-i18n="windowCaption">安装向导</span>
-        </div>
+        <div class="titlebar-drag" data-tauri-drag-region></div>
         <div class="titlebar-actions">
           <div class="lang-segmented" role="group" aria-label="Language">
             <button type="button" class="lang-seg-btn is-selected" id="lang-zh" data-lang="zh" aria-pressed="true" title="简体中文">中</button>
             <button type="button" class="lang-seg-btn" id="lang-en" data-lang="en" aria-pressed="false" title="English">EN</button>
           </div>
-          <button type="button" class="win-btn" id="btn-minimize" aria-label="最小化" title="最小化">
+          <button type="button" class="win-btn" id="btn-minimize" data-i18n-aria="minimizeBtn" data-i18n-title="minimizeBtn" aria-label="最小化" title="最小化">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
               <path d="M2.5 6H9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
             </svg>
           </button>
-          <button type="button" class="win-btn win-btn-close" id="btn-close" aria-label="关闭" title="关闭">
+          <button type="button" class="win-btn win-btn-close" id="btn-close" data-i18n-aria="closeBtn" data-i18n-title="closeBtn" aria-label="关闭" title="关闭">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
               <path d="M3 3L9 9M9 3L3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
             </svg>
@@ -126,10 +124,7 @@
       <section class="view is-active" id="view-setup">
         <div class="view-body">
           <div class="view-head">
-            <h1 class="view-title" data-i18n="welcomeTitle">欢迎安装 repkg-gui</h1>
-            <p class="view-desc" data-i18n="welcomeDesc">
-              用于 Wallpaper Engine 壁纸资源包解包、预览与管理的桌面工具。选择安装位置并确认选项即可开始。
-            </p>
+            <h1 class="view-title" data-i18n="welcomeTitle">安装 repkg-gui</h1>
           </div>
 
           <div class="upgrade-banner" id="upgrade-banner" role="status" hidden>
@@ -140,7 +135,7 @@
             <span id="upgrade-banner-text"></span>
           </div>
 
-          <div class="scope-grid" role="radiogroup" aria-label="安装范围">
+          <div class="scope-grid" role="radiogroup" data-i18n-aria="installScopeLabel" aria-label="安装范围">
             <label class="scope-card">
               <input type="radio" name="install-scope" value="currentUser" id="scope-current-user" checked />
               <span class="scope-card-body">
@@ -148,7 +143,7 @@
                   <span class="scope-radio-dot" aria-hidden="true"></span>
                   <span class="scope-title" data-i18n="scopeCurrentTitle">仅为我安装</span>
                 </span>
-                <span class="scope-sub" data-i18n="scopeCurrentSub">个人用户（无需管理员权限）</span>
+                <span class="scope-sub" data-i18n="scopeCurrentSub">无需管理员权限</span>
               </span>
             </label>
 
@@ -163,7 +158,7 @@
                     <path d="M7 1.2V13.8M1.8 6.8H12.2" stroke="currentColor" stroke-width="1.15" />
                   </svg>
                 </span>
-                <span class="scope-sub" data-i18n="scopeAllSub">为这台电脑的任何人安装</span>
+                <span class="scope-sub" data-i18n="scopeAllSub">需要管理员权限</span>
               </span>
             </label>
           </div>
@@ -255,21 +250,6 @@
             >
               <div class="progress-fill" id="progress-fill"></div>
             </div>
-
-            <ul class="stage-checklist" aria-label="安装阶段明细">
-              <li class="stage-item is-active" id="stage-item-extract">
-                <span class="stage-icon" aria-hidden="true"></span>
-                <span class="stage-name" data-i18n="checkExtract">释放内置安装包资源</span>
-              </li>
-              <li class="stage-item" id="stage-item-write">
-                <span class="stage-icon" aria-hidden="true"></span>
-                <span class="stage-name" data-i18n="checkWrite">静默写入程序文件</span>
-              </li>
-              <li class="stage-item" id="stage-item-finish">
-                <span class="stage-icon" aria-hidden="true"></span>
-                <span class="stage-name" data-i18n="checkShortcut">配置系统快捷方式与卸载信息</span>
-              </li>
-            </ul>
           </div>
 
           <div class="target-box">
@@ -280,7 +260,6 @@
 
         <footer class="view-footer footer-between">
           <span class="footer-note" data-i18n="doNotClose">安装过程中请勿关闭窗口</span>
-          <span class="footer-note-muted">Native Rust Engine</span>
         </footer>
       </section>
 
@@ -293,7 +272,6 @@
             </svg>
           </div>
           <h1 class="view-title center-text" data-i18n="doneTitle">安装完成</h1>
-          <p class="view-desc center-text" data-i18n="doneDesc">repkg-gui 已成功安装到您的计算机。</p>
 
           <div class="target-box">
             <span class="target-label" data-i18n="installedToLabel">安装位置</span>
@@ -340,7 +318,7 @@
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="license-modal-title">
         <div class="modal-header">
           <h2 id="license-modal-title" data-i18n="licenseModalTitle">MIT 许可协议</h2>
-          <button type="button" class="win-btn" id="btn-close-license" aria-label="关闭协议弹窗" title="关闭">
+          <button type="button" class="win-btn" id="btn-close-license" data-i18n-aria="closeBtn" data-i18n-title="closeBtn" aria-label="关闭" title="关闭">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
               <path d="M3 3L9 9M9 3L3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
             </svg>

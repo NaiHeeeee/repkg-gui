@@ -37,7 +37,7 @@ pnpm tauri dev --config src-tauri/tauri-dev.conf.json
 
 前端采用 Vue 3、TypeScript、Tailwind CSS 和 Vite。运行 `pnpm dev` 可在浏览器中预览界面，运行 `pnpm run build:frontend` 可进行类型检查并构建 `dist`。
 
-使用 `pnpm run tauri:build` 构建安装包，或运行 `pnpm run cmd` 打开开发命令菜单。
+使用 `pnpm run tauri:build` 构建应用，或运行 `pnpm run build:installer` 构建独立安装程序。
 
 </details>
 

@@ -180,18 +180,6 @@ html.dark {
   visibility: visible;
 }
 
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 /* 壁纸详情弹窗 */
 #details-drawer {
   width: min(28rem, max(18rem, var(--details-side-width)), calc(100% - 2rem));
@@ -325,11 +313,6 @@ input:checked+.toggle-slider:before {
   -webkit-app-region: no-drag;
 }
 
-/* 确保内容不被标题栏遮挡 */
-.pt-8 {
-  padding-top: 32px;
-}
-
 /* 排序箭头样式 */
 .sort-arrow {
   /* 使用透明度而不是 display: none 来防止布局变化 */
@@ -338,17 +321,6 @@ input:checked+.toggle-slider:before {
 
 .sort-arrow:not(.opacity-0) {
   opacity: 1;
-}
-
-.sort-arrow.opacity-0 {
-  opacity: 0;
-}
-
-/* Windows 特定的样式调整 */
-@media screen and (-webkit-min-device-pixel-ratio:0) {
-  .drag-region {
-    -webkit-app-region: drag;
-  }
 }
 
 .btn-blue,
@@ -456,12 +428,6 @@ input:checked+.toggle-slider:before {
   }
 }
 
-/* 180度旋转类 */
-.rotate-180 {
-  transform: rotate(180deg);
-}
-
-
 /* 毛玻璃效果样式 */
 .glass-effect,
 .settings-glass {
@@ -558,12 +524,8 @@ html.glass-disabled :is(.glass-effect, .settings-glass) {
 #sort-by-date,
 #change-extract-path-manual,
 #restore-default-extract-path-manual,
-#browse-workshop-path,
-#restore-default-path,
 #change-extract-path,
-#restore-default-extract-path,
-#open-extract-folder,
-#open-workshop-folder {
+#restore-default-extract-path {
     cursor: pointer;
 }
 
@@ -589,8 +551,6 @@ html.glass-disabled :is(.glass-effect, .settings-glass) {
 .workshop-browse-btn:hover,
 #change-extract-path:hover,
 #restore-default-extract-path:hover,
-#open-extract-folder:hover,
-#open-workshop-folder:hover,
 #select-bg-file:hover,
 #language-toggle-btn:hover,
 .language-option:not([aria-pressed="true"]):hover,

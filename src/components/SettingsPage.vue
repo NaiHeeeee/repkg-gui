@@ -83,20 +83,12 @@
               <h3 class="text-lg font-semibold mb-4">{{ t('settings.system_settings') }}</h3>
               <div class="space-y-2">
                   <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <div>
-                          <p class="font-medium">{{ t('settings.open_after_extract') }}</p>
-                          <p class="text-sm text-[var(--text-secondary)]"
-                              >{{ t('settings.open_after_extract_desc') }}</p>
-                      </div>
+                      <p class="font-medium">{{ t('settings.open_after_extract') }}</p>
                       <label class="toggle-switch"><input type="checkbox" id="auto-open-extract-folder" :checked="settings['auto-open-extract-folder']" @change="saveSetting('auto-open-extract-folder', ($event.target as HTMLInputElement).checked)"><span
                               class="toggle-slider"></span></label>
                   </div>
                   <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <div>
-                          <p class="font-medium">{{ t('settings.open_after_import') }}</p>
-                          <p class="text-sm text-[var(--text-secondary)]"
-                              >{{ t('settings.open_after_import_desc') }}</p>
-                      </div>
+                      <p class="font-medium">{{ t('settings.open_after_import') }}</p>
                       <label class="toggle-switch"><input type="checkbox" id="auto-open-import-folder" :checked="settings['auto-open-import-folder']" @change="saveSetting('auto-open-import-folder', ($event.target as HTMLInputElement).checked)"><span
                               class="toggle-slider"></span></label>
                   </div>
@@ -136,20 +128,12 @@
                               class="toggle-slider"></span></label>
                   </div>
                   <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <div>
-                          <p class="font-medium">{{ t('settings.flatten_structure') }}</p>
-                          <p class="text-sm text-[var(--text-secondary)]"
-                              >{{ t('settings.flatten_structure_desc') }}</p>
-                      </div>
+                      <p class="font-medium">{{ t('settings.flatten_structure') }}</p>
                       <label class="toggle-switch"><input type="checkbox"
                               id="ignore-dir-structure-checkbox" :checked="settings['ignore-dir-structure']" @change="saveSetting('ignore-dir-structure', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
                   </div>
                   <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <div>
-                          <p class="font-medium">{{ t('settings.overwrite_existing') }}</p>
-                          <p class="text-sm text-[var(--text-secondary)]"
-                              >{{ t('settings.overwrite_existing_desc') }}</p>
-                      </div>
+                      <p class="font-medium">{{ t('settings.overwrite_existing') }}</p>
                       <label class="toggle-switch"><input type="checkbox" id="overwrite-files-checkbox" :checked="settings['overwrite-files']" @change="saveSetting('overwrite-files', ($event.target as HTMLInputElement).checked)"><span
                               class="toggle-slider"></span></label>
                   </div>
@@ -165,9 +149,8 @@
                       <span class="font-medium">RePKG-GUI</span>
                       <a href="https://github.com/naiheeeee/repkg-gui" target="_blank"
                           class="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline flex items-center gap-1">
-                          <img src="../assets/github.svg" alt="GitHub" class="w-4 h-4 theme-icon-light" v-show="!dark">
-                          <img src="../assets/github-white.svg" alt="GitHub"
-                              class="w-4 h-4 theme-icon-dark" v-show="dark">
+                          <img src="../assets/github.svg" alt="GitHub" class="w-4 h-4" v-show="!dark">
+                          <img src="../assets/github-white.svg" alt="GitHub" class="w-4 h-4" v-show="dark">
                           naiheeeee/repkg-gui
                       </a>
                   </div>
@@ -195,9 +178,8 @@
                       <span class="font-medium">RePKG</span>
                       <a href="https://github.com/notscuffed/repkg" target="_blank"
                           class="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline flex items-center gap-1">
-                          <img src="../assets/github.svg" alt="GitHub" class="w-4 h-4 theme-icon-light" v-show="!dark">
-                          <img src="../assets/github-white.svg" alt="GitHub"
-                              class="w-4 h-4 theme-icon-dark" v-show="dark">
+                          <img src="../assets/github.svg" alt="GitHub" class="w-4 h-4" v-show="!dark">
+                          <img src="../assets/github-white.svg" alt="GitHub" class="w-4 h-4" v-show="dark">
                           notscuffed/repkg
                       </a>
                   </div>
@@ -218,7 +200,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue';
 import { getVersion } from '@tauri-apps/api/app';
 import { version as packageVersion } from '../../package.json';
-import { language, languages, setLanguage, t } from '../i18n';
+import { language, languages, t } from '../i18n';
 import type { Language, TranslationKey, TranslationParams } from '../i18n';
 import { call, isDesktop } from '../lib/desktop';
 import { chooseFolder } from '../lib/extraction';
@@ -261,8 +243,6 @@ const releasePage = 'https://github.com/naiheeeee/repkg-gui/releases';
 watchEffect(() => {
   const root = document.documentElement;
   root.classList.toggle('dark', dark.value);
-  root.classList.toggle('light', !dark.value);
-  root.classList.toggle('system', settings.theme === 'system');
   root.classList.toggle('glass-disabled', !settings['glass-effect']);
 });
 watch(() => settings['workshop-paths'], value => {
@@ -278,7 +258,6 @@ function closeLanguage() {
 }
 
 function changeLanguage(value: Language) {
-  setLanguage(value);
   void saveSetting('language', value);
   closeLanguage();
 }
@@ -369,9 +348,9 @@ async function checkForUpdates() {
     const current = version.value;
     if (isNewer(tag, current)) {
       releaseUrl.value = releasePage + '/tag/' + encodeURIComponent(tag);
-      updateStatus.value = { key: 'about.update_available', params: { current, latest: 'v' + tag.replace(/^v/i, '') } };
+      updateStatus.value = { key: 'about.update_available', params: { latest: 'v' + tag.replace(/^v/i, '') } };
     } else {
-      updateStatus.value = { key: 'about.no_update', params: { current } };
+      updateStatus.value = { key: 'about.no_update' };
     }
   } catch {
     releaseUrl.value = releasePage + '/latest';

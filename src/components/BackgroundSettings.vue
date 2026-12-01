@@ -45,7 +45,7 @@
             </template>
             <span v-else-if="restored" class="flex flex-col">
               <span>{{ t('background.previous_file', { name: restored.name }) }}</span>
-              <span class="text-xs">{{ t(restored.key) }}</span>
+              <span v-if="restored.key" class="text-xs">{{ t(restored.key) }}</span>
             </span>
             <span v-else>{{ t('background.no_file_selected') }}</span>
           </div>
@@ -69,10 +69,7 @@
         <span id="opacity-value" class="text-xs text-[var(--text-secondary)]">{{ t('background.opacity_value', { value: Math.round(opacity * 100) }) }}</span>
       </div>
       <div class="flex items-center justify-between mt-4">
-        <div>
-          <p class="font-medium">{{ t('settings.glass_effect') }}</p>
-          <p class="text-sm text-[var(--text-secondary)]">{{ t('settings.glass_effect_desc') }}</p>
-        </div>
+        <p class="font-medium">{{ t('settings.glass_effect') }}</p>
         <label class="toggle-switch">
           <input id="glass-effect-toggle" type="checkbox" :checked="settings['glass-effect']" :aria-label="t('settings.glass_effect')"
             @change="saveSetting('glass-effect', ($event.target as HTMLInputElement).checked)">
@@ -128,7 +125,7 @@ const current = shallowRef<Media>();
 const preview = shallowRef<Media>();
 const pending = shallowRef<LocalMedia>();
 const appliedLocal = shallowRef<LocalMedia>();
-const restored = shallowRef<{ name: string; key: TranslationKey }>();
+const restored = shallowRef<{ name: string; key?: TranslationKey }>();
 const applying = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const backgroundVideo = ref<HTMLVideoElement>();
@@ -346,7 +343,7 @@ async function hydrateBackground(imported = false) {
     changeMedia(media, media);
     if (path !== saved.filePath) void persist('automatic');
   }
-  restored.value = { name, key: path ? 'background.auto_restored' : 'background.file_missing' };
+  restored.value = { name, key: path ? undefined : 'background.file_missing' };
 }
 
 watch(settingsRecovered, () => { void hydrateBackground(); });

@@ -54,7 +54,7 @@ export function dedupePaths(paths: readonly string[]): string[] {
 }
 
 const workshopSuffix = 'steamapps\\workshop\\content\\431960';
-export const defaultWorkshopPath = joinPath('C:\\Program Files (x86)\\Steam', workshopSuffix);
+const defaultWorkshopPath = joinPath('C:\\Program Files (x86)\\Steam', workshopSuffix);
 const emptyPreview = 'https://placehold.co/600x400/6B7280/FFFFFF?text=No+Preview';
 const sampleWallpapers: Wallpaper[] = [
   { key: '1', id: '1', name: 'Cyberpunk Cityscape', image: 'https://placehold.co/600x400/000000/FFFFFF?text=Cyberpunk' },
@@ -151,9 +151,7 @@ export async function loadWallpapers() {
     if (desktop) {
       await initializeSettings();
       if (version !== loadVersion) return;
-      const configured = settings['workshop-paths'].length
-        ? settings['workshop-paths']
-        : (settings['workshop-path'] ? [settings['workshop-path']] : []);
+      const configured = settings['workshop-paths'];
       const paths = configured.length
         ? dedupePaths(await Promise.all(configured.map(completeWorkshopPath)))
         : await discoverWorkshopPaths();

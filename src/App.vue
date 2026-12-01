@@ -86,6 +86,7 @@
 
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import type { Ref } from 'vue';
 import { setLanguage, t } from './i18n';
 import { drawerOpen } from './lib/details';
 import { closeUnsavedPrompt, initializeSettings, legacyMigrationPrompt, settings } from './lib/settings';
@@ -105,58 +106,42 @@ const conflictDialog = ref<HTMLDialogElement>();
 const closeUnsavedDialog = ref<HTMLDialogElement>();
 const legacyMigrationDialog = ref<HTMLDialogElement>();
 
-watch(legacyMigrationPrompt, prompt => {
-  const element = legacyMigrationDialog.value;
-  if (prompt && element && !element.open) {
-    element.returnValue = 'retry';
-    element.showModal();
-  }
-}, { flush: 'post' });
-
-function finishLegacyMigration() {
-  const element = legacyMigrationDialog.value;
-  if (element && !element.open) {
-    legacyMigrationPrompt.value?.choose(element.returnValue === 'new' ? 'new' : 'retry');
-  }
+function bindChoiceDialog<T extends string>(
+  source: Ref<{ choose: (choice: T) => void } | undefined>,
+  dialogRef: Ref<HTMLDialogElement | undefined>,
+  fallback: T,
+  parse: (value: string | undefined) => T,
+) {
+  watch(source, prompt => {
+    if (!prompt) return;
+    const element = dialogRef.value;
+    if (!element) return prompt.choose(fallback);
+    element.returnValue = fallback;
+    try {
+      if (!element.open) element.showModal();
+    } catch {
+      prompt.choose(fallback);
+      if (element.open) element.close();
+    }
+  }, { flush: 'post' });
+  return () => {
+    if (dialogRef.value?.open) return;
+    source.value?.choose(parse(dialogRef.value?.returnValue));
+  };
 }
 
-watch(closeUnsavedPrompt, prompt => {
-  if (!prompt) return;
-  const element = closeUnsavedDialog.value;
-  if (!element) return prompt.choose('return');
-  element.returnValue = 'return';
-  try {
-    element.showModal();
-  } catch {
-    prompt.choose('return');
-    if (element.open) element.close();
-  }
-}, { flush: 'post' });
-
-function finishCloseUnsaved() {
-  if (closeUnsavedDialog.value?.open) return;
-  const choice = closeUnsavedDialog.value?.returnValue;
-  closeUnsavedPrompt.value?.choose(choice === 'discard' ? 'discard' : 'return');
-}
-
-watch(importConflict, conflict => {
-  if (!conflict) return;
-  const element = conflictDialog.value;
-  if (!element) return conflict.choose('cancel');
-  element.returnValue = 'cancel';
-  try {
-    element.showModal();
-  } catch {
-    conflict.choose('cancel');
-    if (element.open) element.close();
-  }
-}, { flush: 'post' });
-
-function finishConflict() {
-  if (conflictDialog.value?.open) return;
-  const choice = conflictDialog.value?.returnValue;
-  importConflict.value?.choose(choice === 'copy' || choice === 'replace' ? choice : 'cancel');
-}
+const finishLegacyMigration = bindChoiceDialog(
+  legacyMigrationPrompt, legacyMigrationDialog, 'retry',
+  value => value === 'new' ? 'new' : 'retry',
+);
+const finishCloseUnsaved = bindChoiceDialog(
+  closeUnsavedPrompt, closeUnsavedDialog, 'return',
+  value => value === 'discard' ? 'discard' : 'return',
+);
+const finishConflict = bindChoiceDialog(
+  importConflict, conflictDialog, 'cancel',
+  value => value === 'copy' || value === 'replace' ? value : 'cancel',
+);
 
 function navigate(nextPage: Page) {
   page.value = nextPage;
@@ -216,6 +201,7 @@ onMounted(async () => {
   void loadWallpapers();
 });
 onUnmounted(() => {
+  legacyMigrationPrompt.value?.choose('retry');
   closeUnsavedPrompt.value?.choose('return');
   importConflict.value?.choose('cancel');
   notification.value?.finish();

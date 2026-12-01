@@ -3,14 +3,12 @@
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::Write;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
-
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 
 const MAIN_EXE_BYTES: &[u8] = include_bytes!(env!("REPKG_MAIN_EXE_PATH"));
 const REPKG_BIN_BYTES: &[u8] = include_bytes!(env!("REPKG_BIN_EXE_PATH"));
@@ -49,10 +47,8 @@ struct InstallResult {
     install_dir: String,
 }
 
-#[cfg(windows)]
 struct HandleGuard(windows_sys::Win32::Foundation::HANDLE);
 
-#[cfg(windows)]
 impl Drop for HandleGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -63,12 +59,22 @@ impl Drop for HandleGuard {
     }
 }
 
-#[cfg(windows)]
+struct RegKeyGuard(windows_sys::Win32::System::Registry::HKEY);
+
+impl Drop for RegKeyGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::System::Registry::RegCloseKey(self.0);
+            }
+        }
+    }
+}
+
 fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-#[cfg(windows)]
 fn show_message_box(title: &str, text: &str, flags: u32) -> i32 {
     use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
     let title_w = to_wide_null(title);
@@ -76,70 +82,55 @@ fn show_message_box(title: &str, text: &str, flags: u32) -> i32 {
     unsafe { MessageBoxW(std::ptr::null_mut(), text_w.as_ptr(), title_w.as_ptr(), flags) }
 }
 
-#[cfg(windows)]
 fn read_reg_sz(
     hkey_root: windows_sys::Win32::System::Registry::HKEY,
     subkey: &str,
     value_name: &str,
 ) -> Option<String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, KEY_READ, REG_SZ,
-    };
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
 
     let subkey_w = to_wide_null(subkey);
     let value_w = to_wide_null(value_name);
-    let mut hkey: HKEY = std::ptr::null_mut();
-
-    unsafe {
-        if RegOpenKeyExW(hkey_root, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) != ERROR_SUCCESS {
-            return None;
-        }
-
-        let mut data_type: u32 = 0;
-        let mut byte_len: u32 = 0;
-        let query_res = RegQueryValueExW(
-            hkey,
+    let mut byte_len: u32 = 0;
+    let query = unsafe {
+        RegGetValueW(
+            hkey_root,
+            subkey_w.as_ptr(),
             value_w.as_ptr(),
+            RRF_RT_REG_SZ,
             std::ptr::null_mut(),
-            &mut data_type,
             std::ptr::null_mut(),
             &mut byte_len,
-        );
-        if query_res != ERROR_SUCCESS || data_type != REG_SZ || byte_len < 2 {
-            RegCloseKey(hkey);
-            return None;
-        }
-
-        let mut buf: Vec<u16> = vec![0; (byte_len as usize).div_ceil(2)];
-        let mut actual_len = (buf.len() * 2) as u32;
-        let read_res = RegQueryValueExW(
-            hkey,
-            value_w.as_ptr(),
-            std::ptr::null_mut(),
-            &mut data_type,
-            buf.as_mut_ptr() as *mut u8,
-            &mut actual_len,
-        );
-        RegCloseKey(hkey);
-
-        if read_res != ERROR_SUCCESS {
-            return None;
-        }
-
-        let u16_len = (actual_len as usize) / 2;
-        let slice = &buf[..u16_len];
-        let trimmed_len = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
-        let s = String::from_utf16_lossy(&slice[..trimmed_len]).trim().to_string();
-        if s.is_empty() {
-            None
-        } else {
-            Some(s)
-        }
+        )
+    };
+    if query != ERROR_SUCCESS || byte_len < 2 {
+        return None;
     }
+
+    let mut buf: Vec<u16> = vec![0; (byte_len as usize).div_ceil(2)];
+    let mut actual_len = (buf.len() * 2) as u32;
+    let read = unsafe {
+        RegGetValueW(
+            hkey_root,
+            subkey_w.as_ptr(),
+            value_w.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr() as *mut _,
+            &mut actual_len,
+        )
+    };
+    if read != ERROR_SUCCESS {
+        return None;
+    }
+
+    let slice = &buf[..(actual_len as usize) / 2];
+    let len = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+    let s = String::from_utf16_lossy(&slice[..len]).trim().to_string();
+    (!s.is_empty()).then_some(s)
 }
 
-#[cfg(windows)]
 fn write_reg_sz(
     hkey: windows_sys::Win32::System::Registry::HKEY,
     value_name: &str,
@@ -166,7 +157,6 @@ fn write_reg_sz(
     Ok(())
 }
 
-#[cfg(windows)]
 fn write_reg_dword(
     hkey: windows_sys::Win32::System::Registry::HKEY,
     value_name: &str,
@@ -193,11 +183,10 @@ fn write_reg_dword(
     Ok(())
 }
 
-#[cfg(windows)]
 fn create_reg_key(
     root: windows_sys::Win32::System::Registry::HKEY,
     subkey: &str,
-) -> Result<windows_sys::Win32::System::Registry::HKEY, String> {
+) -> Result<RegKeyGuard, String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{RegCreateKeyW, HKEY};
 
@@ -207,10 +196,9 @@ fn create_reg_key(
     if res != ERROR_SUCCESS {
         return Err(format!("创建注册表项失败 ({subkey}, 错误码: {res})"));
     }
-    Ok(hkey)
+    Ok(RegKeyGuard(hkey))
 }
 
-#[cfg(windows)]
 fn is_webview2_installed() -> bool {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
@@ -229,19 +217,9 @@ fn is_webview2_installed() -> bool {
         ),
     ];
 
-    for (root, key) in subkeys {
-        if let Some(pv) = read_reg_sz(root, key, "pv") {
-            if pv != "0.0.0.0" {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-#[cfg(not(windows))]
-fn is_webview2_installed() -> bool {
-    true
+    subkeys
+        .into_iter()
+        .any(|(root, key)| read_reg_sz(root, key, "pv").is_some_and(|pv| pv != "0.0.0.0"))
 }
 
 fn normalize_install_dir(raw: &str) -> String {
@@ -353,11 +331,6 @@ fn query_disk_free_bytes(path: &str) -> u64 {
     }
 }
 
-#[cfg(not(windows))]
-fn query_disk_free_bytes(_path: &str) -> u64 {
-    0
-}
-
 fn is_main_app_running() -> bool {
     let mut cmd = Command::new("tasklist");
     cmd.args(["/FI", "IMAGENAME eq repkg-gui.exe", "/NH"]);
@@ -436,43 +409,52 @@ fn shortcut_locations(is_all_users: bool) -> (PathBuf, PathBuf) {
     }
 }
 
-fn create_shortcut_via_powershell(
-    lnk_path: &Path,
+fn create_shortcuts_via_powershell(
+    lnk_paths: &[&Path],
     target_path: &Path,
     working_dir: &Path,
 ) -> Result<(), String> {
-    if let Some(parent) = lnk_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("创建快捷方式目录失败 ({}): {e}", parent.display()))?;
+    for lnk_path in lnk_paths {
+        if let Some(parent) = lnk_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("创建快捷方式目录失败 ({}): {e}", parent.display()))?;
+        }
     }
 
+    let joined = lnk_paths
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+
     let script = "$ws = New-Object -ComObject WScript.Shell; \
-        $sc = $ws.CreateShortcut($env:REPKG_LNK_PATH); \
-        $sc.TargetPath = $env:REPKG_TARGET_PATH; \
-        $sc.WorkingDirectory = $env:REPKG_WORK_DIR; \
-        $sc.IconLocation = \"$($env:REPKG_TARGET_PATH),0\"; \
-        $sc.Save()";
+        foreach ($p in ($env:REPKG_LNK_PATHS -split \"`n\")) { \
+            if (-not $p) { continue }; \
+            $sc = $ws.CreateShortcut($p); \
+            $sc.TargetPath = $env:REPKG_TARGET_PATH; \
+            $sc.WorkingDirectory = $env:REPKG_WORK_DIR; \
+            $sc.IconLocation = \"$($env:REPKG_TARGET_PATH),0\"; \
+            $sc.Save() \
+        }";
 
     let mut cmd = Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
-        .env("REPKG_LNK_PATH", lnk_path)
+        .env("REPKG_LNK_PATHS", joined)
         .env("REPKG_TARGET_PATH", target_path)
-        .env("REPKG_WORK_DIR", working_dir);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+        .env("REPKG_WORK_DIR", working_dir)
+        .creation_flags(CREATE_NO_WINDOW);
 
     let status = cmd
         .status()
         .map_err(|e| format!("创建快捷方式失败: {e}"))?;
     if !status.success() {
-        return Err(format!("创建快捷方式失败 ({})", lnk_path.display()));
+        return Err("创建快捷方式失败".to_string());
     }
     Ok(())
 }
 
-#[cfg(windows)]
 fn write_install_registry(install_dir: &str, is_all_users: bool) -> Result<(), String> {
-    use windows_sys::Win32::System::Registry::{RegCloseKey, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
     let root = if is_all_users {
         HKEY_LOCAL_MACHINE
@@ -482,9 +464,7 @@ fn write_install_registry(install_dir: &str, is_all_users: bool) -> Result<(), S
     let scope_arg = if is_all_users { "allUsers" } else { "currentUser" };
 
     let app_key = create_reg_key(root, r"Software\NaiHe\repkg-gui")?;
-    let res_app = write_reg_sz(app_key, "", install_dir);
-    unsafe { RegCloseKey(app_key) };
-    res_app?;
+    write_reg_sz(app_key.0, "", install_dir)?;
 
     let uninst_key = create_reg_key(
         root,
@@ -495,25 +475,20 @@ fn write_install_registry(install_dir: &str, is_all_users: bool) -> Result<(), S
     let uninst_exe = Path::new(install_dir).join("uninstall.exe");
     let estimated_kb = ((MAIN_EXE_BYTES.len() + REPKG_BIN_BYTES.len()) / 1024) as u32;
 
-    let write_res = (|| -> Result<(), String> {
-        write_reg_sz(uninst_key, "DisplayName", "repkg-gui")?;
-        write_reg_sz(uninst_key, "DisplayVersion", APP_VERSION)?;
-        write_reg_sz(uninst_key, "Publisher", "NaiHe")?;
-        write_reg_sz(uninst_key, "DisplayIcon", &main_exe.to_string_lossy())?;
-        write_reg_sz(uninst_key, "InstallLocation", install_dir)?;
-        write_reg_sz(
-            uninst_key,
-            "UninstallString",
-            &format!("\"{}\" --uninstall --scope {scope_arg}", uninst_exe.display()),
-        )?;
-        write_reg_dword(uninst_key, "NoModify", 1)?;
-        write_reg_dword(uninst_key, "NoRepair", 1)?;
-        write_reg_dword(uninst_key, "EstimatedSize", estimated_kb)?;
-        Ok(())
-    })();
-
-    unsafe { RegCloseKey(uninst_key) };
-    write_res
+    write_reg_sz(uninst_key.0, "DisplayName", "repkg-gui")?;
+    write_reg_sz(uninst_key.0, "DisplayVersion", APP_VERSION)?;
+    write_reg_sz(uninst_key.0, "Publisher", "NaiHe")?;
+    write_reg_sz(uninst_key.0, "DisplayIcon", &main_exe.to_string_lossy())?;
+    write_reg_sz(uninst_key.0, "InstallLocation", install_dir)?;
+    write_reg_sz(
+        uninst_key.0,
+        "UninstallString",
+        &format!("\"{}\" --uninstall --scope {scope_arg}", uninst_exe.display()),
+    )?;
+    write_reg_dword(uninst_key.0, "NoModify", 1)?;
+    write_reg_dword(uninst_key.0, "NoRepair", 1)?;
+    write_reg_dword(uninst_key.0, "EstimatedSize", estimated_kb)?;
+    Ok(())
 }
 
 fn perform_install<F>(
@@ -525,7 +500,7 @@ fn perform_install<F>(
 where
     F: Fn(u8, &str),
 {
-    emit_progress(15, "extracting");
+    emit_progress(10, "preparing");
     close_running_app()?;
 
     let dir_path = Path::new(install_dir);
@@ -542,14 +517,14 @@ where
 
     emit_progress(72, "installing");
     let uninstall_exe = dir_path.join("uninstall.exe");
-    if let Ok(current_exe) = std::env::current_exe() {
-        let same_path = current_exe
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&uninstall_exe.to_string_lossy());
-        if !same_path {
-            fs::copy(&current_exe, &uninstall_exe)
-                .map_err(|e| format!("写入卸载程序失败 ({}): {e}", uninstall_exe.display()))?;
-        }
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("无法获取当前安装程序路径: {e}"))?;
+    let same_path = current_exe
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&uninstall_exe.to_string_lossy());
+    if !same_path {
+        fs::copy(&current_exe, &uninstall_exe)
+            .map_err(|e| format!("写入卸载程序失败 ({}): {e}", uninstall_exe.display()))?;
     }
 
     emit_progress(84, "installing");
@@ -557,12 +532,10 @@ where
         let (desktop_dir, start_menu_dir) = shortcut_locations(is_all_users);
         let desktop_lnk = desktop_dir.join("repkg-gui.lnk");
         let start_lnk = start_menu_dir.join("repkg-gui.lnk");
-        create_shortcut_via_powershell(&desktop_lnk, &main_exe, dir_path)?;
-        create_shortcut_via_powershell(&start_lnk, &main_exe, dir_path)?;
+        create_shortcuts_via_powershell(&[&desktop_lnk, &start_lnk], &main_exe, dir_path)?;
     }
 
     emit_progress(94, "installing");
-    #[cfg(windows)]
     write_install_registry(install_dir, is_all_users)?;
 
     if !main_exe.exists() {
@@ -573,7 +546,48 @@ where
     Ok(())
 }
 
-#[cfg(windows)]
+fn launch_elevated_self(
+    params: &str,
+    show_cmd: i32,
+    capture_process: bool,
+) -> Result<Option<HandleGuard>, String> {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("无法获取当前安装程序路径: {e}"))?;
+    let verb_w = to_wide_null("runas");
+    let file_w = to_wide_null(&current_exe.to_string_lossy());
+    let params_w = to_wide_null(params);
+
+    let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    if capture_process {
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    }
+    sei.lpVerb = verb_w.as_ptr();
+    sei.lpFile = file_w.as_ptr();
+    sei.lpParameters = params_w.as_ptr();
+    sei.nShow = show_cmd;
+
+    if unsafe { ShellExecuteExW(&mut sei) } == 0 {
+        let err_code = unsafe { GetLastError() };
+        if err_code == ERROR_CANCELLED {
+            return Err("已取消管理员权限授权。".to_string());
+        }
+        return Err(format!("请求管理员权限失败 (错误码: {err_code})。"));
+    }
+
+    if capture_process {
+        if sei.hProcess.is_null() {
+            return Err("未能获取安装进程句柄，请重试。".to_string());
+        }
+        Ok(Some(HandleGuard(sei.hProcess)))
+    } else {
+        Ok(None)
+    }
+}
+
 fn run_elevated_install_process<F>(
     install_dir: &str,
     create_shortcuts: bool,
@@ -582,73 +596,33 @@ fn run_elevated_install_process<F>(
 where
     F: Fn(u8, &str),
 {
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED, WAIT_FAILED, WAIT_OBJECT_0};
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::Foundation::{GetLastError, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("无法获取当前安装程序路径: {e}"))?;
     let shortcut_flag = if create_shortcuts { "" } else { " --no-shortcuts" };
     let params = format!("--elevated-install --dir \"{install_dir}\" --scope allUsers{shortcut_flag}");
+    let proc_guard = launch_elevated_self(&params, SW_HIDE, true)?
+        .ok_or_else(|| "未能获取安装进程句柄，请重试。".to_string())?;
 
-    let verb_w = to_wide_null("runas");
-    let file_w = to_wide_null(&current_exe.to_string_lossy());
-    let params_w = to_wide_null(&params);
+    emit_progress(0, "installing_elevated");
 
-    let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-    sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb = verb_w.as_ptr();
-    sei.lpFile = file_w.as_ptr();
-    sei.lpParameters = params_w.as_ptr();
-    sei.nShow = SW_HIDE;
-
-    let launched = unsafe { ShellExecuteExW(&mut sei) };
-    if launched == 0 {
+    let wait_res = unsafe { WaitForSingleObject(proc_guard.0, INFINITE) };
+    if wait_res != WAIT_OBJECT_0 {
         let err_code = unsafe { GetLastError() };
-        if err_code == ERROR_CANCELLED {
-            return Err("已取消管理员权限授权，安装未继续。".to_string());
-        }
-        return Err(format!("请求管理员权限启动安装失败 (错误码: {err_code})。"));
+        return Err(format!("等待安装进程时出错 (错误码: {err_code})。"));
     }
 
-    let _proc_guard = HandleGuard(sei.hProcess);
-    if sei.hProcess.is_null() {
-        return Err("未能获取安装进程句柄，请重试。".to_string());
+    let mut exit_code: u32 = 1;
+    let got_code = unsafe { GetExitCodeProcess(proc_guard.0, &mut exit_code) };
+    if got_code == 0 || exit_code != 0 {
+        return Err(format!(
+            "管理员安装进程异常退出 (退出码: {exit_code})。请确认 repkg-gui 未在运行中，或目标目录具备写入权限。"
+        ));
     }
-
-    let started_at = Instant::now();
-    let mut last_percent = 25u8;
-    emit_progress(last_percent, "installing");
-
-    loop {
-        let wait_res = unsafe { WaitForSingleObject(sei.hProcess, 150) };
-        if wait_res == WAIT_OBJECT_0 {
-            let mut exit_code: u32 = 1;
-            let got_code = unsafe { GetExitCodeProcess(sei.hProcess, &mut exit_code) };
-            if got_code == 0 || exit_code != 0 {
-                return Err(format!(
-                    "管理员安装进程异常退出 (退出码: {exit_code})。请确认 repkg-gui 未在运行中，或目标目录具备写入权限。"
-                ));
-            }
-            return Ok(());
-        } else if wait_res == WAIT_FAILED {
-            let err_code = unsafe { GetLastError() };
-            return Err(format!("等待安装进程时出错 (错误码: {err_code})。"));
-        }
-
-        let elapsed = started_at.elapsed().as_secs_f64();
-        let ratio = 1.0 - (-elapsed / 2.2).exp();
-        let next_percent = (25.0 + ratio * 69.0).round() as u8;
-        if next_percent > last_percent {
-            last_percent = next_percent;
-            emit_progress(last_percent, "installing");
-        }
-    }
+    Ok(())
 }
 
-#[cfg(windows)]
 fn has_hklm_write_access() -> bool {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
@@ -665,14 +639,22 @@ fn has_hklm_write_access() -> bool {
     }
 }
 
-#[cfg(windows)]
+fn remove_file_if_exists(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("无法删除 {}: {e}", path.display())),
+    }
+}
+
 fn run_uninstall_cli(args: &[String]) {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
         RegDeleteTreeW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
     };
-    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, SW_SHOWNORMAL,
+        IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO,
+        SW_SHOWNORMAL,
     };
 
     let mut is_all_users = false;
@@ -691,20 +673,8 @@ fn run_uninstall_cli(args: &[String]) {
     }
 
     if is_all_users && !already_elevated && !has_hklm_write_access() {
-        if let Ok(current_exe) = std::env::current_exe() {
-            let params = "--uninstall --scope allUsers --elevated";
-            let verb_w = to_wide_null("runas");
-            let file_w = to_wide_null(&current_exe.to_string_lossy());
-            let params_w = to_wide_null(params);
-            let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-            sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-            sei.lpVerb = verb_w.as_ptr();
-            sei.lpFile = file_w.as_ptr();
-            sei.lpParameters = params_w.as_ptr();
-            sei.nShow = SW_SHOWNORMAL;
-            unsafe {
-                ShellExecuteExW(&mut sei);
-            }
+        if let Err(err) = launch_elevated_self("--uninstall --scope allUsers --elevated", SW_SHOWNORMAL, false) {
+            show_message_box("卸载失败", &err, MB_OK | MB_ICONERROR);
         }
         return;
     }
@@ -737,24 +707,49 @@ fn run_uninstall_cli(args: &[String]) {
         })
         .unwrap_or_default();
 
+    let mut warnings = Vec::new();
+
     let (desktop_dir, start_menu_dir) = shortcut_locations(is_all_users);
-    let _ = fs::remove_file(desktop_dir.join("repkg-gui.lnk"));
-    let _ = fs::remove_file(start_menu_dir.join("repkg-gui.lnk"));
+    for shortcut in [desktop_dir.join("repkg-gui.lnk"), start_menu_dir.join("repkg-gui.lnk")] {
+        if let Err(err) = remove_file_if_exists(&shortcut) {
+            warnings.push(err);
+        }
+    }
     let _ = fs::remove_dir(&start_menu_dir);
 
-    let uninst_w = to_wide_null(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\repkg-gui");
-    let app_w = to_wide_null(r"Software\NaiHe\repkg-gui");
-    unsafe {
-        RegDeleteTreeW(root, uninst_w.as_ptr());
-        RegDeleteTreeW(root, app_w.as_ptr());
+    for subkey in [
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\repkg-gui",
+        r"Software\NaiHe\repkg-gui",
+    ] {
+        let key_w = to_wide_null(subkey);
+        let res = unsafe { RegDeleteTreeW(root, key_w.as_ptr()) };
+        if res != ERROR_SUCCESS && res != ERROR_FILE_NOT_FOUND {
+            warnings.push(format!("无法删除注册表项 {subkey} (错误码: {res})"));
+        }
     }
 
     if !install_dir.is_empty() {
         let dir_path = Path::new(&install_dir);
-        let _ = fs::remove_file(dir_path.join("repkg-gui.exe"));
-        let _ = fs::remove_file(dir_path.join("bin").join("RePKG.exe"));
+        for file in [dir_path.join("repkg-gui.exe"), dir_path.join("bin").join("RePKG.exe")] {
+            if let Err(err) = remove_file_if_exists(&file) {
+                warnings.push(err);
+            }
+        }
         let _ = fs::remove_dir(dir_path.join("bin"));
+    }
 
+    if warnings.is_empty() {
+        show_message_box("卸载完成", "repkg-gui 已卸载。", MB_OK | MB_ICONINFORMATION);
+    } else {
+        show_message_box(
+            "卸载未完全清理",
+            &format!("部分项目未能删除：\n{}", warnings.join("\n")),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+
+    if !install_dir.is_empty() {
+        let dir_path = Path::new(&install_dir);
         let uninst_exe = dir_path.join("uninstall.exe");
         let cmd_script = format!(
             "ping 127.0.0.1 -n 2 > nul & del /f /q \"{}\" & rmdir \"{}\"",
@@ -765,8 +760,6 @@ fn run_uninstall_cli(args: &[String]) {
         cmd.args(["/C", &cmd_script]).creation_flags(CREATE_NO_WINDOW);
         let _ = cmd.spawn();
     }
-
-    show_message_box("卸载完成", "repkg-gui 已成功卸载。", MB_OK | MB_ICONINFORMATION);
 }
 
 #[tauri::command]
@@ -852,19 +845,11 @@ async fn start_install(
             );
         };
 
-        if install_scope == "allUsers" {
-            #[cfg(windows)]
-            {
-                emit_progress(15, "extracting");
-                run_elevated_install_process(&normalized_dir, create_shortcuts, &emit_progress)?;
-                emit_progress(100, "done");
-            }
-            #[cfg(not(windows))]
-            {
-                perform_install(&normalized_dir, create_shortcuts, true, &emit_progress)?;
-            }
+        if install_scope == "allUsers" && !has_hklm_write_access() {
+            run_elevated_install_process(&normalized_dir, create_shortcuts, &emit_progress)?;
+            emit_progress(100, "done");
         } else {
-            perform_install(&normalized_dir, create_shortcuts, false, &emit_progress)?;
+            perform_install(&normalized_dir, create_shortcuts, install_scope == "allUsers", &emit_progress)?;
         }
 
         Ok(InstallResult {

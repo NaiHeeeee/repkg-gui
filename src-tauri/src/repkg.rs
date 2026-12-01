@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -8,7 +7,7 @@ use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct ExtractOptions {
     pub output: String,
     pub folder_name: Option<String>,
@@ -295,7 +294,6 @@ struct PublishJournal {
     backup_dir: PathBuf,
     log_path: PathBuf,
     log: fs::File,
-    scope: fs::File,
     created_dirs: Vec<PathBuf>,
     next_backup_id: usize,
     blocked: Vec<PathBuf>,
@@ -322,14 +320,6 @@ enum PublishRecord {
     Committed,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-enum ScopeRecord {
-    Registered { output: PathBuf },
-    Target { path: PathBuf },
-    Committed,
-}
-
 fn write_publish_record(log: &mut fs::File, record: &impl Serialize) -> io::Result<()> {
     let mut line = serde_json::to_vec(record)?;
     line.push(b'\n');
@@ -347,11 +337,6 @@ impl PublishJournal {
         let mut log = fs::File::create_new(&log_path)
             .map_err(|error| output_error(&log_path, error))?;
         let canonical = output.canonicalize().map_err(|error| output_error(output, error))?;
-        let scope_path = log_path.with_extension("scope");
-        let mut scope = fs::File::create_new(&scope_path)
-            .map_err(|error| output_error(&scope_path, error))?;
-        write_publish_record(&mut scope, &ScopeRecord::Registered { output: canonical.clone() })
-            .map_err(|error| output_error(&scope_path, error))?;
         write_publish_record(&mut log, &PublishRecord::Registered { output: canonical })
             .map_err(|error| output_error(&log_path, error))?;
         Ok(Self {
@@ -359,7 +344,6 @@ impl PublishJournal {
             backup_dir: backup_dir.keep(),
             log_path,
             log,
-            scope,
             created_dirs: Vec::new(),
             next_backup_id: 0,
             blocked: Vec::new(),
@@ -377,46 +361,35 @@ impl PublishJournal {
         target: &Path,
         backup: Option<BackupRecord>,
         version: &FileVersion,
-    ) -> Result<(u64, u64), String> {
+    ) -> Result<u64, String> {
         let offset = self.log.stream_position()
             .map_err(|error| output_error(&self.log_path, error))?;
         let relative = target.strip_prefix(&self.output).map_err(|error| error.to_string())?;
-        let scope_offset = self.scope.stream_position()
-            .map_err(|error| output_error(&self.log_path.with_extension("scope"), error))?;
-        write_publish_record(&mut self.scope, &ScopeRecord::Target { path: relative.to_path_buf() })
-            .map_err(|error| output_error(&self.log_path.with_extension("scope"), error))?;
         self.append(&PublishRecord::Write {
             target: relative.to_path_buf(),
             backup,
             version: version.clone(),
         })?;
-        Ok((offset, scope_offset))
+        Ok(offset)
     }
 
-    fn discard_write(&mut self, (offset, scope_offset): (u64, u64)) -> Result<(), String> {
+    fn discard_write(&mut self, offset: u64) -> Result<(), String> {
         truncate_publish_log(&mut self.log, offset)
-            .map_err(|error| output_error(&self.log_path, error))?;
-        truncate_publish_log(&mut self.scope, scope_offset)
-            .map_err(|error| output_error(&self.log_path.with_extension("scope"), error))
+            .map_err(|error| output_error(&self.log_path, error))
     }
 
     fn commit(mut self) -> Result<Vec<String>, String> {
         self.append(&PublishRecord::Committed)?;
-        let scope_warning = write_publish_record(&mut self.scope, &ScopeRecord::Committed)
-            .err().map(|error| output_error(&self.log_path.with_extension("scope"), error));
         drop(self.log);
-        drop(self.scope);
-        let mut warnings = match recover_publication(&self.output, &self.log_path, None) {
+        let warnings = match recover_publication(&self.output, &self.log_path, None) {
             Ok(report) => report.cleanup,
             Err(error) => vec![error],
         };
-        warnings.extend(scope_warning);
         Ok(warnings)
     }
 
     fn rollback(self) -> Result<(), String> {
         drop(self.log);
-        drop(self.scope);
         let result = recover_publication(&self.output, &self.log_path, None);
         for dir in self.created_dirs.into_iter().rev() {
             let _ = fs::remove_dir(&dir);
@@ -455,54 +428,6 @@ fn truncate_publish_log(log: &mut fs::File, length: u64) -> io::Result<()> {
     log.set_len(length)?;
     log.seek(SeekFrom::Start(length))?;
     log.sync_all()
-}
-
-struct PublicationScope {
-    output: PathBuf,
-    targets: Option<Vec<PathBuf>>,
-    committed: bool,
-}
-
-fn read_publication_scope(log: &Path) -> io::Result<Option<PublicationScope>> {
-    let scope_path = log.with_extension("scope");
-    if !fs::symlink_metadata(&scope_path)?.is_file() {
-        return Err(io::Error::other("事务范围记录不是普通文件"));
-    }
-    let mut reader = io::BufReader::new(fs::File::open(&scope_path)?);
-    let mut line = Vec::new();
-    let mut output = None;
-    let mut targets = Vec::new();
-    let mut committed = false;
-    while reader.read_until(b'\n', &mut line)? != 0 {
-        if line.last() != Some(&b'\n') {
-            break;
-        }
-        match serde_json::from_slice(&line)? {
-            ScopeRecord::Registered { output: root } if output.is_none() && root.is_absolute() => output = Some(root),
-            ScopeRecord::Target { path } if output.is_some() && !committed && valid_relative_target(&path) => {
-                targets.push(path);
-            }
-            ScopeRecord::Committed if output.is_some() && !committed => committed = true,
-            _ => return Err(io::Error::other("无效的事务范围记录")),
-        }
-        line.clear();
-    }
-    let output = output.ok_or_else(|| io::Error::other("缺少事务范围登记"))?;
-    Ok(Some(PublicationScope { output, targets: Some(targets), committed }))
-}
-
-fn read_legacy_publication_scope(log: &Path) -> io::Result<Option<PublicationScope>> {
-    let mut first_line = Vec::new();
-    io::BufReader::new(fs::File::open(log)?).read_until(b'\n', &mut first_line)?;
-    if first_line.last() != Some(&b'\n') {
-        return Ok(None);
-    }
-    match serde_json::from_slice(&first_line)? {
-        PublishRecord::Registered { output } if output.is_absolute() => {
-            Ok(Some(PublicationScope { output, targets: None, committed: false }))
-        }
-        _ => Err(io::Error::other("无法确定旧事务的输出目录")),
-    }
 }
 
 impl RecoveryReport {
@@ -555,32 +480,18 @@ fn inspect_registry(directory: &Path, store: &Path, selected: &Path, report: &mu
         return;
     }
 
-    let records = fs::read_dir(directory).and_then(|entries| {
+    let logs = fs::read_dir(directory).and_then(|entries| {
         entries.map(|entry| entry.map(|entry| entry.path())).filter(|entry| {
             entry.as_ref().map_or(true, |path| {
-                path.extension().is_some_and(|ext| ext == "jsonl" || ext == "scope")
+                path.extension().is_some_and(|ext| ext == "jsonl")
                     && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(BACKUP_PREFIX))
             })
         }).collect::<io::Result<Vec<_>>>()
     });
-    let records = match records {
-        Ok(records) => records,
+    let logs = match logs {
+        Ok(logs) => logs,
         Err(error) => return report.report_unreadable(directory, error, indexed.ok().flatten().map(|output| vec![output])),
     };
-    let (logs, scopes): (Vec<_>, Vec<_>) = records.into_iter()
-        .partition(|path| path.extension().is_some_and(|ext| ext == "jsonl"));
-    for scope in scopes {
-        // Older releases could delete the main log before clearing its scope file.
-        match fs::symlink_metadata(scope.with_extension("jsonl")) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if let Err(error) = remove_if_present(&scope) {
-                    report.cleanup.push(error);
-                }
-            }
-            Err(error) => report.cleanup.push(output_error(&scope, error)),
-            Ok(_) => (),
-        }
-    }
     if logs.is_empty() {
         if let Err(error) = remove_empty_registry(directory) {
             report.cleanup.push(error);
@@ -590,85 +501,27 @@ fn inspect_registry(directory: &Path, store: &Path, selected: &Path, report: &mu
 
     let output = match indexed {
         Ok(Some(output)) => output,
-        // A readable record can establish the root for every legacy log in the same hash group.
-        index => {
-            let mut unreadable = Vec::new();
-            let legacy = logs.iter().find_map(|log| match read_registered_scope(log) {
-                Ok(Some(scope)) if publication_path_key(&registry_path(store, &scope.output))
-                    == publication_path_key(directory) => Some(scope.output),
-                Ok(Some(_)) => {
-                    unreadable.push((log, "事务登记目录与输出路径不匹配".into()));
-                    None
-                }
-                Ok(None) => None,
-                Err(error) => {
-                    unreadable.push((log, error));
-                    None
-                }
-            });
-            let Some(output) = legacy else {
-                for (log, error) in unreadable {
-                    report.report_unreadable(log, error, None);
-                }
-                return;
-            };
-            if matches!(index, Ok(None)) {
-                // Recovery can proceed with the verified legacy root even if backfill fails.
-                if let Err(error) = write_registry_output(directory, &output) {
-                    report.cleanup.push(error);
-                }
+        Ok(None) => {
+            for log in logs {
+                report.report_unreadable(&log, "缺少事务输出目录索引", None);
             }
-            output
+            return;
+        }
+        Err(error) => {
+            report.report_unreadable(directory, error, None);
+            return;
         }
     };
     if paths_overlap(&output, selected) {
         for log in logs {
-            inspect_registered_publication(&log, &output, selected, report);
-        }
-    }
-}
-
-fn read_registered_scope(log: &Path) -> Result<Option<PublicationScope>, String> {
-    let metadata = fs::symlink_metadata(log).map_err(|error| error.to_string())?;
-    if !metadata.is_file() {
-        return Err("事务日志不是普通文件".into());
-    }
-    read_publication_scope(log).or_else(|scope_error| {
-        read_legacy_publication_scope(log).map_err(|error| {
-            if scope_error.kind() == io::ErrorKind::NotFound {
-                error.to_string()
-            } else {
-                format!("{scope_error}；{error}")
+            match recover_publication(&output, &log, Some(selected)) {
+                Ok(recovered) => {
+                    report.conflicts.extend(recovered.conflicts);
+                    report.cleanup.extend(recovered.cleanup);
+                }
+                Err(error) => report.report_unreadable(&log, error, Some(vec![output.clone()])),
             }
-        })
-    })
-}
-
-fn inspect_registered_publication(log: &Path, output: &Path, selected: &Path, report: &mut RecoveryReport) {
-    let scope = match read_registered_scope(log) {
-        Ok(Some(scope)) => scope,
-        Ok(None) => return,
-        Err(error) => return report.report_unreadable(log, error, Some(vec![output.to_path_buf()])),
-    };
-    if publication_path_key(&scope.output) != publication_path_key(output) {
-        return report.report_unreadable(log, "事务登记目录与输出路径不匹配", Some(vec![output.to_path_buf()]));
-    }
-    let blocked_paths = if scope.committed {
-        Vec::new()
-    } else {
-        scope.targets.map(|targets| targets.into_iter().map(|path| output.join(path))
-            .filter(|target| paths_overlap(target, selected)).collect::<Vec<_>>())
-            .unwrap_or_else(|| vec![output.to_path_buf()])
-    };
-    if !scope.committed && blocked_paths.is_empty() {
-        return;
-    }
-    match recover_publication(output, log, Some(selected)) {
-        Ok(recovered) => {
-            report.conflicts.extend(recovered.conflicts);
-            report.cleanup.extend(recovered.cleanup);
         }
-        Err(error) => report.report_unreadable(log, error, Some(blocked_paths)),
     }
 }
 
@@ -778,8 +631,7 @@ fn recover_publication(output: &Path, log_path: &Path, selected: Option<&Path>) 
         }
         if report.cleanup.is_empty() {
             drop(log);
-            if let Err(error) = remove_if_present(&log_path.with_extension("scope"))
-                .and_then(|()| remove_if_present(log_path))
+            if let Err(error) = remove_if_present(log_path)
                 .and_then(|()| remove_empty_registry(log_path.parent().ok_or("事务日志没有登记目录")?))
             {
                 report.cleanup.push(error);
@@ -876,66 +728,9 @@ fn should_publish_file(path: &Path, options: &ExtractOptions) -> bool {
         || (options.no_tex_convert && extension == "tex")
 }
 
-fn validate_publish_targets(
-    source: &Path,
-    destination: &Path,
-    options: &ExtractOptions,
-    planned_names: &mut HashSet<String>,
-    blocked: &[PathBuf],
-) -> Result<(), String> {
-    let mut entries = fs::read_dir(source)
-        .and_then(|entries| entries.collect::<io::Result<Vec<_>>>())
-        .map_err(|error| output_error(source, error))?;
-    entries.sort_by_key(|entry| entry.file_name());
-
-    for entry in entries {
-        let path = entry.path();
-        let target = destination.join(entry.file_name());
-        let kind = entry
-            .file_type()
-            .map_err(|error| output_error(&path, error))?;
-        if kind.is_dir() {
-            if options.single_dir {
-                validate_publish_targets(&path, destination, options, planned_names, blocked)?;
-            } else {
-                if publication_is_blocked(&target, true, blocked) {
-                    continue;
-                }
-                match fs::symlink_metadata(&target) {
-                    Ok(meta) if meta.is_dir() => {
-                        validate_publish_targets(&path, &target, options, planned_names, blocked)?;
-                    }
-                    Ok(_) => {
-                        return Err(output_error(
-                            &target,
-                            io::Error::new(io::ErrorKind::AlreadyExists, "目标路径不是目录"),
-                        ));
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        validate_publish_targets(&path, &target, options, planned_names, blocked)?;
-                    }
-                    Err(error) => return Err(output_error(&target, error)),
-                }
-            }
-        } else if kind.is_file() && should_publish_file(&path, options) && options.overwrite {
-            let candidate = next_candidate_path(&target, options, planned_names);
-            if publication_is_blocked(&candidate, false, blocked) {
-                continue;
-            }
-            match fs::symlink_metadata(&candidate) {
-                Ok(meta) if meta.is_dir() => {
-                    return Err(output_error(
-                        &candidate,
-                        io::Error::new(io::ErrorKind::AlreadyExists, "目标路径是目录"),
-                    ));
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(output_error(&candidate, error)),
-            }
-        }
-    }
-    Ok(())
+pub(crate) fn is_single_normal_component(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(parts.next(), Some(Component::Normal(part)) if part == name) && parts.next().is_none()
 }
 
 fn publication_is_blocked(target: &Path, is_directory: bool, blocked: &[PathBuf]) -> bool {
@@ -947,30 +742,6 @@ fn publication_is_blocked(target: &Path, is_directory: bool, blocked: &[PathBuf]
         blocked.iter().any(|conflict| path.starts_with(conflict) || (!is_directory && conflict.starts_with(path)))
     };
     overlaps(&key) || resolved.as_deref().is_some_and(overlaps)
-}
-
-fn next_candidate_path(
-    target: &Path,
-    options: &ExtractOptions,
-    names: &mut HashSet<String>,
-) -> PathBuf {
-    let mut candidate = target.to_path_buf();
-    let mut suffix = 1;
-    loop {
-        let name = candidate
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-        if !names.contains(&name) {
-            if options.single_dir {
-                names.insert(name);
-            }
-            return candidate;
-        }
-        candidate = suffixed_path(target, suffix);
-        suffix += 1;
-    }
 }
 
 fn extract_package(
@@ -987,10 +758,7 @@ fn extract_package(
         return Err("提取路径为空".into());
     }
     if let Some(name) = &options.folder_name {
-        let mut parts = Path::new(name).components();
-        if !matches!(parts.next(), Some(Component::Normal(part)) if part == name.as_str())
-            || parts.next().is_some()
-        {
+        if !is_single_normal_component(name) {
             return Err(format!("无效的输出文件夹名称: {name}"));
         }
     }
@@ -1020,10 +788,7 @@ fn extract_package(
     }
     args.push(input);
 
-    let result = run_repkg_command(repkg_path, &args)?;
-    if result.lines().next() == Some("Input file not found") {
-        return Err(format!("无法读取待提取文件: {input}"));
-    }
+    run_repkg_command(repkg_path, &args)?;
 
     let _publish_lock = OutputPublishLock::acquire(store)?;
     let mut recovery = recover_pending_publications(&output, store)?;
@@ -1073,18 +838,13 @@ fn extract_package(
         }
         None => output,
     };
-    if let Err(error) =
-        validate_publish_targets(staging.path(), &destination, options, &mut HashSet::new(), &journal.blocked)
-            .and_then(|()| {
-                publish_files(
-                    staging.path(),
-                    &destination,
-                    options,
-                    &mut HashSet::new(),
-                    &mut journal,
-                )
-            })
-    {
+    if let Err(error) = publish_files(
+        staging.path(),
+        &destination,
+        options,
+        &mut HashSet::new(),
+        &mut journal,
+    ) {
         if let Err(rollback_error) = journal.rollback() {
             return Err(format!("{error}；回滚失败: {rollback_error}"));
         }
@@ -1291,25 +1051,19 @@ pub(crate) fn get_repkg_path() -> Result<PathBuf, String> {
     Err(format!("RePKG Not Found: {}", directory.display()))
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 pub struct FileInfo {
-    pub name: String,
     pub is_dir: bool,
     pub size: u64,
-    pub modified: DateTime<Utc>,
 }
 
 #[tauri::command]
 pub async fn get_file_info(path: String) -> Result<FileInfo, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let path = Path::new(&path);
-        let metadata = fs::metadata(path).map_err(|error| format!("无法获取文件信息: {error}"))?;
-        let modified = metadata.modified().map_err(|error| format!("无法获取修改时间: {error}"))?;
+        let metadata = fs::metadata(&path).map_err(|error| format!("无法获取文件信息: {error}"))?;
         Ok(FileInfo {
-            name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
             is_dir: metadata.is_dir(),
             size: metadata.len(),
-            modified: modified.into(),
         })
     })
     .await
@@ -1321,11 +1075,9 @@ pub(crate) fn run_repkg_command(repkg_path: &Path, args: &[&str]) -> Result<Stri
         return Err(format!("RePKG Not Found: {}", repkg_path.display()));
     }
 
-    // 执行命令
     let mut command = Command::new(repkg_path);
     command.args(args);
 
-    // 在 Windows 上隐藏终端窗口
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -1337,17 +1089,14 @@ pub(crate) fn run_repkg_command(repkg_path: &Path, args: &[&str]) -> Result<Stri
         .output()
         .map_err(|e| format!("执行 RePKG 命令失败: {}", e))?;
 
-    // 添加调试信息
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
-    println!("RePKG stdout: {}", stdout);
-    println!("RePKG stderr: {}", stderr);
-    println!("RePKG exit code: {:?}", output.status.code());
-
-    // 检查执行结果
     if output.status.success() {
-        Ok(stdout.to_string())
+        if stdout.lines().next() == Some("Input file not found") {
+            return Err("无法读取待提取文件".into());
+        }
+        Ok(stdout.into_owned())
     } else {
         Err(format!("RePKG 命令执行失败: {}", stderr))
     }
@@ -1383,7 +1132,6 @@ mod tests {
         fs::write(&path, b"package").unwrap();
         let info = tauri::async_runtime::block_on(get_file_info(path.to_string_lossy().into_owned()))
             .unwrap();
-        assert_eq!(info.name, "wallpaper.pkg");
         assert!(!info.is_dir);
         assert_eq!(info.size, 7);
         let missing = temporary.path().join("missing.pkg");
@@ -1724,40 +1472,6 @@ mod tests {
     }
 
     #[test]
-    fn scope_cleanup_can_retry_with_or_without_the_main_log() {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-
-        for legacy_orphan in [false, true] {
-            let output = tempfile::tempdir().unwrap();
-            let registry = fixture_registry(output.path());
-            let journal = PublishJournal::new(output.path(), &registry).unwrap();
-            let log = journal.log_path.clone();
-            let scope = log.with_extension("scope");
-            let guard = fs::OpenOptions::new()
-                .read(true)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .open(&scope)
-                .unwrap();
-
-            let warnings = journal.commit().unwrap();
-            assert_eq!(warnings.len(), 1);
-            assert!(log.is_file());
-            assert!(scope.is_file());
-            if legacy_orphan {
-                fs::remove_file(&log).unwrap();
-            }
-            assert_eq!(recover_fixture(output.path()).unwrap().cleanup.len(), 1);
-            drop(guard);
-
-            let retry = recover_fixture(output.path()).unwrap();
-            assert!(retry.cleanup.is_empty());
-            assert!(retry.unreadable.is_empty());
-            assert!(!registry.exists());
-        }
-    }
-
-    #[test]
     fn unresolved_recovery_blocks_only_the_conflicting_file_and_keeps_resolved_writes() {
         let root = tempfile::tempdir().unwrap();
         let output = root.path().join("output");
@@ -1844,108 +1558,57 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_log_protects_known_paths_and_blocks_all_publication_if_scope_is_unknown() {
+    fn locked_records_only_block_overlapping_roots() {
         use std::os::windows::fs::OpenOptionsExt;
 
-        for known in [true, false] {
-            let fixture = tempfile::tempdir().unwrap();
-            let output = fixture.path().join("output");
-            let target = output.join("a/poster.png");
-            fs::create_dir_all(target.parent().unwrap()).unwrap();
-            fs::write(&target, b"original").unwrap();
-            let staging = tempfile::tempdir_in(&output).unwrap();
-            let source = staging.path().join("poster.png");
-            fs::write(&source, b"interrupted").unwrap();
-            let mut opts = options(&output);
-            opts.overwrite = true;
-            let mut journal = fixture_journal(&output).unwrap();
-            publish_file(source, target.clone(), &opts, &mut HashSet::new(), &mut journal).unwrap();
-            let log = journal.log_path.clone();
-            drop(journal);
-            if !known {
-                fs::remove_file(log.with_extension("scope")).unwrap();
-                fs::remove_file(log.parent().unwrap().join(REGISTRY_OUTPUT)).unwrap();
-            }
-            let guard = fs::OpenOptions::new().read(true).share_mode(0).open(&log).unwrap();
-            let pkg = fixture.path().join("next.pkg");
-            write_package(&pkg);
-            for _ in 0..2 {
-                let result = extract_fixture(pkg.to_str().unwrap(), &opts).unwrap();
-                assert!(result.recovery_conflicts.is_empty());
-                assert_eq!(result.unreadable_logs.len(), 1);
-                assert_eq!(result.unreadable_logs[0].path, log);
-                assert_eq!(result.unreadable_logs[0].blocked_paths.is_some(), known);
-                assert_eq!(result.published_files > 0, known);
-                assert_eq!(output.join("b/poster.png").is_file(), known);
-                assert_eq!(fs::read(&target).unwrap(), b"interrupted");
-            }
-            drop(guard);
-            assert!(recover_fixture(&output).unwrap().unreadable.is_empty());
-            assert_eq!(fs::read(target).unwrap(), b"original");
-        }
-    }
+        let fixture = tempfile::tempdir().unwrap();
+        let parent = fixture.path().join("output");
+        let output_a = parent.join("a");
+        let output_b = parent.join("b");
+        let child = output_a.join("child");
+        fs::create_dir_all(&child).unwrap();
+        fs::create_dir(&output_b).unwrap();
+        let store = fixture.path().join("private");
+        create_private_directory(&store).unwrap();
+        let store = store.canonicalize().unwrap();
+        let registry = registered_logs(&store, &output_a.canonicalize().unwrap()).unwrap();
+        let mut journal = PublishJournal::new(&output_a, &registry).unwrap();
+        let target = child.join("poster.png");
+        fs::write(&target, b"original").unwrap();
+        let staging = tempfile::tempdir_in(&output_a).unwrap();
+        let source = staging.path().join("poster.png");
+        fs::write(&source, b"interrupted").unwrap();
+        let mut opts = options(&output_a);
+        opts.overwrite = true;
+        publish_file(source, target.clone(), &opts, &mut HashSet::new(), &mut journal).unwrap();
+        let log = journal.log_path.clone();
+        drop(journal);
 
-    #[test]
-    fn locked_records_only_block_overlapping_roots_with_indexed_or_migrated_groups() {
-        use std::os::windows::fs::OpenOptionsExt;
+        let guard = fs::OpenOptions::new().read(true).share_mode(0).open(&log).unwrap();
+        let input = fixture.path().join("next.pkg");
+        write_package(&input);
+        let unrelated = extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&output_b), &store).unwrap();
+        assert!(unrelated.unreadable_logs.is_empty());
+        assert_eq!(fs::read(output_b.join("a/poster.png")).unwrap(), b"first");
 
-        for legacy in [false, true] {
-            let fixture = tempfile::tempdir().unwrap();
-            let parent = fixture.path().join("output");
-            let output_a = parent.join("a");
-            let output_b = parent.join("b");
-            let child = output_a.join("child");
-            fs::create_dir_all(&child).unwrap();
-            fs::create_dir(&output_b).unwrap();
-            let store = fixture.path().join("private");
-            create_private_directory(&store).unwrap();
-            let store = store.canonicalize().unwrap();
-            let registry = registered_logs(&store, &output_a.canonicalize().unwrap()).unwrap();
-            let mut journal = PublishJournal::new(&output_a, &registry).unwrap();
-            let target = child.join("poster.png");
-            fs::write(&target, b"original").unwrap();
-            let staging = tempfile::tempdir_in(&output_a).unwrap();
-            let source = staging.path().join("poster.png");
-            fs::write(&source, b"interrupted").unwrap();
-            let mut opts = options(&output_a);
-            opts.overwrite = true;
-            publish_file(source, target.clone(), &opts, &mut HashSet::new(), &mut journal).unwrap();
-            let log = journal.log_path.clone();
-            let scope = log.with_extension("scope");
-            drop(journal);
+        let overlap = extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&child), &store).unwrap();
+        assert_eq!(overlap.published_files, 0);
+        assert_eq!(overlap.unreadable_logs.len(), 1);
+        assert_eq!(overlap.unreadable_logs[0].path, log);
+        let blocked = [output_a.canonicalize().unwrap()];
+        assert_eq!(overlap.unreadable_logs[0].blocked_paths.as_deref(), Some(blocked.as_slice()));
+        assert_eq!(fs::read(&target).unwrap(), b"interrupted");
 
-            if legacy {
-                fs::remove_file(registry.join(REGISTRY_OUTPUT)).unwrap();
-                assert!(recover_pending_publications(&output_b, &store).unwrap().unreadable.is_empty());
-                assert!(registry.join(REGISTRY_OUTPUT).is_file());
-            }
-            let lock = |path: &Path| fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap();
-            let guards = (lock(&log), lock(&scope));
-            let input = fixture.path().join("next.pkg");
-            write_package(&input);
-            let unrelated = extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&output_b), &store).unwrap();
-            assert!(unrelated.unreadable_logs.is_empty());
-            assert_eq!(fs::read(output_b.join("a/poster.png")).unwrap(), b"first");
+        let parent_result = extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&parent), &store).unwrap();
+        assert_eq!(parent_result.unreadable_logs[0].blocked_paths.as_deref(), Some(blocked.as_slice()));
+        assert_eq!(parent_result.skipped_paths, [output_a]);
+        assert_eq!(fs::read(&target).unwrap(), b"interrupted");
+        assert_eq!(fs::read(output_b.join("poster.png")).unwrap(), b"second");
 
-            let overlap = extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&child), &store).unwrap();
-            assert_eq!(overlap.published_files, 0);
-            assert_eq!(overlap.unreadable_logs.len(), 1);
-            assert_eq!(overlap.unreadable_logs[0].path, log);
-            let blocked = [output_a.canonicalize().unwrap()];
-            assert_eq!(overlap.unreadable_logs[0].blocked_paths.as_deref(), Some(blocked.as_slice()));
-            assert_eq!(fs::read(&target).unwrap(), b"interrupted");
-
-            let parent_result = extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&parent), &store).unwrap();
-            assert_eq!(parent_result.unreadable_logs[0].blocked_paths.as_deref(), Some(blocked.as_slice()));
-            assert_eq!(parent_result.skipped_paths, [output_a]);
-            assert_eq!(fs::read(&target).unwrap(), b"interrupted");
-            assert_eq!(fs::read(output_b.join("poster.png")).unwrap(), b"second");
-
-            drop(guards);
-            assert!(recover_pending_publications(&child, &store).unwrap().unreadable.is_empty());
-            assert_eq!(fs::read(target).unwrap(), b"original");
-            assert!(!registry.exists());
-        }
+        drop(guard);
+        assert!(recover_pending_publications(&child, &store).unwrap().unreadable.is_empty());
+        assert_eq!(fs::read(target).unwrap(), b"original");
+        assert!(!registry.exists());
     }
 
     #[test]

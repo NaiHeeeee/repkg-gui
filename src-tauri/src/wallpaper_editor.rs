@@ -1,11 +1,11 @@
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{self, ErrorKind};
-use std::path::{Component, Path, PathBuf};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct ImportToEditorOptions {
     pub workshop_id: String,
     pub steamapps_path: String,
@@ -28,7 +28,7 @@ pub async fn import_to_wallpaper_editor(
         let _guard = guard;
         let repkg = crate::repkg::get_repkg_path()?;
         import_wallpaper(&options, |pkg, output| {
-            let result = crate::repkg::run_repkg_command(
+            crate::repkg::run_repkg_command(
                 &repkg,
                 &[
                     "extract",
@@ -38,9 +38,6 @@ pub async fn import_to_wallpaper_editor(
                     &pkg.to_string_lossy(),
                 ],
             )?;
-            if result.lines().next() == Some("Input file not found") {
-                return Err("无法读取待提取文件".into());
-            }
             Ok(())
         })
     })
@@ -82,10 +79,7 @@ fn import_wallpaper(
     } else {
         &safe_title
     };
-    let mut components = Path::new(name).components();
-    if !matches!(components.next(), Some(Component::Normal(part)) if part == name.as_str())
-        || components.next().is_some()
-    {
+    if !crate::repkg::is_single_normal_component(name) {
         return Err(format!("无效的项目名称: {name}"));
     }
 
@@ -106,16 +100,14 @@ fn import_wallpaper(
     let (allow_overwrite, expected_version) = if options.overwrite {
         match fs::symlink_metadata(&target) {
             Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                let current = directory_fingerprint(&target)?;
                 if let Some(confirmed) = options.replace_version.as_deref().filter(|v| !v.is_empty()) {
-                    let current_metadata = directory_metadata_fingerprint(&target, None)?;
-                    if confirmed.split_once(':').map(|(metadata, _)| metadata)
-                        != Some(current_metadata.as_str())
-                    {
-                        return Err(project_exists_error(&target));
+                    if confirmed != current {
+                        return Err(format!("PROJECT_EXISTS:{}\n{current}", target.display()));
                     }
                     (true, Some(confirmed.to_owned()))
                 } else {
-                    (true, Some(directory_fingerprint(&target)?))
+                    (true, Some(current))
                 }
             }
             Ok(_) => return Err("目标项目已存在或不是可替换的目录".into()),
@@ -148,14 +140,14 @@ fn import_wallpaper(
         fs::write(staged.join("project.json"), contents)
             .map_err(|error| format!("无法写入project.json: {error}"))?;
     }
-    for name in ["preview", "Preview", "PREVIEW"] {
+    'preview: for name in ["preview", "Preview", "PREVIEW"] {
         for ext in ["jpg", "jpeg", "png", "gif", "webp", "mp4", "webm"] {
             let filename = format!("{name}.{ext}");
             let preview = original.join(&filename);
             if preview.is_file() {
                 fs::copy(&preview, staged.join(filename))
                     .map_err(|error| format!("无法复制预览文件: {error}"))?;
-                break;
+                break 'preview;
             }
         }
     }
@@ -172,16 +164,8 @@ fn import_wallpaper(
     Ok(published.to_string_lossy().into_owned())
 }
 
-fn directory_metadata_fingerprint(
-    root: &Path,
-    contents: Option<&mut Sha256>,
-) -> Result<String, String> {
-    fn visit(
-        dir: &Path,
-        rel: &Path,
-        hasher: &mut Sha256,
-        mut contents: Option<&mut Sha256>,
-    ) -> Result<(), String> {
+fn directory_fingerprint(root: &Path) -> Result<String, String> {
+    fn visit(dir: &Path, rel: &Path, hasher: &mut Sha256) -> Result<(), String> {
         let mut entries: Vec<_> = fs::read_dir(dir)
             .map_err(|error| format!("无法读取目标项目: {error}"))?
             .collect::<Result<Vec<_>, _>>()
@@ -193,8 +177,7 @@ fn directory_metadata_fingerprint(
             let path = entry.path();
             let meta = fs::symlink_metadata(&path)
                 .map_err(|error| format!("无法检查目标项目: {error}"))?;
-            let rel_str = entry_rel.to_string_lossy();
-            hasher.update(rel_str.as_bytes());
+            hasher.update(entry_rel.to_string_lossy().as_bytes());
             hasher.update([0]);
             let ft = meta.file_type();
             if ft.is_symlink() {
@@ -205,7 +188,7 @@ fn directory_metadata_fingerprint(
                 hasher.update([0]);
             } else if ft.is_dir() {
                 hasher.update(b"D");
-                visit(&path, &entry_rel, hasher, contents.as_deref_mut())?;
+                visit(&path, &entry_rel, hasher)?;
             } else if ft.is_file() {
                 hasher.update(b"F");
                 hasher.update(meta.len().to_le_bytes());
@@ -218,15 +201,6 @@ fn directory_metadata_fingerprint(
                     .unwrap_or((0, 0));
                 hasher.update(secs.to_le_bytes());
                 hasher.update(nanos.to_le_bytes());
-                if let Some(contents) = contents.as_deref_mut() {
-                    let mut file = fs::File::open(&path)
-                        .map_err(|error| format!("无法读取目标文件: {error}"))?;
-                    let read = io::copy(&mut file, contents)
-                        .map_err(|error| format!("无法读取目标文件: {error}"))?;
-                    if read != meta.len() {
-                        return Err(format!("目标文件在读取期间已更改: {}", path.display()));
-                    }
-                }
             } else {
                 hasher.update(b"O");
             }
@@ -235,14 +209,8 @@ fn directory_metadata_fingerprint(
     }
 
     let mut hasher = Sha256::new();
-    visit(root, Path::new(""), &mut hasher, contents)?;
+    visit(root, Path::new(""), &mut hasher)?;
     Ok(format!("{:x}", hasher.finalize()))
-}
-
-fn directory_fingerprint(root: &Path) -> Result<String, String> {
-    let mut contents = Sha256::new();
-    let metadata = directory_metadata_fingerprint(root, Some(&mut contents))?;
-    Ok(format!("{metadata}:{:x}", contents.finalize()))
 }
 
 fn project_exists_error(target: &Path) -> String {
@@ -669,72 +637,6 @@ mod tests {
         assert!(!target.join("extracted.txt").exists());
     }
 
-    #[test]
-    fn confirmed_replace_detects_in_place_large_file_edit_with_same_size_and_mtime() {
-        let root = tempfile::tempdir().unwrap();
-        let installation = root.path().join("common/wallpaper_engine");
-        fs::create_dir_all(&installation).unwrap();
-        fs::write(installation.join("wallpaper64.exe"), b"fixture").unwrap();
-        let source = root.path().join("source");
-        fs::create_dir_all(&source).unwrap();
-        let pkg = source.join("scene.pkg");
-        fs::write(&pkg, b"new-pkg").unwrap();
-
-        let target = installation.join("projects/myprojects/scene");
-        fs::create_dir_all(&target).unwrap();
-        let large_asset = target.join("asset.bin");
-        fs::write(&large_asset, vec![b'A'; 80 * 1024]).unwrap();
-        let orig_mtime = fs::metadata(&large_asset).unwrap().modified().unwrap();
-
-        let initial_err = import_wallpaper(
-            &ImportToEditorOptions {
-                workshop_id: "scene".into(),
-                steamapps_path: root.path().to_string_lossy().into_owned(),
-                scene_pkg_path: pkg.to_string_lossy().into_owned(),
-                overwrite: false,
-                save_copy: false,
-                replace_target: None,
-                replace_version: None,
-            },
-            |_, _| panic!("extracted before confirmation"),
-        )
-        .unwrap_err();
-        let (_, confirmed_version) = initial_err
-            .strip_prefix("PROJECT_EXISTS:")
-            .unwrap()
-            .split_once('\n')
-            .unwrap();
-
-        {
-            let mut file = fs::OpenOptions::new().write(true).open(&large_asset).unwrap();
-            std::io::Write::write_all(&mut file, &[b'B'; 64]).unwrap();
-            file.set_modified(orig_mtime).unwrap();
-        }
-        let mut extracted = false;
-        let err = import_wallpaper(
-            &ImportToEditorOptions {
-                workshop_id: "scene".into(),
-                steamapps_path: root.path().to_string_lossy().into_owned(),
-                scene_pkg_path: pkg.to_string_lossy().into_owned(),
-                overwrite: true,
-                save_copy: false,
-                replace_target: Some(target.clone()),
-                replace_version: Some(confirmed_version.to_owned()),
-            },
-            |_, staged| {
-                extracted = true;
-                fs::write(staged.join("extracted.txt"), b"from-pkg").unwrap();
-                Ok(())
-            },
-        )
-        .unwrap_err();
-
-        assert!(extracted, "the early check should read metadata only");
-        assert!(err.starts_with("PROJECT_EXISTS:"));
-        assert_eq!(&fs::read(&large_asset).unwrap()[..64], &[b'B'; 64]);
-        assert!(!target.join("extracted.txt").exists());
-    }
-
     #[cfg(windows)]
     #[test]
     fn locked_existing_project_still_allows_save_copy_and_blocks_unverified_replace() {
@@ -772,13 +674,12 @@ mod tests {
             |_, _| panic!("extracted before confirmation"),
         )
         .unwrap_err();
-        let (path, version) = err
+        let (path, _) = err
             .strip_prefix("PROJECT_EXISTS:")
             .unwrap()
             .split_once('\n')
             .unwrap();
         assert_eq!(Path::new(path), target);
-        assert_eq!(version, "");
 
         let unverified = import_wallpaper(
             &ImportToEditorOptions {

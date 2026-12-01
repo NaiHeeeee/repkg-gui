@@ -19,8 +19,7 @@ mod wallpaper_editor;
 use wallpaper_editor::{find_wallpaper_engine_steamapps, import_to_wallpaper_editor};
 mod workshop_preview;
 use workshop_preview::{
-    discover_workshop_paths, read_workshop_directories, read_workshop_directory,
-    resolve_workshop_preview, WorkshopLibrary,
+    discover_workshop_paths, read_workshop_directories, resolve_workshop_preview, WorkshopLibrary,
 };
 
 // 使用Tauri v2的dialog插件
@@ -37,7 +36,7 @@ struct BackgroundFileInfo {
 const LEGACY_BACKGROUND_STEM_LEN: usize = 160;
 
 #[tauri::command]
-async fn get_home_dir() -> Result<String, String> {
+fn get_home_dir() -> Result<String, String> {
     let home_dir = dirs::home_dir()
         .ok_or("无法获取用户主目录")?
         .to_string_lossy()
@@ -47,8 +46,11 @@ async fn get_home_dir() -> Result<String, String> {
 
 #[tauri::command]
 async fn select_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let path = app.dialog().file().blocking_pick_folder();
-    Ok(path.map(|p| p.to_string()))
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(app.dialog().file().blocking_pick_folder().map(|p| p.to_string()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
@@ -79,7 +81,7 @@ mod workshop_tests {
 }
 
 #[tauri::command]
-async fn check_file_exists(path: String) -> Result<bool, String> {
+fn check_file_exists(path: String) -> Result<bool, String> {
     Ok(Path::new(&path).exists())
 }
 
@@ -206,6 +208,29 @@ async fn write_settings_file(
     .map_err(|e| e.to_string())?
 }
 
+struct ExclusiveFileLock(fs::File);
+
+impl ExclusiveFileLock {
+    fn acquire(path: &Path) -> Result<Self, String> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|e| format!("无法打开设置锁文件: {e}"))?;
+        file.lock_exclusive()
+            .map_err(|e| format!("无法锁定设置文件: {e}"))?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for ExclusiveFileLock {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+
 fn merge_settings(
     path: &Path,
     revision: Option<&str>,
@@ -218,59 +243,44 @@ fn merge_settings(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("无法创建设置目录: {e}"))?;
     }
-    let lock_path = path.with_extension("json.lock");
-    let lock_file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .map_err(|e| format!("无法打开设置锁文件: {e}"))?;
-    lock_file
-        .lock_exclusive()
-        .map_err(|e| format!("无法锁定设置文件: {e}"))?;
+    let _file_lock = ExclusiveFileLock::acquire(&path.with_extension("json.lock"))?;
 
-    let result = (|| {
-        if let Some(revision) = revision {
-            let contents = serde_json::to_string_pretty(&serde_json::Value::Object(changes))
-                .map_err(|e| format!("无法序列化设置: {e}"))?;
-            return recover_settings(path, revision, &contents);
-        }
-
-        let mut merged = match settings_bytes(path).map_err(|e| format!("无法读取原设置: {e}"))? {
-            Some(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
-                Ok(serde_json::Value::Object(object)) => object,
-                _ => return Err(format!("SETTINGS_CORRUPT:{:x}", Sha256::digest(&bytes))),
-            },
-            None => serde_json::Map::new(),
-        };
-
-        for (key, value) in changes {
-            if key == "custom-background" && background_preferences_only {
-                if let (
-                    Some(serde_json::Value::Object(existing)),
-                    serde_json::Value::Object(incoming),
-                ) = (merged.get_mut("custom-background"), &value)
-                {
-                    if let Some(enabled) = incoming.get("enabled") {
-                        existing.insert("enabled".into(), enabled.clone());
-                    }
-                    if let Some(opacity) = incoming.get("opacity") {
-                        existing.insert("opacity".into(), opacity.clone());
-                    }
-                    continue;
-                }
-            }
-            merged.insert(key, value);
-        }
-
-        let contents = serde_json::to_string_pretty(&serde_json::Value::Object(merged))
+    if let Some(revision) = revision {
+        let contents = serde_json::to_string_pretty(&serde_json::Value::Object(changes))
             .map_err(|e| format!("无法序列化设置: {e}"))?;
-        replace_text_file(path, &contents)
-    })();
+        return recover_settings(path, revision, &contents);
+    }
 
-    let _ = FileExt::unlock(&lock_file);
-    result
+    let mut merged = match settings_bytes(path).map_err(|e| format!("无法读取原设置: {e}"))? {
+        Some(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(serde_json::Value::Object(object)) => object,
+            _ => return Err(format!("SETTINGS_CORRUPT:{:x}", Sha256::digest(&bytes))),
+        },
+        None => serde_json::Map::new(),
+    };
+
+    for (key, value) in changes {
+        if key == "custom-background" && background_preferences_only {
+            if let (
+                Some(serde_json::Value::Object(existing)),
+                serde_json::Value::Object(incoming),
+            ) = (merged.get_mut("custom-background"), &value)
+            {
+                if let Some(enabled) = incoming.get("enabled") {
+                    existing.insert("enabled".into(), enabled.clone());
+                }
+                if let Some(opacity) = incoming.get("opacity") {
+                    existing.insert("opacity".into(), opacity.clone());
+                }
+                continue;
+            }
+        }
+        merged.insert(key, value);
+    }
+
+    let contents = serde_json::to_string_pretty(&serde_json::Value::Object(merged))
+        .map_err(|e| format!("无法序列化设置: {e}"))?;
+    replace_text_file(path, &contents)
 }
 
 fn recover_settings(path: &Path, revision: &str, contents: &str) -> Result<(), String> {
@@ -295,52 +305,38 @@ fn recover_settings(path: &Path, revision: &str, contents: &str) -> Result<(), S
 }
 
 #[tauri::command]
-async fn open_folder(path: String) -> Result<(), String> {
+fn open_folder(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    {
-        let path = path.replace('/', "\\");
-        // 确保路径存在
-        if !Path::new(&path).is_dir() {
-            return Err(format!("路径不存在: {}", path));
-        }
-
-        Command::new("explorer")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| format!("无法打开文件夹: {}", e))?;
+    let path = path.replace('/', "\\");
+    if !Path::new(&path).is_dir() {
+        return Err(format!("路径不存在: {}", path));
     }
 
+    #[cfg(target_os = "windows")]
+    let mut cmd = Command::new("explorer");
     #[cfg(target_os = "macos")]
-    {
-        Command::new("open")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| format!("无法打开文件夹: {}", e))?;
-    }
-
+    let mut cmd = Command::new("open");
     #[cfg(target_os = "linux")]
-    {
-        Command::new("xdg-open")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| format!("无法打开文件夹: {}", e))?;
-    }
+    let mut cmd = Command::new("xdg-open");
 
+    cmd.arg(&path)
+        .spawn()
+        .map_err(|e| format!("无法打开文件夹: {}", e))?;
     Ok(())
 }
 
 #[tauri::command]
-async fn minimize_window(window: tauri::Window) -> Result<(), String> {
+fn minimize_window(window: tauri::Window) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn maximize_window(window: tauri::Window) -> Result<(), String> {
+fn maximize_window(window: tauri::Window) -> Result<(), String> {
     window.maximize().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn unmaximize_window(window: tauri::Window) -> Result<(), String> {
+fn unmaximize_window(window: tauri::Window) -> Result<(), String> {
     window.unmaximize().map_err(|e| e.to_string())
 }
 
@@ -409,12 +405,12 @@ fn has_active_tasks(tasks: tauri::State<'_, ActiveTasks>) -> bool {
 }
 
 #[tauri::command]
-async fn close_window(window: tauri::Window) -> Result<(), String> {
+fn close_window(window: tauri::Window) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn open_shell(app: tauri::AppHandle, path: String) -> Result<(), String> {
+fn open_shell(app: tauri::AppHandle, path: String) -> Result<(), String> {
     if !is_allowed_shell_url(&path) {
         return Err("不支持的链接".into());
     }
@@ -465,7 +461,7 @@ async fn get_latest_release_tag() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn is_window_maximized(window: tauri::Window) -> Result<bool, String> {
+fn is_window_maximized(window: tauri::Window) -> Result<bool, String> {
     window.is_maximized().map_err(|e| e.to_string())
 }
 
@@ -688,7 +684,6 @@ pub fn run() {
             select_folder,
             discover_workshop_paths,
             read_workshop_directories,
-            read_workshop_directory,
             resolve_workshop_preview,
             check_file_exists,
             open_folder,

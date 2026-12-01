@@ -1,16 +1,17 @@
 const i18n = {
   zh: {
     tagline: 'Wallpaper Engine PKG 工具箱',
+    navSteps: '安装步骤',
+    installScopeLabel: '安装范围',
+    minimizeBtn: '最小化',
     stepSetup: '安装配置',
     stepInstalling: '正在安装',
     stepDone: '安装完成',
-    windowCaption: '安装向导',
-    welcomeTitle: '欢迎安装 repkg-gui',
-    welcomeDesc: '用于 Wallpaper Engine 壁纸资源包解包、预览与管理的桌面工具。选择安装位置并确认选项即可开始。',
+    welcomeTitle: '安装 repkg-gui',
     scopeCurrentTitle: '仅为我安装',
-    scopeCurrentSub: '个人用户（无需管理员权限）',
+    scopeCurrentSub: '无需管理员权限',
     scopeAllTitle: '为所有用户安装',
-    scopeAllSub: '为这台电脑的任何人安装',
+    scopeAllSub: '需要管理员权限',
     installPathLabel: '安装目录',
     browseBtn: '浏览...',
     createShortcuts: '创建桌面和开始菜单快捷方式',
@@ -18,17 +19,13 @@ const i18n = {
     viewLicense: '查看协议',
     cancelBtn: '取消',
     installBtn: '立即安装',
-    stagePreparing: '正在准备安装文件...',
-    stageExtracting: '正在释放安装程序...',
-    stageInstalling: '正在静默安装 repkg-gui...',
+    stagePreparing: '正在准备安装...',
+    stageInstalling: '正在安装 repkg-gui...',
+    stageInstallingElevated: '正在以管理员权限安装 repkg-gui...',
     stageDone: '安装已完成',
-    checkExtract: '释放内置安装包资源',
-    checkWrite: '静默写入程序文件',
-    checkShortcut: '配置系统快捷方式与卸载信息',
     targetDirLabel: '目标路径',
     doNotClose: '安装过程中请勿关闭窗口',
     doneTitle: '安装完成',
-    doneDesc: 'repkg-gui 已成功安装到您的计算机。',
     installedToLabel: '安装位置',
     launchAfterDone: '立即启动 repkg-gui',
     finishAndLaunch: '完成并启动',
@@ -46,16 +43,17 @@ const i18n = {
   },
   en: {
     tagline: 'Wallpaper Engine PKG Toolkit',
+    navSteps: 'Installation steps',
+    installScopeLabel: 'Install scope',
+    minimizeBtn: 'Minimize',
     stepSetup: 'Configure',
     stepInstalling: 'Installing',
     stepDone: 'Completed',
-    windowCaption: 'Setup Wizard',
     welcomeTitle: 'Install repkg-gui',
-    welcomeDesc: 'A desktop tool for extracting, previewing, and managing Wallpaper Engine packages. Choose your destination folder to begin.',
     scopeCurrentTitle: 'Just for me',
-    scopeCurrentSub: 'Current user (no elevation)',
+    scopeCurrentSub: 'No admin required',
     scopeAllTitle: 'For all users',
-    scopeAllSub: 'Anyone using this computer',
+    scopeAllSub: 'Requires admin',
     installPathLabel: 'Install Location',
     browseBtn: 'Browse...',
     createShortcuts: 'Create Desktop and Start Menu shortcuts',
@@ -64,16 +62,12 @@ const i18n = {
     cancelBtn: 'Cancel',
     installBtn: 'Install Now',
     stagePreparing: 'Preparing installation...',
-    stageExtracting: 'Extracting installer package...',
-    stageInstalling: 'Installing repkg-gui silently...',
+    stageInstalling: 'Installing repkg-gui...',
+    stageInstallingElevated: 'Installing repkg-gui with administrator privileges...',
     stageDone: 'Installation complete',
-    checkExtract: 'Extract bundled installer payload',
-    checkWrite: 'Write application files silently',
-    checkShortcut: 'Configure shortcuts & uninstall entry',
     targetDirLabel: 'Destination',
     doNotClose: 'Please keep this window open during installation',
     doneTitle: 'Installation Complete',
-    doneDesc: 'repkg-gui has been successfully installed on your computer.',
     installedToLabel: 'Installed To',
     launchAfterDone: 'Launch repkg-gui now',
     finishAndLaunch: 'Finish & Launch',
@@ -91,31 +85,9 @@ const i18n = {
   },
 };
 
-const FULL_MIT_LICENSE = `MIT License
-
-Copyright (c) 2025 NaiHe
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.`;
-
 const state = {
   lang: 'zh',
-  version: '0.9.0',
+  version: '0.9.1',
   existingVersion: null,
   installScope: 'currentUser',
   currentUserDir: '',
@@ -127,6 +99,8 @@ const state = {
   currentStage: 'preparing',
   currentPercent: 0,
   lastFocusBeforeModal: null,
+  diskSpaceSeq: 0,
+  diskSpaceTimer: null,
 };
 
 const tauriApi = window.__TAURI__;
@@ -177,6 +151,20 @@ function applyTranslations() {
     }
   });
 
+  document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+    const key = el.getAttribute('data-i18n-aria');
+    if (key && typeof dict[key] === 'string') {
+      el.setAttribute('aria-label', dict[key]);
+    }
+  });
+
+  document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+    const key = el.getAttribute('data-i18n-title');
+    if (key && typeof dict[key] === 'string') {
+      el.setAttribute('title', dict[key]);
+    }
+  });
+
   document.querySelectorAll('.lang-seg-btn').forEach((btn) => {
     const active = btn.dataset.lang === state.lang;
     btn.classList.toggle('is-selected', active);
@@ -208,45 +196,32 @@ function updateStageLabel(stage) {
   state.currentStage = stage;
   const dict = i18n[state.lang];
   const el = document.getElementById('progress-stage-text');
-  if (stage === 'extracting') el.textContent = dict.stageExtracting;
+  if (stage === 'installing_elevated') el.textContent = dict.stageInstallingElevated;
   else if (stage === 'installing') el.textContent = dict.stageInstalling;
   else if (stage === 'done') el.textContent = dict.stageDone;
   else el.textContent = dict.stagePreparing;
 }
 
 function updateProgressUI(percent, stage) {
-  const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+  const indeterminate = stage === 'installing_elevated';
+  const pct = indeterminate ? 0 : Math.max(0, Math.min(100, Number(percent) || 0));
   state.currentPercent = pct;
 
   const fill = document.getElementById('progress-fill');
   const track = document.getElementById('progress-track');
-  fill.style.setProperty('--progress', (pct / 100).toFixed(4));
-  track.setAttribute('aria-valuenow', String(pct));
-  document.getElementById('progress-percent-text').textContent = `${pct}%`;
+  const percentEl = document.getElementById('progress-percent-text');
+
+  fill.style.setProperty('--progress', indeterminate ? '0.45' : (pct / 100).toFixed(4));
+  if (indeterminate) {
+    track.removeAttribute('aria-valuenow');
+    percentEl.textContent = '...';
+  } else {
+    track.setAttribute('aria-valuenow', String(pct));
+    percentEl.textContent = `${pct}%`;
+  }
 
   if (stage) {
     updateStageLabel(stage);
-  }
-
-  const itemExtract = document.getElementById('stage-item-extract');
-  const itemWrite = document.getElementById('stage-item-write');
-  const itemFinish = document.getElementById('stage-item-finish');
-
-  [itemExtract, itemWrite, itemFinish].forEach((el) => el.classList.remove('is-active', 'is-done'));
-
-  if (pct < 25) {
-    itemExtract.classList.add('is-active');
-  } else if (pct < 85) {
-    itemExtract.classList.add('is-done');
-    itemWrite.classList.add('is-active');
-  } else if (pct < 100) {
-    itemExtract.classList.add('is-done');
-    itemWrite.classList.add('is-done');
-    itemFinish.classList.add('is-active');
-  } else {
-    itemExtract.classList.add('is-done');
-    itemWrite.classList.add('is-done');
-    itemFinish.classList.add('is-done');
   }
 }
 
@@ -289,13 +264,17 @@ function syncInstallButtonState() {
 }
 
 async function refreshDiskFreeSpace(path) {
-  if (!invoke || !path.trim()) return;
+  const trimmed = path.trim();
+  if (!invoke || !trimmed) return;
+  const seq = ++state.diskSpaceSeq;
   try {
-    state.freeBytes = await invoke('get_disk_free_space', { path: path.trim() });
+    const freeBytes = await invoke('get_disk_free_space', { path: trimmed });
+    if (seq !== state.diskSpaceSeq) return;
+    state.freeBytes = freeBytes;
     updateSpaceMeta();
     syncInstallButtonState();
   } catch {
-    // ignore invalid path typing
+    // ignore transient invalid path while typing
   }
 }
 
@@ -317,23 +296,9 @@ function closeLicenseModal() {
   }
 }
 
-function updateCopyrightYear() {
-  const el = document.getElementById('copyright-text');
-  if (!el) return;
-  let endYear = 2026;
-  try {
-    const currentYear = new Date().getFullYear();
-    if (Number.isInteger(currentYear) && currentYear >= 2024) {
-      endYear = currentYear;
-    }
-  } catch {
-    endYear = 2026;
-  }
-  el.textContent = `Copyright © 2024-${endYear} NaiHe`;
-}
-
 async function init() {
-  updateCopyrightYear();
+  const year = Math.max(2024, new Date().getFullYear());
+  document.getElementById('copyright-text').textContent = `Copyright © 2024-${year} NaiHe`;
   applyTranslations();
 
   if (listen) {
@@ -359,32 +324,11 @@ async function init() {
       document.getElementById('scope-all-users').checked = state.installScope === 'allUsers';
       document.getElementById('install-uac-icon').hidden = state.installScope !== 'allUsers';
       document.getElementById('install-dir-input').value = info.defaultDir || state.currentUserDir;
-      document.getElementById('license-content').textContent =
-        info.licenseText && info.licenseText.trim() ? info.licenseText : FULL_MIT_LICENSE;
+      document.getElementById('license-content').textContent = info.licenseText || '';
       applyTranslations();
     } catch (err) {
       document.getElementById('error-message-box').textContent = String(err);
       setView('error');
-    }
-  } else {
-    // Browser preview fallback
-    state.currentUserDir = 'C:\\Users\\User\\AppData\\Local\\repkg-gui';
-    state.allUsersDir = 'C:\\Program Files\\repkg-gui';
-    document.getElementById('install-dir-input').value = state.currentUserDir;
-    document.getElementById('license-content').textContent = FULL_MIT_LICENSE;
-    state.freeBytes = 128 * 1024 * 1024 * 1024;
-    applyTranslations();
-
-    const preview = new URLSearchParams(window.location.search).get('preview');
-    if (preview === 'installing') {
-      document.getElementById('installing-target-path').textContent = 'C:\\Users\\User\\AppData\\Local\\repkg-gui';
-      updateProgressUI(62, 'installing');
-      setView('installing');
-    } else if (preview === 'done') {
-      document.getElementById('done-target-path').textContent = 'C:\\Users\\User\\AppData\\Local\\repkg-gui';
-      setView('done');
-    } else if (preview === 'modal') {
-      openLicenseModal();
     }
   }
 
@@ -434,17 +378,26 @@ document.querySelectorAll('input[name="install-scope"]').forEach((radio) => {
 
 document.getElementById('install-dir-input').addEventListener('input', (e) => {
   syncInstallButtonState();
-  refreshDiskFreeSpace(e.target.value);
+  clearTimeout(state.diskSpaceTimer);
+  const value = e.target.value;
+  state.diskSpaceTimer = setTimeout(() => {
+    refreshDiskFreeSpace(value);
+  }, 150);
 });
 
 document.getElementById('btn-browse').addEventListener('click', async () => {
   if (!invoke) return;
   const input = document.getElementById('install-dir-input');
-  const picked = await invoke('pick_install_dir', { currentDir: input.value });
-  if (picked) {
-    input.value = picked;
-    syncInstallButtonState();
-    await refreshDiskFreeSpace(picked);
+  try {
+    const picked = await invoke('pick_install_dir', { currentDir: input.value });
+    if (picked) {
+      input.value = picked;
+      syncInstallButtonState();
+      await refreshDiskFreeSpace(picked);
+    }
+  } catch (err) {
+    document.getElementById('error-message-box').textContent = String(err);
+    setView('error');
   }
 });
 
@@ -521,8 +474,10 @@ document.getElementById('btn-finish').addEventListener('click', async () => {
   if (shouldLaunch && invoke && state.installedDir) {
     try {
       await invoke('launch_app', { installDir: state.installedDir });
-    } catch {
-      // ignore launch failure on exit
+    } catch (err) {
+      document.getElementById('error-message-box').textContent = String(err);
+      setView('error');
+      return;
     }
   }
   currentWindow?.close();

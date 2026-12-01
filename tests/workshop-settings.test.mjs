@@ -275,7 +275,7 @@ test('committed extraction shows recovery warnings and can retry without re-extr
     shown.finish();
     await extract;
     await new Promise(setImmediate);
-    assert.equal(notification.value.message, 'Checked pending recovery transactions.');
+    assert.equal(notification.value.message, 'Recovery check complete.');
     notification.value.finish();
     assert.deepEqual(calls.map(([command]) => command), ['extract_pkg', 'retry_extract_recovery']);
     assert.deepEqual(calls[1][1], { path: output });
@@ -283,7 +283,7 @@ test('committed extraction shows recovery warnings and can retry without re-extr
     unknownScope = true;
     const blocked = extractWallpaper({ id: '42', path: 'C:\\workshop\\42' });
     await new Promise(setImmediate);
-    assert.match(notification.value.message, /did not publish any files/);
+    assert.match(notification.value.message, /no files were written/);
     assert.ok(notification.value.message.includes(log));
     assert.equal(notification.value.action.labelKey, 'buttons.retry_extract_recovery');
     notification.value.finish();

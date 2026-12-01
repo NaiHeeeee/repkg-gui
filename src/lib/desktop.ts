@@ -3,20 +3,17 @@ import type { InvokeArgs } from '@tauri-apps/api/core';
 
 export { isTauri as isDesktop, convertFileSrc } from '@tauri-apps/api/core';
 
-export interface FileInfo {
-  name: string;
+interface FileInfo {
   size: number;
-  modified: string | null;
   is_dir: boolean;
 }
 
-export interface ProjectInfo {
+interface ProjectInfo {
   title?: unknown;
   contentrating?: unknown;
-  workshopurl?: unknown;
 }
 
-export interface BackgroundFile {
+interface BackgroundFile {
   filePath: string;
   fileName: string;
   fileSize: number;
@@ -63,7 +60,6 @@ interface CommandResults {
   check_file_exists: boolean;
   discover_workshop_paths: string[];
   read_workshop_directories: WorkshopListing;
-  read_workshop_directory: WorkshopListing;
   resolve_workshop_preview: boolean | null;
   get_file_info: FileInfo;
   open_folder: void;

@@ -37,7 +37,7 @@ pnpm tauri dev --config src-tauri/tauri-dev.conf.json
 
 The frontend is built with Vue 3, TypeScript, Tailwind CSS, and Vite. Run `pnpm dev` for a browser preview, or `pnpm run build:frontend` to run typechecking and generate `dist`.
 
-Use `pnpm run tauri:build` to bundle an installer, or `pnpm run cmd` to open the development command menu.
+Use `pnpm run tauri:build` to build the app, or `pnpm run build:installer` to build the standalone installer.
 
 </details>
 
