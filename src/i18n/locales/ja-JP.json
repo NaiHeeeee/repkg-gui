@@ -55,6 +55,7 @@
   },
   "about": {
     "check_updates": "更新を確認",
+    "auto_check_updates": "起動時に自動で更新を確認",
     "checking_updates": "更新を確認しています…",
     "update_available": "新しいバージョン {latest} が利用できます",
     "no_update": "最新バージョンです",

@@ -23,6 +23,7 @@ interface Settings {
   language: Language;
   theme: Theme;
   'glass-effect': boolean;
+  'auto-check-updates': boolean;
   'auto-open-extract-folder': boolean;
   'auto-open-import-folder': boolean;
   'create-folder-per-wallpaper': boolean;
@@ -41,6 +42,7 @@ const defaults: Settings = {
   language: detectLanguage(),
   theme: 'system',
   'glass-effect': false,
+  'auto-check-updates': true,
   'auto-open-extract-folder': false,
   'auto-open-import-folder': false,
   'create-folder-per-wallpaper': false,

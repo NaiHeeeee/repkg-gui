@@ -55,6 +55,7 @@
   },
   "about": {
     "check_updates": "檢查更新",
+    "auto_check_updates": "啟動時自動檢查更新",
     "checking_updates": "正在檢查更新…",
     "update_available": "有新版本 {latest}",
     "no_update": "已是最新版本",

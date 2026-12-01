@@ -25,12 +25,14 @@
                     </svg>
                     <span class="sr-only">{{ t('nav.manual') }}</span>
                 </a>
-                <a href="#" class="nav-link mt-auto" data-page="settings" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : undefined" :title="t('nav.settings')" @click.prevent="navigate('settings')">
+                <a href="#" class="nav-link mt-auto relative" data-page="settings" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : undefined" :title="t('nav.settings')" @click.prevent="navigate('settings')">
                     <svg xmlns="http://www.w3.org/2000/svg" width="23" height="23" viewBox="0 0 1024 1024" aria-hidden="true">
                         <path
                             d="M449.194667 82.346667a128 128 0 0 1 125.610666 0l284.16 160a128 128 0 0 1 65.194667 111.530666v316.245334a128 128 0 0 1-65.194667 111.530666l-284.16 160a128 128 0 0 1-125.610666 0l-284.16-160a128 128 0 0 1-65.194667-111.530666V353.877333A128 128 0 0 1 165.034667 242.346667z m83.754666 74.410666a42.666667 42.666667 0 0 0-41.898666 0L206.933333 316.714667a42.666667 42.666667 0 0 0-21.76 37.162666v316.245334a42.666667 42.666667 0 0 0 21.76 37.162666l284.16 160a42.666667 42.666667 0 0 0 41.898667 0l284.16-160a42.666667 42.666667 0 0 0 21.76-37.162666V353.877333a42.666667 42.666667 0 0 0-21.76-37.162666zM512 341.333333a170.666667 170.666667 0 1 1 0 341.333334 170.666667 170.666667 0 0 1 0-341.333334z m0 85.333334a85.333333 85.333333 0 1 0 0 170.666666 85.333333 85.333333 0 0 0 0-170.666666z"
                             fill="currentColor"></path>
                     </svg>
+                    <span v-if="availableVersion" aria-hidden="true"
+                        class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[var(--accent-color)] ring-2 ring-[var(--bg-secondary)]"></span>
                     <span class="sr-only">{{ t('nav.settings') }}</span>
                 </a>
             </nav>
@@ -42,6 +44,16 @@
         </main>
         <WallpaperDetails />
     </div>
+    <aside v-if="availableVersion && !updateDismissed" id="update-banner" role="status"
+        class="fixed bottom-4 right-4 z-40 settings-glass rounded-xl shadow-lg px-4 py-2.5 flex items-center gap-3 text-sm">
+        <span class="w-2 h-2 rounded-full bg-[var(--accent-color)] shrink-0" aria-hidden="true"></span>
+        <span>{{ t('about.update_available', { latest: availableVersion }) }}</span>
+        <a :href="releaseUrl" target="_blank" rel="noopener noreferrer" @click="openRelease"
+            class="font-medium text-[var(--accent-fg)] hover:underline whitespace-nowrap"
+            >{{ t('about.view_release') }}</a>
+        <button type="button" @click="dismissUpdate" :aria-label="t('window.close')" :title="t('window.close')"
+            class="w-6 h-6 -mr-1 flex items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] transition-colors">×</button>
+    </aside>
     <dialog id="import-conflict" ref="conflictDialog" class="rounded-xl p-5 shadow-2xl"
         aria-labelledby="import-conflict-message" @close="finishConflict">
         <p id="import-conflict-message">{{ t('messages.project_exists', { path: importConflict?.path ?? '' }) }}</p>
@@ -92,6 +104,7 @@ import { drawerOpen } from './lib/details';
 import { closeUnsavedPrompt, initializeSettings, legacyMigrationPrompt, settings } from './lib/settings';
 import { notification } from './lib/notifications';
 import { importConflict, restoreExtractPaths } from './lib/extraction';
+import { availableVersion, checkForUpdates, dismissUpdate, openRelease, releaseUrl, updateDismissed } from './lib/updates';
 import { loadWallpapers } from './lib/workshop';
 import TitleBar from './components/TitleBar.vue';
 import ManualExtract from './components/ManualExtract.vue';
@@ -198,6 +211,7 @@ onMounted(async () => {
   const loaded = await initializeSettings();
   const missingPaths = (['extract-path', 'extract-path-manual'] as const).filter(key => !settings[key]);
   if (loaded && missingPaths.length) void restoreExtractPaths(missingPaths, true);
+  if (settings['auto-check-updates']) void checkForUpdates(true);
   void loadWallpapers();
 });
 onUnmounted(() => {

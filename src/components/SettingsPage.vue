@@ -162,7 +162,7 @@
                               class="text-xs text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline tabular-nums"
                               id="app-version">{{ version }}</a>
                       </div>
-                      <button id="check-for-updates" @click="checkForUpdates" :disabled="checking" type="button" aria-describedby="update-check-status"
+                      <button id="check-for-updates" @click="checkForUpdates()" :disabled="checking" type="button" aria-describedby="update-check-status"
                           class="ml-auto shrink-0 glass-effect rounded-md hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
                           >{{ t('about.check_updates') }}</button>
                   </div>
@@ -171,6 +171,12 @@
                       <a id="update-release-link" :href="releaseUrl" :hidden="!releaseUrl" @click="openRelease" target="_blank" rel="noopener noreferrer"
                           class="mt-2 text-sm text-[var(--accent-fg)] hover:underline"
                           >{{ t('about.view_release') }}</a>
+                  </div>
+                  <hr class="border-[var(--border-color)] my-3">
+                  <div class="flex items-center justify-between gap-2">
+                      <p class="font-medium">{{ t('about.auto_check_updates') }}</p>
+                      <label class="toggle-switch"><input type="checkbox" id="auto-check-updates-checkbox" :checked="settings['auto-check-updates']" @change="saveSetting('auto-check-updates', ($event.target as HTMLInputElement).checked)"><span
+                              class="toggle-slider"></span></label>
                   </div>
               </div>
               <div class="p-4 settings-glass rounded-lg mt-4">
@@ -197,15 +203,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } from 'vue';
-import { getVersion } from '@tauri-apps/api/app';
-import { version as packageVersion } from '../../package.json';
+import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue';
 import { language, languages, t } from '../i18n';
-import type { Language, TranslationKey, TranslationParams } from '../i18n';
-import { call, isDesktop } from '../lib/desktop';
+import type { Language } from '../i18n';
+import { isDesktop } from '../lib/desktop';
 import { chooseFolder } from '../lib/extraction';
 import { notify } from '../lib/notifications';
 import { importLegacySettings, saveSetting, settings } from '../lib/settings';
+import { checkForUpdates, checking, openRelease, releaseUrl, updateStatus, version } from '../lib/updates';
 import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
 import BackgroundSettings from './BackgroundSettings.vue';
 
@@ -234,11 +239,6 @@ const scanning = ref(false);
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const systemDark = ref(systemTheme.matches);
 const dark = computed(() => settings.theme === 'dark' || (settings.theme === 'system' && systemDark.value));
-const version = ref('v' + packageVersion);
-const checking = ref(false);
-const updateStatus = shallowRef<{ key: TranslationKey; params?: TranslationParams }>();
-const releaseUrl = ref('');
-const releasePage = 'https://github.com/naiheeeee/repkg-gui/releases';
 
 watchEffect(() => {
   const root = document.documentElement;
@@ -306,69 +306,6 @@ async function saveWorkshop() {
   const raw = workshopPaths.value.map(row => row.value.trim()).filter(Boolean);
   if (!raw.length) return notify(t('messages.enter_valid_path'));
   if (await saveWorkshopPaths(raw)) await notify(t('messages.path_saved'));
-}
-
-const installedVersion = isDesktop() ? getVersion().then(value => {
-  if (value) version.value = 'v' + value;
-}).catch(() => undefined) : Promise.resolve();
-
-async function fetchReleaseTag() {
-  if (isDesktop()) {
-    const tag = await call('get_latest_release_tag').catch(() => '');
-    if (tag) return tag;
-  }
-  const response = await fetch('https://api.github.com/repos/naiheeeee/repkg-gui/releases/latest', {
-    headers: { Accept: 'application/vnd.github+json' },
-    credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(10000)
-  });
-  if (!response.ok) throw new Error('GitHub Releases returned ' + response.status);
-  const payload: { tag_name?: unknown } = await response.json();
-  if (typeof payload.tag_name !== 'string') throw new Error('Invalid release tag');
-  return payload.tag_name;
-}
-
-function isNewer(tag: string, installed: string) {
-  const pattern = /^v?(\d+)\.(\d+)\.(\d+)$/i;
-  const latest = pattern.exec(tag);
-  const current = pattern.exec(installed);
-  if (!latest || !current) throw new Error('Invalid release or installed version');
-  for (let part = 1; part <= 3; part++) {
-    const difference = Number(latest[part]) - Number(current[part]);
-    if (difference) return difference > 0;
-  }
-  return false;
-}
-
-async function checkForUpdates() {
-  checking.value = true;
-  releaseUrl.value = '';
-  updateStatus.value = { key: 'about.checking_updates' };
-  try {
-    const [tag] = await Promise.all([fetchReleaseTag(), installedVersion]);
-    const current = version.value;
-    if (isNewer(tag, current)) {
-      releaseUrl.value = releasePage + '/tag/' + encodeURIComponent(tag);
-      updateStatus.value = { key: 'about.update_available', params: { latest: 'v' + tag.replace(/^v/i, '') } };
-    } else {
-      updateStatus.value = { key: 'about.no_update' };
-    }
-  } catch {
-    releaseUrl.value = releasePage + '/latest';
-    updateStatus.value = { key: 'about.update_failed' };
-  } finally {
-    checking.value = false;
-  }
-}
-
-async function openRelease(event: MouseEvent) {
-  if (!isDesktop()) return;
-  event.preventDefault();
-  const path = releaseUrl.value;
-  try {
-    await call('open_shell', { path });
-  } catch {
-    if (releaseUrl.value === path) updateStatus.value = { key: 'about.release_open_failed' };
-  }
 }
 
 onMounted(() => {

@@ -55,6 +55,7 @@
   },
   "about": {
     "check_updates": "Check for updates",
+    "auto_check_updates": "Check for updates on startup",
     "checking_updates": "Checking for updates…",
     "update_available": "Version {latest} is available",
     "no_update": "You are up to date",
