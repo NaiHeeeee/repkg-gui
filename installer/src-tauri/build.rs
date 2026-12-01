@@ -6,7 +6,7 @@ fn read_app_version() -> String {
     println!("cargo:rerun-if-env-changed=REPKG_APP_VERSION");
     match env::var("REPKG_APP_VERSION") {
         Ok(ver) if !ver.trim().is_empty() => ver.trim().to_string(),
-        _ => env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.9.1".to_string()),
+        _ => env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.9.2".to_string()),
     }
 }
 
