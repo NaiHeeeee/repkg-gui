@@ -102,6 +102,11 @@
                               id="create-folder-per-wallpaper-checkbox" :checked="settings['create-folder-per-wallpaper']" @change="saveSetting('create-folder-per-wallpaper', ($event.target as HTMLInputElement).checked)"><span
                               class="toggle-slider"></span></label>
                   </div>
+                  <div v-if="settings['create-folder-per-wallpaper']" class="flex items-center justify-between gap-2 p-4 ml-4 settings-glass rounded-lg">
+                      <span id="use-project-name-label" class="font-medium">{{ t('settings.use_project_name') }}</span>
+                      <label class="toggle-switch"><input type="checkbox" aria-labelledby="use-project-name-label"
+                              :checked="settings['use-project-name']" @change="saveSetting('use-project-name', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
+                  </div>
               </div>
           </div>
 
@@ -109,14 +114,23 @@
           <div>
               <h3 class="text-lg font-semibold mb-4">{{ t('settings.extract_settings') }}</h3>
               <div class="space-y-2">
-                  <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <div>
-                          <p class="font-medium">{{ t('settings.image_only') }}</p>
-                          <p class="text-sm text-[var(--text-secondary)]"
-                              >{{ t('settings.image_only_desc') }}</p>
+                  <div class="p-4 settings-glass rounded-lg">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                          <span id="extract-filter-label" class="font-medium">{{ t('settings.filter_mode') }}</span>
+                          <div role="group" aria-labelledby="extract-filter-label" class="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 glass-effect rounded-md">
+                              <button v-for="mode in extractFilterModes" :key="mode" type="button" class="theme-btn rounded"
+                                  :aria-pressed="settings['extract-filter-mode'] === mode"
+                                  @click="saveSetting('extract-filter-mode', mode)">{{ t(`settings.filter_${mode}`) }}</button>
+                          </div>
                       </div>
-                      <label class="toggle-switch"><input type="checkbox" id="only-images-checkbox" :checked="settings['only-images']" @change="saveSetting('only-images', ($event.target as HTMLInputElement).checked)"><span
-                              class="toggle-slider"></span></label>
+                      <div v-if="settings['extract-filter-mode'] === 'only_exts' || settings['extract-filter-mode'] === 'ignore_exts'" class="mt-3">
+                          <label for="extract-filter-exts" class="text-sm font-medium">{{ t('settings.filter_exts') }}</label>
+                          <input id="extract-filter-exts" type="text" aria-describedby="extract-filter-hint"
+                              class="mt-1 w-full p-2 rounded-md glass-effect border border-[var(--border-color)] text-sm"
+                              placeholder="png, jpg, mp3" :value="settings['extract-filter-exts']"
+                              @input="saveSetting('extract-filter-exts', ($event.target as HTMLInputElement).value)">
+                          <p id="extract-filter-hint" class="text-xs text-[var(--text-secondary)] mt-1">{{ t('settings.filter_hint') }}</p>
+                      </div>
                   </div>
                   <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
                       <div>
@@ -126,6 +140,24 @@
                       </div>
                       <label class="toggle-switch"><input type="checkbox" id="no-tex-convert-checkbox" :checked="settings['no-tex-convert']" @change="saveSetting('no-tex-convert', ($event.target as HTMLInputElement).checked)"><span
                               class="toggle-slider"></span></label>
+                  </div>
+                  <div v-if="!settings['no-tex-convert']" class="flex items-center justify-between gap-2 p-4 ml-4 settings-glass rounded-lg">
+                      <span id="keep-raw-tex-label" class="font-medium">{{ t('settings.keep_raw_tex') }}</span>
+                      <label class="toggle-switch"><input type="checkbox" aria-labelledby="keep-raw-tex-label"
+                              :checked="settings['keep-raw-tex']" @change="saveSetting('keep-raw-tex', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
+                  </div>
+                  <div v-if="!settings['no-tex-convert']" class="flex items-center justify-between gap-2 p-4 ml-4 settings-glass rounded-lg">
+                      <span id="write-tex-json-label" class="font-medium">{{ t('settings.write_tex_json') }}</span>
+                      <label class="toggle-switch"><input type="checkbox" aria-labelledby="write-tex-json-label"
+                              :checked="settings['write-tex-json']" @change="saveSetting('write-tex-json', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 p-4 settings-glass rounded-lg">
+                      <div>
+                          <span id="copy-project-files-label" class="font-medium">{{ t('settings.copy_project_files') }}</span>
+                          <p class="text-sm text-[var(--text-secondary)]">{{ t('settings.copy_project_files_desc') }}</p>
+                      </div>
+                      <label class="toggle-switch"><input type="checkbox" aria-labelledby="copy-project-files-label"
+                              :checked="settings['copy-project-files']" @change="saveSetting('copy-project-files', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
                   </div>
                   <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
                       <p class="font-medium">{{ t('settings.flatten_structure') }}</p>
@@ -190,12 +222,11 @@
                       </a>
                   </div>
                   <hr class="border-[var(--border-color)] my-3">
-                  <div class="flex flex-wrap items-baseline gap-x-2">
-                      <span class="font-medium">{{ t('about.version') }}</span>
-                      <a href="https://github.com/notscuffed/repkg/releases/tag/v0.4.0-alpha" target="_blank"
-                          class="text-xs text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline tabular-nums"
-                          id="repkg-version">RePKG v0.4.0-alpha</a>
-                  </div>
+                  <p class="text-sm text-[var(--text-secondary)]">{{ t('about.repkg_native') }}</p>
+                  <details class="mt-2 text-xs text-[var(--text-secondary)]">
+                      <summary class="cursor-pointer hover:text-[var(--accent-fg)]">{{ t('about.repkg_license') }}</summary>
+                      <pre class="mt-2 whitespace-pre-wrap">{{ repkgNotices }}</pre>
+                  </details>
               </div>
           </div>
       </div>
@@ -209,10 +240,11 @@ import type { Language } from '../i18n';
 import { isDesktop } from '../lib/desktop';
 import { chooseFolder } from '../lib/extraction';
 import { notify } from '../lib/notifications';
-import { importLegacySettings, saveSetting, settings } from '../lib/settings';
+import { extractFilterModes, importLegacySettings, saveSetting, settings } from '../lib/settings';
 import { checkForUpdates, checking, openRelease, releaseUrl, updateStatus, version } from '../lib/updates';
 import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
 import BackgroundSettings from './BackgroundSettings.vue';
+import repkgNotices from '../../src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt?raw';
 
 const languageOpen = ref(false);
 const legacyFile = ref<HTMLInputElement>();

@@ -43,4 +43,4 @@ Use `pnpm run tauri:build` to build the app, or `pnpm run build:installer` to bu
 
 ## License and credits
 
-Released under the [MIT license](./LICENSE). Extraction is powered by [RePKG](https://github.com/notscuffed/repkg), and the desktop app is built with [Tauri](https://tauri.app/).
+Released under the [MIT license](./LICENSE). The built-in Rust extraction engine is based on the MIT-licensed [notscuffed/repkg](https://github.com/notscuffed/repkg) source code, and the desktop app is built with [Tauri](https://tauri.app/).

@@ -74,6 +74,12 @@ async function retryRecovery(path: string) {
 }
 const extractOptions = () => ({
   only_images: settings['only-images'],
+  filter_mode: settings['extract-filter-mode'],
+  filter_exts: settings['extract-filter-exts'],
+  keep_raw_tex: settings['keep-raw-tex'],
+  write_tex_json: settings['write-tex-json'],
+  copy_project: settings['copy-project-files'],
+  use_project_name: settings['use-project-name'],
   no_tex_convert: settings['no-tex-convert'],
   single_dir: settings['ignore-dir-structure'],
   overwrite: settings['overwrite-files']
@@ -166,7 +172,7 @@ export async function extractPackages(files: readonly PackageFile[]) {
     for (const file of files) {
       let folderName = null;
       if (separate) {
-        const stem = file.name.replace(/\.pkg$/i, '') || file.name;
+        const stem = file.name.replace(/\.(pkg|tex)$/i, '') || file.name;
         folderName = stem;
         for (let suffix = 1; options.overwrite && usedNames.has(folderName.toLowerCase()); suffix++) {
           folderName = stem + '_' + suffix;

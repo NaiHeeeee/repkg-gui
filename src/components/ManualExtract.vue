@@ -14,7 +14,7 @@
                       d="M12 2.25V10M9.25 7.25L12 10L14.75 7.25" />
               </svg>
               <p class="mt-4 text-lg font-medium text-[var(--text-primary)]">{{ t('extract.drag_drop') }}</p>
-              <input type="file" id="file-input" ref="fileInput" @click.stop @change="pickBrowserFiles" class="hidden" multiple accept=".pkg">
+              <input type="file" id="file-input" ref="fileInput" @click.stop @change="pickBrowserFiles" class="hidden" multiple accept=".pkg,.tex">
           </div>
           <div id="file-list" class="mt-4 space-y-2">
               <div v-for="file in files" :key="file.path" class="flex items-center justify-between gap-3 p-2 glass-effect rounded-lg text-sm">
@@ -68,7 +68,7 @@ const fileInput = ref<HTMLInputElement>();
 const files = ref<PackageFile[]>([]);
 const dragging = ref(false);
 const desktop = isDesktop();
-const isPackage = (name: string) => /\.pkg$/i.test(name);
+const isSupportedFile = (name: string) => /\.(pkg|tex)$/i.test(name);
 let stopListening: (() => void) | undefined;
 let disposed = false;
 
@@ -84,7 +84,7 @@ function add(entries: PackageFile[]) {
 
 async function addPaths(paths: string[]) {
   const entries = [];
-  for (const path of paths.filter(isPackage)) {
+  for (const path of paths.filter(isSupportedFile)) {
     const info = await call('get_file_info', { path }).catch(() => null);
     if (info?.is_dir) continue;
     entries.push({ name: path.split(/[/\\]/).pop() ?? path, path, size: info?.size ?? 0 });
@@ -93,7 +93,7 @@ async function addPaths(paths: string[]) {
 }
 
 function addBrowserFiles(entries: FileList | null | undefined) {
-  add(Array.from(entries ?? []).filter(file => isPackage(file.name))
+  add(Array.from(entries ?? []).filter(file => isSupportedFile(file.name))
     .map(file => ({ name: file.name, path: file.name, size: file.size })));
 }
 
@@ -108,7 +108,7 @@ async function choose() {
     return;
   }
   try {
-    const paths = await selectFiles(['pkg'], true);
+    const paths = await selectFiles(['pkg', 'tex'], true);
     if (paths) await addPaths(Array.isArray(paths) ? paths : [paths]);
   } catch (error) {
     void notify(t('messages.select_file_error', { error: String(error) }));
@@ -142,7 +142,7 @@ onMounted(async () => {
       draggingPackages = dragging.value = false;
       return;
     }
-    if (payload.type === 'enter') draggingPackages = payload.paths.some(isPackage);
+    if (payload.type === 'enter') draggingPackages = payload.paths.some(isSupportedFile);
     const { x, y } = payload.position;
     const target = document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio);
     const over = !!dropzone.value?.contains(target);

@@ -14,6 +14,13 @@ edition = "2021"
 name = "repkg_gui_lib"
 crate-type = ["rlib"]
 
+[workspace]
+members = ["crates/repkg-core"]
+resolver = "2"
+
+[features]
+dynamic-core = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -31,9 +38,16 @@ tempfile = "3.20"
 sha2 = "0.10"
 http-range = "0.1"
 fs2 = "0.4"
+repkg-core = { path = "crates/repkg-core" }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_WindowsProgramming"] }
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug", "Win32_System_Registry", "Win32_System_WindowsProgramming"] }
 
 [profile.dev.package.sha2]
 opt-level = 3
+
+[profile.release]
+opt-level = "s"
+strip = true
+lto = "thin"
+codegen-units = 1

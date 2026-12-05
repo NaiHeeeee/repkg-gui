@@ -47,6 +47,7 @@ jobs:
           workspaces: |
             src-tauri
             installer/src-tauri
+          cache-directories: src-tauri/target/installed/release
           cache-on-failure: true
 
       - name: Install frontend dependencies
@@ -62,7 +63,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.version.outputs.number }}
         run: |
           $buildDir = 'src-tauri/target/release'
-          Compress-Archive -LiteralPath @("$buildDir/repkg-gui.exe", "$buildDir/bin") `
+          Compress-Archive -LiteralPath "$buildDir/repkg-gui.exe" `
             -DestinationPath "$buildDir/repkg-gui_${env:RELEASE_VERSION}_x64.zip"
 
       - name: Read release notes from tag

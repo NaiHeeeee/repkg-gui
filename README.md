@@ -43,4 +43,4 @@ pnpm tauri dev --config src-tauri/tauri-dev.conf.json
 
 ## 许可证与致谢
 
-本项目基于 [MIT 许可证](./LICENSE) 开源。资源提取能力由 [RePKG](https://github.com/notscuffed/repkg) 提供支持，桌面应用框架基于 [Tauri](https://tauri.app/) 构建。
+本项目基于 [MIT 许可证](./LICENSE) 开源。内置 Rust 解包引擎基于 [notscuffed/repkg](https://github.com/notscuffed/repkg) 的 MIT 许可源码实现，桌面应用框架基于 [Tauri](https://tauri.app/) 构建。

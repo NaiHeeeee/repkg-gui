@@ -1,3 +1,4 @@
+use crate::core_engine::{self, path_safety, ExtractRequest, FilterMode};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -5,21 +6,29 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 #[derive(Deserialize)]
 pub struct ExtractOptions {
     pub output: String,
     pub folder_name: Option<String>,
+    #[serde(default)]
     pub only_images: bool,
+    #[serde(default)]
+    pub filter_mode: Option<String>,
+    #[serde(default)]
+    pub filter_exts: Option<String>,
+    #[serde(default)]
+    pub keep_raw_tex: bool,
+    #[serde(default)]
+    pub write_tex_json: bool,
+    #[serde(default)]
+    pub copy_project: bool,
+    #[serde(default)]
+    pub use_project_name: bool,
     pub single_dir: bool,
     pub no_tex_convert: bool,
     pub overwrite: bool,
 }
-
-const MEDIA_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "mp4", "webm", "bmp", "tif", "tiff", "webp", "avi", "mov", "mkv",
-];
 
 #[tauri::command]
 pub async fn extract_pkg(
@@ -30,7 +39,7 @@ pub async fn extract_pkg(
     let guard = tasks.start();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        extract_package(&get_repkg_path()?, &input, &options, &recovery_store()?)
+        extract_package(&input, &options, &recovery_store()?)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -717,17 +726,6 @@ fn restore_backup(backup: PathBuf, target: &Path) -> io::Result<()> {
     saved.persist_noclobber(target).map_err(|error| error.error)
 }
 
-fn should_publish_file(path: &Path, options: &ExtractOptions) -> bool {
-    let extension = path
-        .extension()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_lowercase();
-    !options.only_images
-        || MEDIA_EXTENSIONS.contains(&extension.as_str())
-        || (options.no_tex_convert && extension == "tex")
-}
-
 pub(crate) fn is_single_normal_component(name: &str) -> bool {
     let mut parts = Path::new(name).components();
     matches!(parts.next(), Some(Component::Normal(part)) if part == name) && parts.next().is_none()
@@ -744,8 +742,71 @@ fn publication_is_blocked(target: &Path, is_directory: bool, blocked: &[PathBuf]
     overlaps(&key) || resolved.as_deref().is_some_and(overlaps)
 }
 
+fn filter_mode(options: &ExtractOptions) -> Result<FilterMode, String> {
+    let extensions = || {
+        options.filter_exts.as_deref().unwrap_or_default().split(',')
+            .map(|ext| ext.trim().trim_start_matches('.').to_ascii_lowercase())
+            .filter(|ext| !ext.is_empty()).collect()
+    };
+    match options.filter_mode.as_deref() {
+        Some("all") => Ok(FilterMode::All),
+        Some("media") => Ok(FilterMode::Media),
+        Some("only_exts") => Ok(FilterMode::OnlyExts(extensions())),
+        Some("ignore_exts") => Ok(FilterMode::IgnoreExts(extensions())),
+        None if options.only_images => Ok(FilterMode::Media),
+        None => Ok(FilterMode::All),
+        Some(mode) => Err(format!("无效的提取过滤模式: {mode}")),
+    }
+}
+
+fn project_folder_name(title: &str) -> Option<String> {
+    let mut name = String::new();
+    for ch in title.trim().chars() {
+        let ch = if path_safety::unsafe_name_char(ch) { '_' } else { ch };
+        if name.len() + ch.len_utf8() > 255 {
+            break;
+        }
+        name.push(ch);
+    }
+    let name = name.trim_end_matches([' ', '.']);
+    if name.is_empty() {
+        None
+    } else if path_safety::is_reserved_name(name) {
+        let limit = (0..=name.len().min(254)).rev().find(|&i| name.is_char_boundary(i)).unwrap_or(0);
+        Some(format!("_{}", name[..limit].trim_end_matches([' ', '.'])))
+    } else {
+        Some(name.to_owned())
+    }
+}
+
+fn copy_project_files(
+    source: &Path,
+    staging: &Path,
+    project: &[u8],
+    info: Option<&serde_json::Value>,
+) -> io::Result<Vec<PathBuf>> {
+    let project_path = staging.join("project.json");
+    fs::write(&project_path, project)?;
+    let mut files = vec![project_path];
+    if let Some(preview) = info.and_then(|value| value["preview"].as_str()) {
+        if path_safety::valid_file_name(preview) && !preview.eq_ignore_ascii_case("project.json") {
+            let path = source.join(preview);
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_file() => {
+                    let target = staging.join(preview);
+                    fs::copy(path, &target)?;
+                    files.push(target);
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(files)
+}
+
 fn extract_package(
-    repkg_path: &Path,
     input: &str,
     options: &ExtractOptions,
     store: &Path,
@@ -758,7 +819,7 @@ fn extract_package(
         return Err("提取路径为空".into());
     }
     if let Some(name) = &options.folder_name {
-        if !is_single_normal_component(name) {
+        if !is_single_normal_component(name) || !path_safety::valid_file_name(name) {
             return Err(format!("无效的输出文件夹名称: {name}"));
         }
     }
@@ -775,20 +836,44 @@ fn extract_package(
         .tempdir_in(&output)
         .map_err(|error| output_error(&output, error))?;
 
-    let staging_output = staging.path().to_string_lossy();
-    let mut args = vec!["extract", "-o", &staging_output];
-    let media_inputs;
-    if options.only_images {
-        // TEX is an input for converted images, even when raw TEX is omitted from the output.
-        media_inputs = format!("{},tex", MEDIA_EXTENSIONS.join(","));
-        args.extend(["-e", &media_inputs]);
-    }
-    if options.no_tex_convert {
-        args.push("--no-tex-convert");
-    }
-    args.push(input);
+    core_engine::extract_file(&ExtractRequest {
+        input: input_path.to_owned(),
+        output: staging.path().to_owned(),
+        filter: filter_mode(options)?,
+        no_tex_convert: options.no_tex_convert,
+        keep_raw_tex: options.keep_raw_tex,
+        write_tex_json: options.write_tex_json,
+        overwrite: options.overwrite,
+    }).map_err(|error| format!("提取失败: {error}"))?;
 
-    run_repkg_command(repkg_path, &args)?;
+    let source = input_path.parent().unwrap_or_else(|| Path::new("."));
+    let use_project_name = options.use_project_name && options.folder_name.is_some()
+        && input_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pkg"));
+    let project = if options.copy_project || use_project_name {
+        match fs::read(source.join("project.json")) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if options.copy_project && error.kind() != io::ErrorKind::NotFound => {
+                return Err(output_error(&source.join("project.json"), error));
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let project_info: Option<serde_json::Value> = project.as_deref()
+        .and_then(|bytes| serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).ok());
+    let folder_name = if use_project_name {
+        project_info.as_ref().and_then(|value| value["title"].as_str())
+            .and_then(project_folder_name).or_else(|| options.folder_name.clone())
+    } else {
+        options.folder_name.clone()
+    };
+    let project_files = if let Some(project) = project.filter(|_| options.copy_project) {
+        copy_project_files(source, staging.path(), &project, project_info.as_ref())
+            .map_err(|error| output_error(staging.path(), error))?
+    } else {
+        Vec::new()
+    };
 
     let _publish_lock = OutputPublishLock::acquire(store)?;
     let mut recovery = recover_pending_publications(&output, store)?;
@@ -810,7 +895,7 @@ fn extract_package(
         .flatten()
         .map(|path| publication_path_key(path)));
     journal.blocked.push(private);
-    let destination = match &options.folder_name {
+    let destination = match &folder_name {
         Some(name) => {
             let target = output.join(name);
             if options.overwrite && publication_is_blocked(&target, true, &journal.blocked) {
@@ -838,13 +923,15 @@ fn extract_package(
         }
         None => output,
     };
-    if let Err(error) = publish_files(
-        staging.path(),
-        &destination,
-        options,
-        &mut HashSet::new(),
-        &mut journal,
-    ) {
+    let publish = (|| {
+        let mut published_names = HashSet::new();
+        for source in project_files {
+            let target = destination.join(source.file_name().expect("staged project filename"));
+            publish_file(source, target, options, &mut published_names, &mut journal)?;
+        }
+        publish_files(staging.path(), &destination, options, &mut published_names, &mut journal)
+    })();
+    if let Err(error) = publish {
         if let Err(rollback_error) = journal.rollback() {
             return Err(format!("{error}；回滚失败: {rollback_error}"));
         }
@@ -926,7 +1013,7 @@ fn publish_files(
                 }
                 publish_files(&path, &target, options, published_names, journal)?;
             }
-        } else if kind.is_file() && should_publish_file(&path, options) {
+        } else if kind.is_file() {
             publish_file(path, target, options, published_names, journal)?;
         }
     }
@@ -1030,27 +1117,6 @@ fn output_error(path: &Path, error: io::Error) -> String {
     format!("无法写入提取路径 {}: {error}", path.display())
 }
 
-const REPKG_EXE: &str = if cfg!(windows) { "RePKG.exe" } else { "RePKG" };
-
-fn bundled_repkg_path(directory: &Path) -> Option<PathBuf> {
-    [directory.join("bin").join(REPKG_EXE), directory.join(REPKG_EXE)]
-        .into_iter()
-        .find(|path| path.is_file())
-}
-
-pub(crate) fn get_repkg_path() -> Result<PathBuf, String> {
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let directory = executable.parent().ok_or("无法获取应用程序目录")?;
-    if let Some(path) = bundled_repkg_path(directory) {
-        return Ok(path);
-    }
-    #[cfg(debug_assertions)]
-    if let Some(path) = bundled_repkg_path(Path::new(env!("CARGO_MANIFEST_DIR"))) {
-        return Ok(path);
-    }
-    Err(format!("RePKG Not Found: {}", directory.display()))
-}
-
 #[derive(Serialize)]
 pub struct FileInfo {
     pub is_dir: bool,
@@ -1070,60 +1136,11 @@ pub async fn get_file_info(path: String) -> Result<FileInfo, String> {
     .map_err(|error| error.to_string())?
 }
 
-pub(crate) fn run_repkg_command(repkg_path: &Path, args: &[&str]) -> Result<String, String> {
-    if !repkg_path.is_absolute() || !repkg_path.is_file() {
-        return Err(format!("RePKG Not Found: {}", repkg_path.display()));
-    }
-
-    let mut command = Command::new(repkg_path);
-    command.args(args);
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let output = command
-        .output()
-        .map_err(|e| format!("执行 RePKG 命令失败: {}", e))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    if output.status.success() {
-        if stdout.lines().next() == Some("Input file not found") {
-            return Err("无法读取待提取文件".into());
-        }
-        Ok(stdout.into_owned())
-    } else {
-        Err(format!("RePKG 命令执行失败: {}", stderr))
-    }
-}
-
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::io::Write;
-
-    fn repkg_fixture() -> &'static Path {
-        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/bin/RePKG.exe"))
-    }
-
-    #[test]
-    fn bundled_lookup_prefers_bin_and_accepts_a_sibling_executable() {
-        let directory = tempfile::tempdir().unwrap();
-        let sibling = directory.path().join(REPKG_EXE);
-        let bin = directory.path().join("bin");
-        let bundled = bin.join(REPKG_EXE);
-        assert!(bundled_repkg_path(directory.path()).is_none());
-        fs::write(&sibling, b"fixture").unwrap();
-        assert_eq!(bundled_repkg_path(directory.path()), Some(sibling));
-        fs::create_dir(&bin).unwrap();
-        fs::write(&bundled, b"fixture").unwrap();
-        assert_eq!(bundled_repkg_path(directory.path()), Some(bundled));
-    }
+    use std::process::Command;
 
     #[test]
     fn file_metadata_is_available_through_the_async_command() {
@@ -1177,6 +1194,12 @@ mod tests {
             output: output.to_string_lossy().into_owned(),
             folder_name: None,
             only_images: true,
+            filter_mode: None,
+            filter_exts: None,
+            keep_raw_tex: false,
+            write_tex_json: false,
+            copy_project: false,
+            use_project_name: false,
             single_dir: false,
             no_tex_convert: true,
             overwrite: false,
@@ -1202,7 +1225,115 @@ mod tests {
     }
 
     fn extract_fixture(input: &str, options: &ExtractOptions) -> Result<ExtractionResult, String> {
-        extract_package(repkg_fixture(), input, options, &fixture_store(Path::new(&options.output)))
+        extract_package(input, options, &fixture_store(Path::new(&options.output)))
+    }
+
+    #[test]
+    fn project_title_is_sanitized_and_falls_back_to_the_requested_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("scene.pkg");
+        write_package(&input);
+        let output = root.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let mut opts = options(&output);
+        opts.use_project_name = true;
+        opts.folder_name = Some("workshop-id".into());
+        for (project, expected) in [
+            (Some(r#"{"title":" Scenery:/? . "}"#), "Scenery___"),
+            (Some(r#"{"title":"CON.wallpaper"}"#), "_CON.wallpaper"),
+            (Some(r#"{"title":"  ..  "}"#), "workshop-id"),
+            (None, "workshop-id"),
+        ] {
+            let project_path = root.path().join("project.json");
+            if let Some(project) = project {
+                fs::write(&project_path, project).unwrap();
+            } else {
+                fs::remove_file(project_path).unwrap();
+            }
+            opts.overwrite = true;
+            let result = extract_fixture(input.to_str().unwrap(), &opts).unwrap();
+            assert_eq!(Path::new(&result.output).file_name().unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn project_files_bypass_filter_and_reject_a_preview_outside_the_source() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("source/scene.pkg");
+        fs::create_dir(input.parent().unwrap()).unwrap();
+        write_package(&input);
+        fs::write(root.path().join("escape.jpg"), b"outside").unwrap();
+        let preview = input.with_file_name("thumbnail.webp");
+        fs::write(&preview, b"local preview").unwrap();
+        let output = root.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let mut opts = options(&output);
+        opts.copy_project = true;
+        opts.filter_mode = Some("only_exts".into());
+        opts.filter_exts = Some(" .PNG, , mp3 ".into());
+        for (name, expected_files) in [("thumbnail.webp", 4), ("../escape.jpg", 3)] {
+            let project = serde_json::json!({"title": "Example", "preview": name}).to_string();
+            fs::write(input.with_file_name("project.json"), &project).unwrap();
+            opts.folder_name = Some(format!("result-{expected_files}"));
+            let result = extract_fixture(input.to_str().unwrap(), &opts).unwrap();
+            let destination = Path::new(&result.output);
+            assert_eq!(result.published_files, expected_files);
+            assert_eq!(fs::read_to_string(destination.join("project.json")).unwrap(), project);
+            if name == "thumbnail.webp" {
+                assert_eq!(fs::read(destination.join(name)).unwrap(), b"local preview");
+            }
+            assert!(!destination.join("escape.jpg").exists());
+            assert!(!destination.join("b/scene.json").exists());
+        }
+    }
+
+    #[test]
+    fn overwrite_failure_rolls_back_project_and_preview_together() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("scene.pkg");
+        write_package(&input);
+        fs::write(input.with_file_name("project.json"), br#"{"preview":"thumbnail.webp"}"#).unwrap();
+        fs::write(input.with_file_name("thumbnail.webp"), b"new preview").unwrap();
+        let output = root.path().join("output");
+        fs::create_dir_all(output.join("b/poster.png")).unwrap();
+        fs::write(output.join("project.json"), b"old project").unwrap();
+        fs::write(output.join("thumbnail.webp"), b"old preview").unwrap();
+        let mut opts = options(&output);
+        opts.copy_project = true;
+        opts.overwrite = true;
+        assert!(extract_fixture(input.to_str().unwrap(), &opts).is_err());
+        assert_eq!(fs::read(output.join("project.json")).unwrap(), b"old project");
+        assert_eq!(fs::read(output.join("thumbnail.webp")).unwrap(), b"old preview");
+        assert!(!output.join("a/poster.png").exists());
+    }
+
+    #[test]
+    fn standalone_tex_uses_the_requested_folder_and_bypasses_package_options() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("surface.tex");
+        let mut bytes = b"TEXV0005\0TEXI0001\0".to_vec();
+        for value in [9i32, 0, 1, 1, 1, 1, 0] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(b"TEXB0001\0");
+        for value in [1i32, 1, 1, 1, 1] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.push(150);
+        fs::write(&input, bytes).unwrap();
+        fs::write(input.with_file_name("project.json"), br#"{"title":"Neighbor"}"#).unwrap();
+        let output = root.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let mut opts = options(&output);
+        opts.folder_name = Some("surface".into());
+        opts.use_project_name = true;
+        opts.filter_mode = Some("only_exts".into());
+        opts.filter_exts = Some("mp3".into());
+        opts.write_tex_json = true;
+        let result = extract_fixture(input.to_str().unwrap(), &opts).unwrap();
+        assert_eq!(result.published_files, 2);
+        assert!(output.join("surface/surface.png").is_file());
+        assert!(output.join("surface/surface.tex-json").is_file());
     }
 
     #[test]
@@ -1547,7 +1678,7 @@ mod tests {
             let mut opts = options(selected);
             opts.overwrite = true;
             opts.single_dir = registered_parent;
-            let extracted = extract_package(repkg_fixture(), pkg.to_str().unwrap(), &opts, &store).unwrap();
+            let extracted = extract_package(pkg.to_str().unwrap(), &opts, &store).unwrap();
             assert_eq!(extracted.recovery_conflicts.len(), 1);
             assert_eq!(extracted.skipped_paths, [target.clone()]);
             assert!(extracted.published_files > 0);
@@ -1587,11 +1718,11 @@ mod tests {
         let guard = fs::OpenOptions::new().read(true).share_mode(0).open(&log).unwrap();
         let input = fixture.path().join("next.pkg");
         write_package(&input);
-        let unrelated = extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&output_b), &store).unwrap();
+        let unrelated = extract_package(input.to_str().unwrap(), &options(&output_b), &store).unwrap();
         assert!(unrelated.unreadable_logs.is_empty());
         assert_eq!(fs::read(output_b.join("a/poster.png")).unwrap(), b"first");
 
-        let overlap = extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&child), &store).unwrap();
+        let overlap = extract_package(input.to_str().unwrap(), &options(&child), &store).unwrap();
         assert_eq!(overlap.published_files, 0);
         assert_eq!(overlap.unreadable_logs.len(), 1);
         assert_eq!(overlap.unreadable_logs[0].path, log);
@@ -1599,7 +1730,7 @@ mod tests {
         assert_eq!(overlap.unreadable_logs[0].blocked_paths.as_deref(), Some(blocked.as_slice()));
         assert_eq!(fs::read(&target).unwrap(), b"interrupted");
 
-        let parent_result = extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&parent), &store).unwrap();
+        let parent_result = extract_package(input.to_str().unwrap(), &options(&parent), &store).unwrap();
         assert_eq!(parent_result.unreadable_logs[0].blocked_paths.as_deref(), Some(blocked.as_slice()));
         assert_eq!(parent_result.skipped_paths, [output_a]);
         assert_eq!(fs::read(&target).unwrap(), b"interrupted");
@@ -1626,7 +1757,7 @@ mod tests {
         write_package(&input);
         for id in 0..4 {
             let output = fixture.path().join(format!("output-{id}"));
-            extract_package(repkg_fixture(), input.to_str().unwrap(), &options(&output), &store).unwrap();
+            extract_package(input.to_str().unwrap(), &options(&output), &store).unwrap();
             assert!(!registry_path(&store, &output.canonicalize().unwrap()).exists());
         }
         assert!(!legacy_empty.exists());

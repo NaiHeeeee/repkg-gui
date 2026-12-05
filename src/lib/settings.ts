@@ -6,6 +6,12 @@ import { notify } from './notifications';
 import { dedupePaths, normalizePath } from './workshop';
 
 type Theme = 'system' | 'light' | 'dark';
+export const extractFilterModes = ['all', 'media', 'only_exts', 'ignore_exts'] as const;
+type ExtractFilterMode = typeof extractFilterModes[number];
+
+function isExtractFilterMode(value: unknown): value is ExtractFilterMode {
+  return extractFilterModes.some(mode => mode === value);
+}
 export type MediaType = 'image' | 'video';
 export interface BackgroundSettings {
   enabled: boolean;
@@ -28,6 +34,12 @@ interface Settings {
   'auto-open-import-folder': boolean;
   'create-folder-per-wallpaper': boolean;
   'only-images': boolean;
+  'use-project-name': boolean;
+  'extract-filter-mode': ExtractFilterMode;
+  'extract-filter-exts': string;
+  'keep-raw-tex': boolean;
+  'write-tex-json': boolean;
+  'copy-project-files': boolean;
   'no-tex-convert': boolean;
   'ignore-dir-structure': boolean;
   'overwrite-files': boolean;
@@ -47,6 +59,12 @@ const defaults: Settings = {
   'auto-open-import-folder': false,
   'create-folder-per-wallpaper': false,
   'only-images': false,
+  'use-project-name': false,
+  'extract-filter-mode': 'all',
+  'extract-filter-exts': '',
+  'keep-raw-tex': false,
+  'write-tex-json': false,
+  'copy-project-files': false,
   'no-tex-convert': false,
   'ignore-dir-structure': false,
   'overwrite-files': false,
@@ -166,6 +184,8 @@ function parseSettings(stored: Record<string, unknown>) {
       if (value === 'light' || value === 'claude-light') parsed[key] = 'light';
       else if (value === 'dark' || value === 'claude-dark') parsed[key] = 'dark';
       else if (value === 'system') parsed[key] = 'system';
+    } else if (key === 'extract-filter-mode') {
+      if (isExtractFilterMode(value)) parsed[key] = value;
     } else if (typeof defaults[key] === 'boolean') {
       if (typeof value === 'boolean' || value === 'true' || value === 'false') {
         Object.assign(parsed, { [key]: value === true || value === 'true' });
@@ -176,6 +196,10 @@ function parseSettings(stored: Record<string, unknown>) {
       Object.assign(parsed, { [key]: clean });
     }
   }
+  if (!isExtractFilterMode(stored['extract-filter-mode']) && parsed['only-images']) {
+    parsed['extract-filter-mode'] = 'media';
+  }
+  parsed['only-images'] = parsed['extract-filter-mode'] === 'media';
   if (!parsed['workshop-paths'].length && parsed['workshop-path']) {
     parsed['workshop-paths'] = [parsed['workshop-path']];
   } else if (parsed['workshop-paths'].length && !parsed['workshop-path']) {
@@ -447,10 +471,12 @@ export async function saveSetting<K extends keyof Settings>(
     nextValue = normalizePath(value) as Settings[K];
   }
   settings[key] = nextValue;
+  if (key === 'extract-filter-mode') settings['only-images'] = nextValue === 'media';
 
   if (!isDesktop()) {
     try {
       localStorage.setItem('repkg-' + key, typeof nextValue === 'object' ? JSON.stringify(nextValue) : String(nextValue));
+      if (key === 'extract-filter-mode') localStorage.setItem('repkg-only-images', String(settings['only-images']));
       if (key === 'workshop-paths') localStorage.setItem('repkg-workshop-path', settings['workshop-path']);
       loaded = true;
       return true;
@@ -461,6 +487,7 @@ export async function saveSetting<K extends keyof Settings>(
   }
 
   edits[key] = nextValue;
+  if (key === 'extract-filter-mode') edits['only-images'] = settings['only-images'];
   if (key === 'workshop-paths') edits['workshop-path'] = settings['workshop-path'];
   if (key === 'custom-background') {
     replacedBackground = true;
@@ -492,6 +519,7 @@ function validateImportedSetting(key: keyof Settings, value: unknown) {
   if (key === 'custom-background') return isValidBackground(value);
   if (key === 'workshop-paths') return Array.isArray(value) && value.every(item => typeof item === 'string');
   if (key === 'language') return isLanguage(value);
+  if (key === 'extract-filter-mode') return isExtractFilterMode(value);
   if (key === 'theme') {
     return value === 'light' || value === 'claude-light' || value === 'dark' || value === 'claude-dark' || value === 'system';
   }
@@ -510,7 +538,8 @@ export async function importLegacySettings(file: File) {
   const parsed = parseSettings(stored);
   if (keys.includes('workshop-path') && !keys.includes('workshop-paths')) keys.push('workshop-paths');
   if (loaded === undefined) await initializeSettings();
-  const saves = keys.map(key => saveSetting(key, parsed[key]));
+  if (keys.includes('only-images') && !keys.includes('extract-filter-mode')) keys.push('extract-filter-mode');
+  const saves = keys.filter(key => key !== 'only-images').map(key => saveSetting(key, parsed[key]));
   if (keys.includes('custom-background')) backgroundImported.value++;
   return (await Promise.all(saves)).every(Boolean);
 }

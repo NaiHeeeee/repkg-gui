@@ -752,3 +752,53 @@ test('version-manager exits non-zero and leaves all files unchanged when any ver
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('legacy extraction filters migrate and new modes mirror the legacy flag', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  const writes = [];
+  globalThis.isTauri = true;
+  globalThis.document = { documentElement: {}, createElement: () => ({}) };
+  globalThis.window = { __TAURI_INTERNALS__: { invoke(command, args) {
+    if (command === 'read_settings_file') return { status: 'ready', value: { 'only-images': true } };
+    if (command === 'write_settings_file') {
+      writes.push(args.changes);
+      return;
+    }
+    throw new Error('Unexpected command ' + command);
+  } } };
+  try {
+    const { initializeSettings, importLegacySettings, saveSetting, settings } = await server.ssrLoadModule('/lib/settings.ts');
+    assert.equal(await initializeSettings(), true);
+    assert.equal(settings['extract-filter-mode'], 'media');
+    assert.equal(settings['extract-filter-exts'], '');
+    assert.equal(settings['keep-raw-tex'], false);
+    assert.equal(settings['write-tex-json'], false);
+    assert.equal(settings['copy-project-files'], false);
+    assert.equal(settings['use-project-name'], false);
+    assert.deepEqual(writes, []);
+
+    assert.equal(await saveSetting('extract-filter-mode', 'only_exts'), true);
+    assert.deepEqual(writes.at(-1), { 'extract-filter-mode': 'only_exts', 'only-images': false });
+
+    const legacy = new File(['{"only-images":"true"}'], 'settings.json');
+    assert.equal(await importLegacySettings(legacy), true);
+    assert.deepEqual(writes.at(-1), { 'extract-filter-mode': 'media', 'only-images': true });
+
+    const modern = new File(['{"only-images":true,"extract-filter-mode":"ignore_exts","extract-filter-exts":"png, mp3"}'], 'settings.json');
+    assert.equal(await importLegacySettings(modern), true);
+    assert.deepEqual(writes.at(-1), {
+      'extract-filter-mode': 'ignore_exts', 'extract-filter-exts': 'png, mp3', 'only-images': false,
+    });
+    assert.equal(settings['extract-filter-mode'], 'ignore_exts');
+    assert.equal(settings['only-images'], false);
+
+    const invalid = new File(['{"extract-filter-mode":"unexpected"}'], 'settings.json');
+    await assert.rejects(importLegacySettings(invalid), /Invalid setting: extract-filter-mode/);
+    assert.equal(writes.length, 3);
+  } finally {
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.isTauri;
+    await server.close();
+  }
+});

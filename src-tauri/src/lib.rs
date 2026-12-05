@@ -12,6 +12,7 @@ use tauri_plugin_opener::OpenerExt;
 
 // 引入 RePKG 模块
 mod repkg;
+mod core_engine;
 use repkg::{extract_pkg, get_file_info, retry_extract_recovery};
 
 // 引入壁纸编辑器模块

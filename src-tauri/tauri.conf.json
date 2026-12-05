@@ -53,9 +53,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": [
-      "./bin/RePKG.exe"
-    ],
     "publisher": "NaiHe",
     "copyright": "Copyright © 2024-2026 NaiHe",
     "category": "Utility",

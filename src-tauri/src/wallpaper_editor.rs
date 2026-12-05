@@ -26,19 +26,17 @@ pub async fn import_to_wallpaper_editor(
     let guard = tasks.start();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        let repkg = crate::repkg::get_repkg_path()?;
+        use crate::core_engine::{extract_file, ExtractRequest, FilterMode};
         import_wallpaper(&options, |pkg, output| {
-            crate::repkg::run_repkg_command(
-                &repkg,
-                &[
-                    "extract",
-                    "-o",
-                    &output.to_string_lossy(),
-                    "--overwrite",
-                    &pkg.to_string_lossy(),
-                ],
-            )?;
-            Ok(())
+            extract_file(&ExtractRequest {
+                input: pkg.to_owned(),
+                output: output.to_owned(),
+                filter: FilterMode::All,
+                no_tex_convert: false,
+                keep_raw_tex: true,
+                write_tex_json: true,
+                overwrite: true,
+            }).map_err(|error| format!("提取失败: {error}"))
         })
     })
     .await

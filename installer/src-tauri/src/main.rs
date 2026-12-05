@@ -1,8 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::Serialize;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,14 +9,19 @@ use std::time::Duration;
 use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
 
-const MAIN_EXE_BYTES: &[u8] = include_bytes!(env!("REPKG_MAIN_EXE_PATH"));
-const REPKG_BIN_BYTES: &[u8] = include_bytes!(env!("REPKG_BIN_EXE_PATH"));
-const LICENSE_TEXT: &str = include_str!("../../../LICENSE");
+mod payload;
+mod payload_format;
+
+const LICENSE_TEXT: &str = concat!(
+    include_str!("../../../LICENSE"),
+    "\n\n",
+    include_str!("../../../src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt"),
+);
 const APP_VERSION: &str = env!("REPKG_APP_VERSION");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn required_bytes() -> u64 {
-    (MAIN_EXE_BYTES.len() + REPKG_BIN_BYTES.len() + 12 * 1024 * 1024) as u64
+    payload::installed_size() + 12 * 1024 * 1024
 }
 
 #[derive(Serialize)]
@@ -365,20 +369,6 @@ fn close_running_app() -> Result<(), String> {
     Err("repkg-gui 正在运行且未能自动关闭，请手动退出程序后重试。".to_string())
 }
 
-fn write_binary_file(dest: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("创建目录失败 ({}): {e}", parent.display()))?;
-    }
-    let mut file = File::create(dest)
-        .map_err(|e| format!("写入文件失败 ({}): {e}", dest.display()))?;
-    file.write_all(bytes)
-        .map_err(|e| format!("写入文件内容失败 ({}): {e}", dest.display()))?;
-    file.sync_all()
-        .map_err(|e| format!("刷新文件失败 ({}): {e}", dest.display()))?;
-    Ok(())
-}
-
 fn shortcut_locations(is_all_users: bool) -> (PathBuf, PathBuf) {
     if is_all_users {
         let public_dir = std::env::var("PUBLIC").unwrap_or_else(|_| r"C:\Users\Public".to_string());
@@ -473,7 +463,7 @@ fn write_install_registry(install_dir: &str, is_all_users: bool) -> Result<(), S
 
     let main_exe = Path::new(install_dir).join("repkg-gui.exe");
     let uninst_exe = Path::new(install_dir).join("uninstall.exe");
-    let estimated_kb = ((MAIN_EXE_BYTES.len() + REPKG_BIN_BYTES.len()) / 1024) as u32;
+    let estimated_kb = (payload::installed_size() / 1024) as u32;
 
     write_reg_sz(uninst_key.0, "DisplayName", "repkg-gui")?;
     write_reg_sz(uninst_key.0, "DisplayVersion", APP_VERSION)?;
@@ -508,24 +498,13 @@ where
         .map_err(|e| format!("创建安装目录失败 ({install_dir}): {e}"))?;
 
     emit_progress(30, "installing");
-    let main_exe = dir_path.join("repkg-gui.exe");
-    write_binary_file(&main_exe, MAIN_EXE_BYTES)?;
-
-    emit_progress(55, "installing");
-    let bin_exe = dir_path.join("bin").join("RePKG.exe");
-    write_binary_file(&bin_exe, REPKG_BIN_BYTES)?;
-
-    emit_progress(72, "installing");
-    let uninstall_exe = dir_path.join("uninstall.exe");
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("无法获取当前安装程序路径: {e}"))?;
-    let same_path = current_exe
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&uninstall_exe.to_string_lossy());
-    if !same_path {
-        fs::copy(&current_exe, &uninstall_exe)
-            .map_err(|e| format!("写入卸载程序失败 ({}): {e}", uninstall_exe.display()))?;
-    }
+    payload::install(dir_path, &current_exe)?;
+    let main_exe = dir_path.join("repkg-gui.exe");
+
+    emit_progress(72, "installing");
+    remove_component(dir_path, "bin", "RePKG.exe")?;
 
     emit_progress(84, "installing");
     if create_shortcuts {
@@ -639,6 +618,22 @@ fn has_hklm_write_access() -> bool {
     }
 }
 
+fn remove_component(install_dir: &Path, name: &str, filename: &str) -> Result<(), String> {
+    let directory = install_dir.join(name);
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if payload::is_regular_dir(&metadata) => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("无法读取组件目录 {}: {error}", directory.display())),
+    }
+    remove_file_if_exists(&directory.join(filename))?;
+    match fs::remove_dir(&directory) {
+        Ok(()) => Ok(()),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty) => Ok(()),
+        Err(error) => Err(format!("无法删除组件目录 {}: {error}", directory.display())),
+    }
+}
+
 fn remove_file_if_exists(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -730,12 +725,16 @@ fn run_uninstall_cli(args: &[String]) {
 
     if !install_dir.is_empty() {
         let dir_path = Path::new(&install_dir);
-        for file in [dir_path.join("repkg-gui.exe"), dir_path.join("bin").join("RePKG.exe")] {
-            if let Err(err) = remove_file_if_exists(&file) {
+        for file in ["repkg-gui.exe", "LICENSE", "THIRD-PARTY-NOTICES.txt"] {
+            if let Err(err) = remove_file_if_exists(&dir_path.join(file)) {
                 warnings.push(err);
             }
         }
-        let _ = fs::remove_dir(dir_path.join("bin"));
+        for (directory, file) in [("lib", "repkg_core.dll"), ("bin", "RePKG.exe")] {
+            if let Err(err) = remove_component(dir_path, directory, file) {
+                warnings.push(err);
+            }
+        }
     }
 
     if warnings.is_empty() {
@@ -750,16 +749,20 @@ fn run_uninstall_cli(args: &[String]) {
 
     if !install_dir.is_empty() {
         let dir_path = Path::new(&install_dir);
-        let uninst_exe = dir_path.join("uninstall.exe");
-        let cmd_script = format!(
-            "ping 127.0.0.1 -n 2 > nul & del /f /q \"{}\" & rmdir \"{}\"",
-            uninst_exe.display(),
-            dir_path.display()
-        );
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", &cmd_script]).creation_flags(CREATE_NO_WINDOW);
-        let _ = cmd.spawn();
+        let _ = uninstall_cleanup_command(dir_path).spawn();
     }
+}
+
+fn uninstall_cleanup_command(directory: &Path) -> Command {
+    // Delayed expansion inserts paths after cmd parses the command separators.
+    let mut command = Command::new("cmd.exe");
+    command
+        .args(["/D", "/V:ON", "/C"])
+        .raw_arg(r#"ping 127.0.0.1 -n 2 > nul & del /f /q "!REPKG_UNINSTALL_EXE!" & rmdir "!REPKG_UNINSTALL_DIR!""#)
+        .env("REPKG_UNINSTALL_EXE", directory.join("uninstall.exe"))
+        .env("REPKG_UNINSTALL_DIR", directory)
+        .creation_flags(CREATE_NO_WINDOW);
+    command
 }
 
 #[tauri::command]
@@ -948,4 +951,36 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running repkg-gui installer");
+}
+
+#[cfg(test)]
+mod component_tests {
+    use super::*;
+
+    #[test]
+    fn self_removal_handles_spaces_and_shell_metacharacters_in_install_path() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("test & ! % directory");
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("uninstall.exe"), b"fixture").unwrap();
+        assert!(uninstall_cleanup_command(&directory).status().unwrap().success());
+        assert!(!directory.exists());
+    }
+
+    #[test]
+    fn component_cleanup_removes_only_known_files_and_empty_directories() {
+        let root = tempfile::tempdir().unwrap();
+        for (directory, file) in [("lib", "repkg_core.dll"), ("bin", "RePKG.exe")] {
+            let folder = root.path().join(directory);
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join(file), b"component").unwrap();
+            fs::write(folder.join("keep.txt"), b"user file").unwrap();
+            remove_component(root.path(), directory, file).unwrap();
+            assert!(!folder.join(file).exists());
+            assert_eq!(fs::read(folder.join("keep.txt")).unwrap(), b"user file");
+            fs::remove_file(folder.join("keep.txt")).unwrap();
+            remove_component(root.path(), directory, file).unwrap();
+            assert!(!folder.exists());
+        }
+    }
 }
