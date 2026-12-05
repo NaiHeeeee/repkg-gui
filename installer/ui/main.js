@@ -87,7 +87,7 @@ const i18n = {
 
 const state = {
   lang: 'zh',
-  version: '0.9.2',
+  version: '1.0.0',
   existingVersion: null,
   installScope: 'currentUser',
   currentUserDir: '',
