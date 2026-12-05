@@ -1,18 +1,18 @@
 <template>
-  <div class="p-4 settings-glass rounded-lg" :inert="!hydrated">
-    <div class="flex items-center justify-between mb-3">
-      <span class="font-medium">{{ t('background.title') }}</span>
+  <div class="flex min-h-[3.5rem] flex-col justify-center px-4 py-3.5 settings-glass rounded-lg" :inert="!hydrated">
+    <div class="flex items-center justify-between gap-4">
+      <span class="text-sm font-medium leading-5">{{ t('background.title') }}</span>
       <label class="toggle-switch">
         <input id="custom-bg-toggle" type="checkbox" v-model="enabled" :disabled="!hydrated" :aria-label="t('background.title')" @change="persistPreference({ enabled })">
         <span class="toggle-slider"></span>
       </label>
     </div>
-    <div v-show="enabled" id="custom-bg-controls" class="space-y-3">
+    <div v-show="enabled" id="custom-bg-controls" class="mt-3 space-y-3 border-t border-[var(--border-subtle)] pt-3">
       <div>
-        <label for="bg-url-input" class="block text-sm font-medium mb-2">{{ t('background.network_url') }}</label>
-        <div class="flex gap-2">
+        <label for="bg-url-input" class="mb-2 block text-sm font-medium leading-5">{{ t('background.network_url') }}</label>
+        <div class="flex flex-wrap items-center gap-2">
           <input id="bg-url-input" v-model="urlInput" type="text"
-            class="min-w-0 flex-1 p-2 rounded-md glass-effect border border-[var(--border-color)] text-sm"
+            class="min-w-0 flex-[1_1_9rem] rounded-md glass-effect border border-[var(--border-color)]"
             :placeholder="t('background.enter_url')" @input="schedulePreview" @focus="previewInput"
             @blur="endPreview" @keydown.enter.prevent="applyUrl">
           <button id="apply-bg-url" type="button" class="glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] rounded-md"
@@ -23,18 +23,18 @@
       </div>
 
       <div>
-        <label class="block text-sm font-medium mb-2">{{ t('background.local_file') }}</label>
-        <div class="flex gap-2">
+        <label class="mb-2 block text-sm font-medium leading-5">{{ t('background.local_file') }}</label>
+        <div class="flex flex-wrap items-center gap-2">
           <input id="bg-file-input" ref="fileInput" type="file" class="hidden" :accept="acceptedExtensions" @change="selectBrowserFile">
           <button id="select-bg-file" type="button"
             class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
             @click="chooseLocalFile">{{ t('background.browse') }}</button>
-          <div id="selected-file-info" class="min-w-0 flex-1 text-sm text-[var(--text-secondary)] flex items-center">
+          <div id="selected-file-info" class="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-secondary)] leading-relaxed">
             <template v-if="pending">
               <span class="truncate" :title="pending.name">{{ pending.name }}</span>
-              <span v-if="pending.size !== null" class="ml-2 shrink-0">({{ (pending.size / (1024 * 1024)).toFixed(1) }} MB)</span>
-              <span v-if="(pending.size ?? 0) > 200 * 1024 * 1024" class="text-[var(--warning-text)] ml-2" :title="t('background.large_file_warning')">⚠</span>
-              <button id="apply-local-bg" type="button" class="background-apply-button ml-2 shrink-0 glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] rounded-md"
+              <span v-if="pending.size !== null" class="shrink-0">({{ (pending.size / (1024 * 1024)).toFixed(1) }} MB)</span>
+              <span v-if="(pending.size ?? 0) > 200 * 1024 * 1024" class="text-[var(--warning-text)]" :title="t('background.large_file_warning')">⚠</span>
+              <button id="apply-local-bg" type="button" class="background-apply-button shrink-0 glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] rounded-md"
                 :disabled="applying" :aria-busy="applying" @click="applyLocal">
                 <span class="background-apply-idle">{{ t('background.apply') }}</span>
                 <span class="background-apply-progress">
@@ -44,18 +44,18 @@
               </button>
             </template>
             <span v-else-if="restored" class="flex flex-col">
-              <span>{{ t('background.previous_file', { name: restored.name }) }}</span>
+              <span class="wrap-anywhere">{{ t('background.previous_file', { name: restored.name }) }}</span>
               <span v-if="restored.key" class="text-xs">{{ t(restored.key) }}</span>
             </span>
             <span v-else>{{ t('background.no_file_selected') }}</span>
           </div>
         </div>
-        <p class="text-xs text-[var(--text-secondary)] mt-1">{{ t('background.supported_formats') }}</p>
+        <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('background.supported_formats') }}</p>
       </div>
 
       <Transition name="background-preview">
         <div v-if="preview" id="bg-preview-container">
-          <label class="block text-sm font-medium mb-2">{{ t('background.preview') }}</label>
+          <label class="mb-2 block text-sm font-medium leading-5">{{ t('background.preview') }}</label>
           <div class="relative aspect-video glass-effect rounded-md overflow-hidden">
             <img v-if="preview.type === 'image'" id="bg-image-preview" :src="preview.url" alt="" class="w-full h-full object-cover">
             <video v-else id="bg-video-preview" :src="preview.url" class="w-full h-full object-cover" muted loop autoplay playsinline />
@@ -64,12 +64,12 @@
       </Transition>
 
       <div>
-        <label for="bg-opacity" class="block text-sm font-medium mb-2">{{ t('background.opacity') }}</label>
+        <label for="bg-opacity" class="mb-2 block text-sm font-medium leading-5">{{ t('background.opacity') }}</label>
         <input id="bg-opacity" v-model.number="opacity" type="range" min="0" max="1" step="0.01" class="w-full" :disabled="!hydrated" @input="persistPreference({ opacity })">
-        <span id="opacity-value" class="text-xs text-[var(--text-secondary)]">{{ t('background.opacity_value', { value: Math.round(opacity * 100) }) }}</span>
+        <span id="opacity-value" class="mt-0.5 block text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('background.opacity_value', { value: Math.round(opacity * 100) }) }}</span>
       </div>
-      <div class="flex items-center justify-between mt-4">
-        <p class="font-medium">{{ t('settings.glass_effect') }}</p>
+      <div class="flex items-center justify-between gap-4">
+        <p class="text-sm font-medium leading-5">{{ t('settings.glass_effect') }}</p>
         <label class="toggle-switch">
           <input id="glass-effect-toggle" type="checkbox" :checked="settings['glass-effect']" :aria-label="t('settings.glass_effect')"
             @change="saveSetting('glass-effect', ($event.target as HTMLInputElement).checked)">

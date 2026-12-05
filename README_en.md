@@ -23,6 +23,12 @@ If you already have `.pkg` files on disk, switch to **Manual extraction**, drop 
 - **Fine-grained extraction options**: Toggle **Extract images and videos only**, **Keep `.tex` files**, **Remove subfolders from output**, **Create a folder for each wallpaper**, **Overwrite files with the same name**, and automatic folder reveal after extraction or import.
 - **Adaptive appearance & localization**: Includes warm light, dark, and system-following themes; detects your system language automatically with support for English, 简体中文, 繁體中文, and 日本語; plus optional custom image/video backgrounds, opacity slider, frosted glass effect, and built-in update checks.
 
+## Settings & data location
+
+- **Settings file**: `%APPDATA%\repkg-gui\settings.json` (`C:\Users\<Username>\AppData\Roaming\repkg-gui\settings.json`)
+- **Local custom backgrounds**: `%APPDATA%\repkg-gui\backgrounds\`
+- **Migration & reset**: A legacy `settings.json` next to `repkg-gui.exe` is migrated automatically on first launch; you can also use **Import legacy settings** or **Restore default settings** at the top of the **Settings** page.
+
 <details>
 <summary>Run from source</summary>
 

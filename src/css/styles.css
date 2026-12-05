@@ -8,6 +8,13 @@ body {
 /* 主题颜色变量 */
 :root {
   color-scheme: light;
+  --sidebar-width: 5rem;
+  --titlebar-height: 2rem;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-interaction: 180ms;
+  --motion-panel: 220ms;
+  --default-transition-duration: var(--motion-interaction);
+  --default-transition-timing-function: var(--motion-ease);
   --font-mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
   --bg-primary: #f5f3ec;
   --bg-secondary: #fcfbf7;
@@ -35,7 +42,16 @@ body {
   --purple-button-border: #d5c7e3;
   --toggle-track: #8c867a;
   --toggle-thumb: #fcfbf7;
-  --glass-bg: color-mix(in srgb, var(--bg-secondary) 84%, transparent);
+  --glass-bg: color-mix(in srgb, var(--bg-secondary) 58%, transparent);
+  --glass-control-bg: color-mix(in srgb, var(--bg-secondary) 68%, transparent);
+  --glass-elevated-bg: color-mix(in srgb, var(--bg-secondary) 68%, transparent);
+  --glass-chrome-bg: color-mix(in srgb, var(--bg-primary) 48%, transparent);
+  --glass-border: rgb(255 248 232 / 0.76);
+  --glass-highlight: rgb(255 255 255 / 0.65);
+  --glass-shadow: 0 3px 12px rgb(52 39 24 / 0.08);
+  --glass-elevated-shadow: 0 9px 26px rgb(52 39 24 / 0.15);
+  --glass-secondary-text: #403a32;
+  --glass-chrome-text: #26221d;
   --plain-glass-bg: var(--bg-secondary);
   --accent-wash: color-mix(in srgb, var(--accent-color) 18%, transparent);
   --backdrop-bg: rgb(25 24 23 / 34%);
@@ -70,7 +86,16 @@ html.dark {
   --purple-button-border: #4a3d57;
   --toggle-track: #706c63;
   --toggle-thumb: #ece9e2;
-  --glass-bg: color-mix(in srgb, var(--bg-secondary) 82%, transparent);
+  --glass-bg: color-mix(in srgb, var(--bg-secondary) 52%, transparent);
+  --glass-control-bg: color-mix(in srgb, var(--bg-tertiary) 58%, transparent);
+  --glass-elevated-bg: color-mix(in srgb, var(--bg-secondary) 64%, transparent);
+  --glass-chrome-bg: color-mix(in srgb, var(--bg-primary) 44%, transparent);
+  --glass-border: rgb(224 233 255 / 0.16);
+  --glass-highlight: rgb(255 255 255 / 0.11);
+  --glass-shadow: 0 4px 16px rgb(10 8 7 / 0.22);
+  --glass-elevated-shadow: 0 10px 32px rgb(7 6 5 / 0.38);
+  --glass-secondary-text: #e1d9cc;
+  --glass-chrome-text: #fff9ef;
   --plain-glass-bg: var(--bg-secondary);
   --accent-wash: color-mix(in srgb, var(--accent-color) 22%, transparent);
   --backdrop-bg: rgb(10 9 8 / 68%);
@@ -88,11 +113,26 @@ html.dark {
 }
 
 #titlebar {
-  box-shadow: inset 0 -1px 0 var(--border-subtle);
+  height: var(--titlebar-height);
+  background: transparent;
+}
+
+#titlebar > :first-child {
+  width: var(--sidebar-width);
+}
+
+#titlebar button:not(:hover) {
+  color: var(--text-primary);
 }
 
 .app-layout > aside {
+  padding-top: calc(var(--titlebar-height) + 1rem);
   box-shadow: inset -1px 0 0 var(--border-subtle);
+}
+
+.app-layout > main {
+  min-height: 0;
+  margin-top: var(--titlebar-height);
 }
 
 /* 自定义滚动条 */
@@ -147,11 +187,10 @@ html.dark {
 
 /* 鼠标移入菜单项时文字变蓝 */
 #wallpaper-context-menu .px-4.py-2:hover span {
-  color: var(--accent-fg);
+  color: var(--glass-hover-text, var(--accent-fg));
 }
 
 .app-layout {
-  --sidebar-width: 5rem;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
 }
@@ -161,35 +200,49 @@ html.dark {
   scrollbar-gutter: stable both-edges;
 }
 
-/* 页面切换过渡效果 */
+/* 页面只做位移，避免透明度过渡阻断子元素采样壁纸。 */
 .page {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  opacity: 0;
   visibility: hidden;
-  transition: opacity 0.3s ease-in-out, visibility 0.3s ease-in-out;
+  pointer-events: none;
+  translate: 0 8px;
   overflow-y: auto;
   height: 100%;
 }
 
 .page.active {
-  opacity: 1;
   visibility: visible;
+  pointer-events: auto;
+  translate: none;
+  transition: translate var(--motion-panel) var(--motion-ease);
+}
+
+.page-heading > span {
+  translate: 0 -0.035em;
+}
+
+.page-heading:lang(zh) > span,
+.page-heading:lang(ja) > span {
+  translate: 0 -0.065em;
 }
 
 /* 壁纸详情弹窗 */
 #details-drawer {
-  width: min(28rem, max(18rem, var(--details-side-width)), calc(100% - 2rem));
+  --details-ease: ease-in-out;
+  display: none;
+  width: min(28rem, max(18rem, var(--details-side-width, 18rem)), calc(100% - 2rem));
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--border-color);
   opacity: 0;
-  visibility: hidden;
   transform: translateX(var(--details-slide-x, 0));
-  transition: opacity 160ms ease-in, transform 160ms ease-in, visibility 160ms;
+  transition:
+    transform var(--motion-panel) var(--details-ease),
+    opacity var(--motion-panel) var(--details-ease),
+    display var(--motion-panel) var(--details-ease) allow-discrete;
 }
 
 #details-contentrating[hidden] {
@@ -197,10 +250,16 @@ html.dark {
 }
 
 #details-drawer.open {
+  display: block;
   opacity: 1;
-  visibility: visible;
   transform: translateX(0);
-  transition: opacity 220ms ease-out, transform 220ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+@starting-style {
+  #details-drawer.open {
+    opacity: 0;
+    transform: translateX(var(--details-slide-x, 0));
+  }
 }
 
 #details-backdrop {
@@ -215,7 +274,6 @@ html.dark {
   border: 1px solid var(--border-color);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
-  transition: background-color 150ms ease, border-color 150ms ease;
 }
 
 #copy-workshop-id:not(:disabled):hover {
@@ -244,14 +302,6 @@ html.dark {
   color: var(--danger-text);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #details-drawer,
-  #details-drawer.open,
-  #copy-workshop-id {
-    transition: none;
-  }
-}
-
 /* 自定义开关样式 */
 .toggle-switch {
   position: relative;
@@ -274,7 +324,7 @@ html.dark {
   right: 0;
   bottom: 0;
   background-color: var(--toggle-track);
-  transition: .4s;
+  transition: background-color var(--motion-panel) var(--motion-ease);
   border-radius: 24px;
 }
 
@@ -286,7 +336,9 @@ html.dark {
   left: 3px;
   bottom: 3px;
   background-color: var(--toggle-thumb);
-  transition: .4s;
+  transition:
+    transform var(--motion-panel) cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color var(--motion-panel) var(--motion-ease);
   border-radius: 50%;
 }
 
@@ -316,7 +368,7 @@ input:checked+.toggle-slider:before {
 /* 排序箭头样式 */
 .sort-arrow {
   /* 使用透明度而不是 display: none 来防止布局变化 */
-  transition: opacity 0.2s ease-in-out;
+  transition: opacity var(--motion-interaction) var(--motion-ease);
 }
 
 .sort-arrow:not(.opacity-0) {
@@ -327,7 +379,6 @@ input:checked+.toggle-slider:before {
 .btn-green,
 .btn-purple {
   font-weight: 600;
-  transition: background-color 0.2s ease-in-out;
 }
 
 .btn-blue {
@@ -428,49 +479,104 @@ input:checked+.toggle-slider:before {
   }
 }
 
-/* 毛玻璃效果样式 */
+/* 毛玻璃层级 */
 .glass-effect,
 .settings-glass {
-  background-color: var(--glass-bg);
-  border: 1px solid var(--border-color);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.settings-glass,
-html:not(.glass-disabled) :is(input[type="text"], input[type="url"], textarea).glass-effect {
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
-}
-
-html.glass-disabled :is(.glass-effect, .settings-glass) {
   background-color: var(--plain-glass-bg);
-  backdrop-filter: none;
+  border: 1px solid var(--border-color);
+}
+
+:where(html:not(.glass-disabled)) :is(.glass-effect, .settings-glass) {
+  --glass-edge-highlight: var(--glass-highlight);
+  background-color: var(--glass-bg);
+  border-color: var(--glass-border);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow: inset 0 1px 0 var(--glass-edge-highlight), var(--glass-shadow);
+}
+
+:where(html:not(.glass-disabled)) :where(.settings-glass, #app > dialog) :is(.glass-effect, .settings-glass) {
+  --glass-edge-highlight: color-mix(in srgb, var(--glass-highlight) 60%, transparent);
+  background-color: var(--glass-control-bg);
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 1px 0 var(--glass-edge-highlight);
+}
+
+#content-rating-dropdown,
+#app > dialog {
+  background-color: var(--plain-glass-bg);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+:where(html:not(.glass-disabled)) :is(#details-drawer, #content-rating-dropdown, #wallpaper-context-menu, #app > dialog) {
+  --text-secondary: var(--glass-secondary-text);
+  background-color: var(--glass-elevated-bg);
+  border-color: var(--glass-border);
+  -webkit-backdrop-filter: blur(22px) saturate(1.55);
+  backdrop-filter: blur(22px) saturate(1.55);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-elevated-shadow);
+}
+
+:where(html.glass-disabled) :is(.glass-effect, .settings-glass),
+:where(html.glass-disabled) :is(#details-drawer, #content-rating-dropdown, #wallpaper-context-menu, #app > dialog) {
+  background-color: var(--plain-glass-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+:where(html:not(.glass-disabled)) {
+  --glass-hover-surface: color-mix(in srgb, var(--bg-tertiary) 94%, transparent);
+  --glass-hover-text: color-mix(in srgb, var(--accent-fg) 88%, var(--text-primary));
+}
+
+:where(html:not(.glass-disabled)) button.glass-effect:not([aria-pressed="true"]):hover {
+  background-color: var(--glass-hover-surface);
+}
+
+:where(html:not(.glass-disabled)) :is(#content-rating-dropdown label, #wallpaper-context-menu [role="menuitem"]):hover {
+  background-color: var(--glass-hover-surface);
+}
+
+#settings .toggle-switch {
+  flex-shrink: 0;
+}
+
+#settings :where(button, input[type="text"], input[type="url"]) {
+  height: 2.25rem;
+  padding: 0 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+#settings :where(button:not(.theme-btn), input[type="text"], input[type="url"]) {
+  border-radius: 0.375rem;
 }
 
 #settings button {
-  min-width: 4.5rem;
-  min-height: 2.5rem;
-  padding: 0.25rem 0.75rem;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
   white-space: nowrap;
 }
 
 #settings .theme-btn {
   min-width: 0;
-  white-space: normal;
+  height: 2rem;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  font-size: 0.75rem;
+  line-height: 1rem;
 }
 
 #settings .workshop-remove-btn {
-  min-width: 2.5rem;
-  padding: 0.25rem;
+  width: 2.25rem;
+  padding: 0;
 }
 
 #settings .workshop-remove-btn:hover {
   color: var(--danger-text);
-  background-color: var(--bg-tertiary);
+  background-color: var(--glass-hover-surface, var(--bg-tertiary));
 }
 
 /* 搜索图标不受毛玻璃效果影响 */
@@ -488,7 +594,16 @@ html.glass-disabled :is(.glass-effect, .settings-glass) {
   padding: 0.5rem 0;
   border-radius: 0.375rem;
   color: var(--text-primary);
-  transition: color 0.2s ease-in-out, background-color 0.2s ease-in-out;
+  transition: color var(--motion-interaction) var(--motion-ease), background-color var(--motion-interaction) var(--motion-ease);
+}
+
+.nav-link svg,
+#dropzone > svg {
+  transition:
+    color var(--motion-interaction) var(--motion-ease),
+    scale var(--motion-interaction) var(--motion-ease),
+    rotate var(--motion-interaction) var(--motion-ease),
+    translate var(--motion-interaction) var(--motion-ease);
 }
 
 .nav-link:focus-visible {
@@ -529,11 +644,6 @@ html.glass-disabled :is(.glass-effect, .settings-glass) {
     cursor: pointer;
 }
 
-#content-rating-dropdown {
-    background-color: var(--plain-glass-bg);
-    border: 1px solid var(--border-color);
-}
-
 .content-rating-checkbox,
 #content-rating-dropdown label {
     cursor: pointer;
@@ -557,9 +667,8 @@ html.glass-disabled :is(.glass-effect, .settings-glass) {
 .theme-btn:hover:not([aria-pressed="true"]),
 #dropzone:hover,
 #dropzone.is-drag-over {
-    color: var(--accent-fg) !important;
-    background-color: var(--bg-tertiary) !important;
-    transition: color 0.2s ease-in-out, background-color 0.2s ease-in-out;
+    color: var(--glass-hover-text, var(--accent-fg)) !important;
+    background-color: var(--glass-hover-surface, var(--bg-tertiary)) !important;
 }
 
 #refresh-wallpapers:hover svg,
@@ -570,7 +679,14 @@ html.glass-disabled :is(.glass-effect, .settings-glass) {
 #dropzone:hover p,
 #dropzone.is-drag-over p {
     color: var(--accent-fg) !important;
-    transition: color 0.2s ease-in-out;
+}
+
+#dropzone {
+    transition:
+      color var(--motion-interaction) var(--motion-ease),
+      background-color var(--motion-interaction) var(--motion-ease),
+      border-color var(--motion-interaction) var(--motion-ease),
+      box-shadow var(--motion-interaction) var(--motion-ease);
 }
 
 #dropzone:hover,
@@ -586,13 +702,12 @@ html.glass-disabled :is(.glass-effect, .settings-glass) {
 /* 背景预览容器动效 */
 .background-preview-enter-active,
 .background-preview-leave-active {
-  transition: opacity 0.2s ease-out, transform 0.2s ease-out;
+  transition: transform var(--motion-interaction) var(--motion-ease);
 }
 
 .background-preview-enter-from,
 .background-preview-leave-to {
-  opacity: 0;
-  transform: translateY(-8px);
+  transform: translateY(-6px);
 }
 
 /* 修复不可点击区域的鼠标样式 */
@@ -600,16 +715,13 @@ p, span, div, h1, h2, h3, h4, h5, h6, li, dt, dd, th, td {
     cursor: default;
 }
 
-#app-notification, #import-conflict {
+#app-notification, #import-conflict, #reset-settings-dialog {
   width: min(28rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);
   margin: auto;
-  border: 1px solid var(--border-color);
-  background-color: var(--bg-secondary);
-  color: var(--text-primary);
 }
 
-#app-notification::backdrop, #import-conflict::backdrop {
+#app-notification::backdrop, #import-conflict::backdrop, #reset-settings-dialog::backdrop {
   background-color: var(--backdrop-bg);
 }
 
@@ -656,24 +768,38 @@ body:has(> #custom-background) {
     isolation: isolate;
 }
 
-body:has(> #custom-background) :is(#titlebar, aside) {
-    background-color: transparent;
-    box-shadow: none;
+html:not(.glass-disabled) body:has(> #custom-background) .app-layout > aside {
+    --text-primary: var(--glass-chrome-text);
+    --text-secondary: var(--glass-chrome-text);
+    color: var(--glass-chrome-text);
+    background-color: var(--glass-chrome-bg);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+    backdrop-filter: blur(18px) saturate(1.5);
+    box-shadow: inset -1px 0 0 var(--glass-border);
 }
 
-:is(input[type="text"], input[type="url"], textarea).glass-effect {
-    transition: background-color 0.2s ease-in-out, border-color 0.2s ease-in-out;
+html:not(.glass-disabled) body:has(> #custom-background) :is(.glass-effect, .settings-glass) {
+    --text-secondary: var(--glass-secondary-text);
+    --text-muted: var(--glass-secondary-text);
 }
 
-:is(input[type="text"], input[type="url"], textarea).glass-effect:hover {
-    background-color: var(--bg-tertiary);
+:is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect {
+    transition: background-color var(--motion-interaction) var(--motion-ease), border-color var(--motion-interaction) var(--motion-ease);
+}
+
+:is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect:hover {
+    background-color: var(--glass-hover-surface, var(--bg-tertiary));
     border-color: var(--accent-fg);
 }
 
-:is(input[type="text"], input[type="url"], textarea).glass-effect:focus {
+:is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect:focus {
     outline: none;
     border-color: var(--accent-fg);
     box-shadow: 0 0 0 2px var(--accent-wash);
+}
+
+:where(html:not(.glass-disabled)) :is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect:focus {
+    box-shadow: inset 0 1px 0 var(--glass-edge-highlight), 0 0 0 2px var(--accent-wash);
 }
 
 .toggle-switch input:focus-visible + .toggle-slider {
@@ -681,29 +807,122 @@ body:has(> #custom-background) :is(#titlebar, aside) {
     outline-offset: 2px;
 }
 
-/* 壁纸卡片悬停效果 */
+/* 交互控件与壁纸卡片 */
+button,
+.btn-blue,
+.btn-green,
+.btn-purple {
+  transition-property: color, background-color, border-color, box-shadow, scale, translate;
+  transition-duration: var(--motion-interaction);
+  transition-timing-function: var(--motion-ease);
+}
+
 .wallpaper-card {
-    position: relative;
-    transition: transform 0.3s ease-in-out;
+  position: relative;
+  border-radius: 0.5rem;
 }
 
 .wallpaper-card::before {
-    content: '';
-    position: absolute;
-    top: -2px;
-    left: -2px;
-    right: -2px;
-    bottom: -2px;
-    border: 2px solid transparent;
-    border-radius: 12px;
-    transition: border-color 0.3s ease-in-out, transform 0.3s;
-    pointer-events: none;
-    z-index: 1;
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  transition: border-color var(--motion-interaction) var(--motion-ease);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.wallpaper-card:hover {
+  box-shadow: 0 9px 22px color-mix(in srgb, var(--backdrop-bg) 55%, transparent);
 }
 
 .wallpaper-card:hover::before {
-    border-color: var(--accent-fg);
-    transform: scale(1.05);
+  border-color: var(--accent-fg);
+}
+
+.wallpaper-card > div > :is(img, video) {
+  transition: scale var(--motion-panel) var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button:not(:disabled):active,
+  .nav-link:active svg {
+    scale: 0.97;
+  }
+
+  .nav-link:hover:not(:active) svg {
+    scale: 1.08;
+  }
+
+  .nav-link[data-page="settings"]:hover svg {
+    rotate: 30deg;
+  }
+
+  .wallpaper-card:hover {
+    translate: 0 -3px;
+  }
+
+  .wallpaper-card:active:not(:disabled) {
+    translate: 0 -1px;
+  }
+
+  .app-layout main[inert] .wallpaper-card {
+    scale: none;
+    translate: none;
+    transition-property: color, background-color, border-color, box-shadow;
+  }
+
+  .wallpaper-card:hover > div > :is(img, video) {
+    scale: 1.03;
+  }
+
+  #dropzone:is(:hover, .is-drag-over) > svg {
+    translate: 0 -3px;
+  }
+
+  :is(#content-rating-dropdown, #wallpaper-context-menu, #language-options, #update-banner, dialog[open]) {
+    animation: surface-enter var(--motion-panel) var(--motion-ease);
+  }
+
+  #content-rating-dropdown,
+  #language-options {
+    transform-origin: top right;
+  }
+
+  #wallpaper-context-menu {
+    transform-origin: top left;
+  }
+
+  #file-list > * {
+    animation: surface-enter var(--motion-interaction) var(--motion-ease);
+  }
+
+  dialog[open]::backdrop {
+    animation: fade-enter var(--motion-interaction) var(--motion-ease);
+  }
+}
+
+@keyframes surface-enter {
+  from {
+    translate: 0 4px;
+    scale: 0.98;
+  }
+}
+
+@keyframes fade-enter {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  dialog::backdrop {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 #settings .theme-btn[aria-pressed="true"] {

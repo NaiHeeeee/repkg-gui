@@ -1,10 +1,10 @@
 <template>
   <header id="titlebar"
-      class="h-8 bg-[var(--bg-secondary)] flex items-center justify-between px-2 drag-region fixed top-0 left-0 right-0 z-50">
-      <div class="flex items-center space-x-2">
+      class="flex items-center justify-between drag-region fixed top-0 left-0 right-0 z-50">
+      <div class="flex items-center justify-center">
           <span class="text-xs font-medium">RePKG-GUI</span>
       </div>
-      <div class="flex items-center space-x-1 no-drag">
+      <div class="mr-2 flex items-center space-x-1 no-drag">
           <button id="minimize-btn" @click="windowAction('minimize')" :title="t('window.minimize')" :aria-label="t('window.minimize')"
               class="w-8 h-6 flex items-center justify-center hover:bg-[var(--bg-tertiary)] rounded text-[var(--text-secondary)] transition-colors">
               <svg class="w-3 h-3" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">

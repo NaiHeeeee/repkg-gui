@@ -1,6 +1,6 @@
 <template>
     <TitleBar />
-    <div class="app-layout h-screen pt-8">
+    <div class="app-layout h-screen">
         <aside :inert="drawerOpen" class="flex flex-col bg-[var(--bg-secondary)] p-4">
             <div class="mb-6 flex justify-center">
                 <img src="./assets/icon.svg" alt="" width="30" height="30" class="shrink-0">
@@ -37,7 +37,7 @@
                 </a>
             </nav>
         </aside>
-        <main class="overflow-y-auto relative" :inert="drawerOpen">
+        <main class="overflow-hidden relative" :inert="drawerOpen">
             <WallpaperLibrary :class="{ active: page === 'home' }" />
             <ManualExtract :class="{ active: page === 'manual' }" />
             <SettingsPage :class="{ active: page === 'settings' }" />

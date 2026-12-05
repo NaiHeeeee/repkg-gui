@@ -1,5 +1,5 @@
 <template>
-  <div id="details-backdrop" :class="{ open: drawerOpen }" class="fixed inset-0 top-8 z-10" aria-hidden="true"
+  <div id="details-backdrop" :class="{ open: drawerOpen }" class="fixed inset-0 top-[var(--titlebar-height)] z-10" aria-hidden="true"
       @click="closeDetails"></div>
   <div id="details-drawer" ref="drawer" :class="{ open: drawerOpen }" :inert="!drawerOpen" class="fixed z-20 rounded-lg shadow-2xl p-5 settings-glass"
       role="dialog" aria-modal="true" aria-labelledby="details-name">
@@ -113,7 +113,7 @@ const ratingText = computed(() => {
   return key ? t(key) : rating;
 });
 
-function positionDrawer() {
+async function positionDrawer() {
   const anchor = detailsAnchor.value;
   const panel = drawer.value;
   if (!drawerOpen.value || !anchor || !panel) return;
@@ -123,31 +123,51 @@ function positionDrawer() {
   }
   const grid = anchor.parentElement;
   if (!grid) return;
+  const cards = Array.from(grid.children);
+  const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+  const index = cards.indexOf(anchor);
+  const openOnLeft = index % columns >= columns - 2;
+  panel.style.setProperty('--details-slide-x', openOnLeft ? '12px' : '-12px');
+
+  // Measure after the library becomes inert so the card's hover offset is gone.
+  await nextTick();
+  if (!drawerOpen.value || detailsAnchor.value !== anchor || drawer.value !== panel) return;
+
   const gap = 16;
   const { clientWidth, clientHeight } = document.documentElement;
   const titlebar = document.getElementById('titlebar');
-  const topLimit = (titlebar?.getBoundingClientRect().bottom ?? 32) + gap;
+  const topLimit = titlebar?.getBoundingClientRect().bottom ?? 0;
   const bottomLimit = clientHeight - gap;
   const rect = anchor.getBoundingClientRect();
-  const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
-  const index = Array.from(grid.children).indexOf(anchor);
-  const openOnLeft = index % columns >= columns - 2;
+  const rows = cards.filter((_, index) => index % columns === 0)
+    .map(card => card.getBoundingClientRect());
+  const anchorRow = Math.floor(index / columns);
+  const close = closeButton.value;
+  const minimumHeight = close ? close.offsetHeight + 2 * close.offsetTop : 0;
+  let top = Math.max(topLimit, Math.min(rect.top, bottomLimit - minimumHeight));
   const sideWidth = openOnLeft ? rect.left - 2 * gap : clientWidth - rect.right - 2 * gap;
 
   panel.style.setProperty('--details-side-width', sideWidth + 'px');
-  panel.style.setProperty('--details-slide-x', openOnLeft ? '12px' : '-12px');
-  panel.style.maxHeight = (bottomLimit - topLimit) + 'px';
-  const { offsetWidth, offsetHeight } = panel;
+  panel.style.height = 'auto';
+  const contentHeight = panel.getBoundingClientRect().height;
+  const lowerRow = rows.slice(anchorRow).find(row => row.bottom >= top + contentHeight);
+  let bottom = Math.min(bottomLimit, (lowerRow ?? rows[rows.length - 1]).bottom);
+
+  if (!lowerRow || lowerRow.bottom > bottomLimit) {
+    const upperBottom = Math.min(bottomLimit, rect.bottom);
+    const upperRow = rows.slice(0, anchorRow + 1).reverse().find(row => row.top <= upperBottom - contentHeight);
+    const upperTop = Math.max(topLimit, (upperRow ?? rows[0]).top);
+    if (upperBottom - upperTop > bottom - top) {
+      top = upperTop;
+      bottom = upperBottom;
+    }
+  }
+
+  panel.style.height = Math.min(bottomLimit - top, Math.max(minimumHeight, bottom - top)) + 'px';
+  const { offsetWidth } = panel;
   const left = openOnLeft ? rect.left - gap - offsetWidth : rect.right + gap;
-  const anchorTop = Math.max(topLimit, rect.top);
-  const anchorBottom = Math.min(bottomLimit, rect.bottom);
-  const spaceBelow = bottomLimit - anchorTop;
-  const spaceAbove = anchorBottom - topLimit;
-  const alignBottom = offsetHeight > spaceBelow && spaceAbove > spaceBelow;
-  panel.style.maxHeight = (alignBottom ? spaceAbove : spaceBelow) + 'px';
   panel.style.left = Math.max(gap, Math.min(left, clientWidth - gap - offsetWidth)) + 'px';
-  panel.style.top = alignBottom ? 'auto' : anchorTop + 'px';
-  panel.style.bottom = alignBottom ? (clientHeight - anchorBottom) + 'px' : 'auto';
+  panel.style.top = top + 'px';
 }
 
 async function copyId() {
@@ -169,11 +189,11 @@ function onEscape(event: KeyboardEvent) {
 
 watch(drawerOpen, async open => {
   copyRequest++;
-  copyStatus.value = undefined;
   if (!open) return;
-  await nextTick();
+  copyStatus.value = undefined;
+  await positionDrawer();
+  if (!drawerOpen.value) return;
   if (drawer.value) drawer.value.scrollTop = 0;
-  positionDrawer();
   closeButton.value?.focus({ preventScroll: true });
 });
 

@@ -19,6 +19,8 @@ export function showDetails({ wallpaper, anchor }: CardSelection) {
 export function closeDetails() {
   if (!drawerOpen.value) return;
   drawerOpen.value = false;
-  void nextTick(() => detailsAnchor.value?.focus({ preventScroll: true }));
+  void nextTick(() => {
+    if (!drawerOpen.value) detailsAnchor.value?.focus({ preventScroll: true });
+  });
 }
 

@@ -802,3 +802,220 @@ test('legacy extraction filters migrate and new modes mirror the legacy flag', a
     await server.close();
   }
 });
+
+
+test('desktop reset replaces all settings after an in-flight preference write', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  const home = 'C:\\Users\\Fixture';
+  const original = {
+    language: 'ja-JP',
+    theme: 'dark',
+    'glass-effect': true,
+    'auto-check-updates': false,
+    'auto-open-extract-folder': true,
+    'auto-open-import-folder': true,
+    'create-folder-per-wallpaper': true,
+    'only-images': true,
+    'use-project-name': true,
+    'extract-filter-mode': 'media',
+    'extract-filter-exts': 'png',
+    'keep-raw-tex': true,
+    'write-tex-json': true,
+    'copy-project-files': true,
+    'no-tex-convert': true,
+    'ignore-dir-structure': true,
+    'overwrite-files': true,
+    'extract-path': 'C:\\custom-extract',
+    'extract-path-manual': 'C:\\custom-manual',
+    'workshop-path': 'D:\\old-library',
+    'workshop-paths': ['D:\\old-library'],
+    'custom-background': { enabled: true, opacity: 0.8, url: 'https://example.com/image.png', type: 'image' },
+  };
+  const disk = { ...original, 'other-version-setting': true };
+  const writes = [];
+  let finishFirst;
+  const firstWrite = new Promise(resolve => { finishFirst = resolve; });
+  let started;
+  const firstStarted = new Promise(resolve => { started = resolve; });
+  globalThis.isTauri = true;
+  globalThis.document = { documentElement: {}, createElement: () => ({}) };
+  globalThis.window = { __TAURI_INTERNALS__: { invoke(command, args) {
+    if (command === 'read_settings_file') return { status: 'ready', value: disk };
+    if (command === 'get_home_dir') return home;
+    if (command === 'write_settings_file') {
+      writes.push(args);
+      if (writes.length === 1) {
+        started();
+        return firstWrite.then(() => Object.assign(disk['custom-background'], args.changes['custom-background']));
+      }
+      Object.assign(disk, args.changes);
+      return;
+    }
+    throw new Error('Unexpected command ' + command);
+  } } };
+  try {
+    const settingsModule = await server.ssrLoadModule('/lib/settings.ts');
+    const { detectLanguage } = await server.ssrLoadModule('/i18n/index.ts');
+    const { initializeSettings, resetSettingsToDefaults, saveBackgroundPreference, settings, backgroundImported, getWorkshopPathRevision } = settingsModule;
+    assert.equal(await initializeSettings(), true);
+    const revision = getWorkshopPathRevision();
+    const previousSave = saveBackgroundPreference({ opacity: 0.7 });
+    await firstStarted;
+    const resetting = resetSettingsToDefaults();
+    finishFirst();
+    assert.equal(await previousSave, true);
+    assert.equal(await resetting, true);
+    const output = home + '\\Desktop\\RePKG-GUI';
+    const expected = {
+      language: detectLanguage(),
+      theme: 'system',
+      'glass-effect': false,
+      'auto-check-updates': true,
+      'auto-open-extract-folder': false,
+      'auto-open-import-folder': false,
+      'create-folder-per-wallpaper': false,
+      'only-images': false,
+      'use-project-name': false,
+      'extract-filter-mode': 'all',
+      'extract-filter-exts': '',
+      'keep-raw-tex': false,
+      'write-tex-json': false,
+      'copy-project-files': false,
+      'no-tex-convert': false,
+      'ignore-dir-structure': false,
+      'overwrite-files': false,
+      'extract-path': output,
+      'extract-path-manual': output,
+      'workshop-path': '',
+      'workshop-paths': [],
+      'custom-background': null,
+    };
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[0].changes, { 'custom-background': { opacity: 0.7 } });
+    assert.deepEqual(writes[1], { changes: expected, revision: undefined, backgroundPreferencesOnly: false });
+    assert.deepEqual({ ...settings }, expected);
+    assert.deepEqual(disk, { ...expected, 'other-version-setting': true });
+    assert.equal(backgroundImported.value, 1);
+    assert.equal(getWorkshopPathRevision(), revision + 1);
+  } finally {
+    finishFirst();
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.isTauri;
+    await server.close();
+  }
+});
+
+test('browser reset writes every default key and restores previous storage after a failed write', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  const storage = new Map([
+    ['repkg-theme', 'dark'],
+    ['repkg-language', 'ja-JP'],
+    ['repkg-glass-effect', 'true'],
+    ['repkg-workshop-paths', JSON.stringify(['D:\\old-library'])],
+    ['repkg-only-images', 'true'],
+    ['repkg-custom-background', JSON.stringify({ enabled: true, type: 'image', url: 'https://example.com/background.png' })],
+    ['unrelated-local-storage', 'keep'],
+  ]);
+  const before = new Map(storage);
+  let failKey = 'repkg-extract-filter-exts';
+  globalThis.isTauri = false;
+  globalThis.document = { documentElement: {}, createElement: () => ({}) };
+  globalThis.window = {};
+  const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: key => storage.get(key) ?? null,
+      setItem(key, value) {
+        if (key === failKey) {
+          failKey = undefined;
+          throw new Error('Browser storage unavailable');
+        }
+        storage.set(key, value);
+      },
+      removeItem: key => storage.delete(key),
+    },
+  });
+  try {
+    const { initializeSettings, resetSettingsToDefaults, settings, backgroundImported } = await server.ssrLoadModule('/lib/settings.ts');
+    const { detectLanguage } = await server.ssrLoadModule('/i18n/index.ts');
+    assert.equal(await initializeSettings(), true);
+    const beforeSettings = { ...settings };
+    assert.equal(await resetSettingsToDefaults(), false);
+    assert.deepEqual(storage, before);
+    assert.deepEqual({ ...settings }, beforeSettings);
+    assert.equal(backgroundImported.value, 0);
+
+    assert.equal(await resetSettingsToDefaults(), true);
+    assert.equal(settings.theme, 'system');
+    assert.equal(settings.language, detectLanguage());
+    assert.equal(settings['glass-effect'], false);
+    assert.equal(settings['extract-filter-mode'], 'all');
+    assert.equal(settings['only-images'], false);
+    assert.equal(settings['extract-path'], 'C:\\RePKG-GUI');
+    assert.equal(settings['extract-path-manual'], 'C:\\RePKG-GUI');
+    assert.equal(settings['workshop-path'], '');
+    assert.deepEqual(settings['workshop-paths'], []);
+    assert.equal(settings['custom-background'], null);
+    assert.equal(backgroundImported.value, 1);
+    for (const [key, value] of Object.entries(settings)) {
+      assert.equal(storage.get('repkg-' + key), typeof value === 'object' ? JSON.stringify(value) : String(value));
+    }
+    assert.equal(storage.get('unrelated-local-storage'), 'keep');
+  } finally {
+    if (localStorageDescriptor) Object.defineProperty(globalThis, 'localStorage', localStorageDescriptor);
+    else delete globalThis.localStorage;
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.isTauri;
+    await server.close();
+  }
+});
+
+
+test('reset prevents a pending Workshop path lookup from restoring old paths', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  const steamapps = 'D:\\old\\steamapps';
+  let finishLookup;
+  const lookup = new Promise(resolve => { finishLookup = resolve; });
+  let startLookup;
+  const lookupStarted = new Promise(resolve => { startLookup = resolve; });
+  const writes = [];
+  globalThis.isTauri = true;
+  globalThis.document = { documentElement: {}, createElement: () => ({}) };
+  globalThis.window = { __TAURI_INTERNALS__: { invoke(command, args) {
+    if (command === 'read_settings_file') return { status: 'ready', value: { 'workshop-paths': [steamapps] } };
+    if (command === 'get_home_dir') return '';
+    if (command === 'check_file_exists') {
+      startLookup();
+      return lookup;
+    }
+    if (command === 'write_settings_file') {
+      writes.push(args.changes);
+      return;
+    }
+    throw new Error('Unexpected command ' + command);
+  } } };
+  try {
+    const { initializeSettings, resetSettingsToDefaults, settings } = await server.ssrLoadModule('/lib/settings.ts');
+    const { saveWorkshopPaths } = await server.ssrLoadModule('/lib/workshop.ts');
+    assert.equal(await initializeSettings(), true);
+    const oldSave = saveWorkshopPaths([steamapps]);
+    await lookupStarted;
+    assert.equal(await resetSettingsToDefaults(), true);
+    finishLookup(true);
+    assert.equal(await oldSave, false);
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0]['workshop-paths'], []);
+    assert.equal(writes[0]['workshop-path'], '');
+    assert.equal(settings['extract-path'], 'C:\\RePKG-GUI');
+    assert.deepEqual(settings['workshop-paths'], []);
+  } finally {
+    finishLookup(false);
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.isTauri;
+    await server.close();
+  }
+});

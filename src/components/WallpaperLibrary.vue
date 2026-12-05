@@ -1,8 +1,8 @@
 <template>
   <div id="home" ref="home" class="page p-8">
       <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
-          <h2 class="text-2xl font-bold">{{ t('extract.local_wallpapers') }}</h2>
-          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2 min-[800px]:flex-nowrap">
+          <h2 class="page-heading h-9 inline-flex items-center text-2xl font-bold leading-none"><span>{{ t('extract.local_wallpapers') }}</span></h2>
+          <div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 min-[800px]:flex-nowrap">
               <button id="refresh-wallpapers" @click="refresh" :disabled="refreshing" :title="t('buttons.reload')" :aria-label="t('buttons.reload')"
                   class="inline-grid size-9 shrink-0 place-items-center glass-effect hover:bg-[var(--bg-tertiary)] rounded-md transition-colors">
                   <svg :class="{ 'refresh-icon-spinning': refreshing }" class="w-4 h-4 text-[var(--text-primary)]" xmlns="http://www.w3.org/2000/svg"

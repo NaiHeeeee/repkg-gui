@@ -110,11 +110,12 @@ export async function discoverWorkshopPaths(candidates: readonly string[] = []):
 
 export async function saveWorkshopPaths(paths: string[]) {
   if (savingWorkshopPaths.value) return false;
-  bumpWorkshopPathRevision();
+  const revision = bumpWorkshopPathRevision();
   savingWorkshopPaths.value = true;
   let saved: boolean;
   try {
     const completed = await Promise.all(paths.map(completeWorkshopPath));
+    if (revision !== getWorkshopPathRevision()) return false;
     saved = await saveSetting('workshop-paths', completed);
   } finally {
     savingWorkshopPaths.value = false;

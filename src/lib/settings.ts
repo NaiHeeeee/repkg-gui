@@ -3,7 +3,7 @@ import { detectLanguage, isLanguage, t } from '../i18n';
 import type { Language } from '../i18n';
 import { call, isDesktop } from './desktop';
 import { notify } from './notifications';
-import { dedupePaths, normalizePath } from './workshop';
+import { dedupePaths, joinPath, normalizePath } from './workshop';
 
 type Theme = 'system' | 'light' | 'dark';
 export const extractFilterModes = ['all', 'media', 'only_exts', 'ignore_exts'] as const;
@@ -455,6 +455,62 @@ export async function saveBackgroundPreference(
   return scheduleDesktopWrite();
 }
 
+export async function defaultExtractPath() {
+  const home = isDesktop() ? await call('get_home_dir').catch(() => '') : '';
+  return home ? joinPath(home, 'Desktop', 'RePKG-GUI') : 'C:\\RePKG-GUI';
+}
+
+function encodeBrowserSetting(value: Settings[keyof Settings]) {
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+export async function resetSettingsToDefaults() {
+  if (loaded === undefined) await initializeSettings();
+  const desktop = isDesktop();
+  const path = await defaultExtractPath();
+  const next: Settings = {
+    ...defaults,
+    language: detectLanguage(),
+    'extract-path': path,
+    'extract-path-manual': path,
+    'workshop-paths': [],
+  };
+
+  if (!desktop) {
+    const previous = new Map<string, string | null>();
+    try {
+      for (const [key, value] of Object.entries(next)) {
+        const storageKey = 'repkg-' + key;
+        const old = localStorage.getItem(storageKey);
+        localStorage.setItem(storageKey, encodeBrowserSetting(value));
+        previous.set(storageKey, old);
+      }
+    } catch (error) {
+      // Restore the keys already written if browser storage fails partway through.
+      try {
+        for (const [key, value] of previous) {
+          if (value === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, value);
+        }
+      } catch {
+        // The original failure is still reported when storage is unavailable.
+      }
+      reportSaveFailure(error);
+      return false;
+    }
+    loaded = true;
+  } else {
+    edits = { ...next };
+    backgroundPatch = {};
+    replacedBackground = true;
+  }
+
+  bumpWorkshopPathRevision();
+  Object.assign(settings, next);
+  backgroundImported.value++;
+  return desktop ? scheduleDesktopWrite() : true;
+}
+
 export async function saveSetting<K extends keyof Settings>(
   key: K, value: Settings[K], kind?: 'automatic'
 ) {
@@ -475,7 +531,7 @@ export async function saveSetting<K extends keyof Settings>(
 
   if (!isDesktop()) {
     try {
-      localStorage.setItem('repkg-' + key, typeof nextValue === 'object' ? JSON.stringify(nextValue) : String(nextValue));
+      localStorage.setItem('repkg-' + key, encodeBrowserSetting(nextValue));
       if (key === 'extract-filter-mode') localStorage.setItem('repkg-only-images', String(settings['only-images']));
       if (key === 'workshop-paths') localStorage.setItem('repkg-workshop-path', settings['workshop-path']);
       loaded = true;

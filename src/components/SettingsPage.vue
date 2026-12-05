@@ -1,18 +1,23 @@
 <template>
   <div id="settings" class="page p-8">
-      <div class="max-w-2xl mx-auto space-y-8">
-          <h2 class="text-2xl font-bold">{{ t('settings.title') }}</h2>
-          <div v-if="isDesktop()">
-              <button type="button" class="glass-effect rounded-md px-3 py-2" @click="legacyFile?.click()">{{ t('buttons.import_settings') }}</button>
-              <input ref="legacyFile" type="file" accept=".json" hidden @change="importSettings">
+      <div class="max-w-2xl mx-auto space-y-7">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="page-heading h-9 inline-flex items-center text-2xl font-bold leading-none"><span>{{ t('settings.title') }}</span></h2>
+              <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
+                  <button v-if="isDesktop()" type="button" class="glass-effect rounded-md" @click="legacyFile?.click()">{{ t('buttons.import_settings') }}</button>
+                  <input v-if="isDesktop()" ref="legacyFile" type="file" accept=".json" hidden @change="importSettings">
+                  <button type="button" class="glass-effect rounded-md disabled:opacity-50" :disabled="resetting" @click="showResetDialog">
+                      {{ t('buttons.reset_settings') }}
+                  </button>
+              </div>
           </div>
           <!-- 外观设置 -->
           <div>
-              <h3 class="text-lg font-semibold mb-4">{{ t('settings.appearance') }}</h3>
-              <div class="space-y-2">
-                  <div class="flex flex-wrap items-center justify-between gap-2 p-4 settings-glass rounded-lg">
-                      <span class="font-medium">{{ t('settings.theme') }}</span>
-                      <div class="ml-auto grid max-w-full grid-cols-3 gap-1 p-1 glass-effect rounded-md">
+              <h3 class="text-base font-semibold mb-3">{{ t('settings.appearance') }}</h3>
+              <div class="space-y-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3.5 settings-glass rounded-lg">
+                      <span class="text-sm font-medium leading-5">{{ t('settings.theme') }}</span>
+                      <div class="ml-auto grid min-w-0 max-w-full grid-cols-[repeat(2,minmax(0,auto))] sm:grid-cols-[repeat(3,minmax(0,auto))] gap-1 p-1 glass-effect rounded-md">
                           <button class="theme-btn rounded" data-theme="system" :aria-pressed="settings.theme === 'system'" @click="saveSetting('theme', 'system')"
                               >{{ t('settings.system') }}</button>
 
@@ -22,14 +27,14 @@
                               >{{ t('settings.dark') }}</button>
                       </div>
                   </div>
-                  <div class="p-4 settings-glass rounded-lg">
+                  <div class="px-4 py-3.5 settings-glass rounded-lg">
                       <div class="flex items-center justify-between">
-                          <span class="font-medium">{{ t('settings.language') }}</span>
+                          <span class="text-sm font-medium leading-5">{{ t('settings.language') }}</span>
                           <button id="language-toggle-btn" :aria-expanded="languageOpen" @click.stop="languageOpen = !languageOpen"
                               class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
                               >{{ languages.find(item => item.code === language)?.name }}</button>
                       </div>
-                      <div v-show="languageOpen" id="language-options" class="mt-3 space-y-2" @click.stop>
+                      <div v-show="languageOpen" id="language-options" class="mt-3 space-y-2.5" @click.stop>
                           <button v-for="item in languages" :key="item.code" type="button"
                               class="language-option w-full glass-effect transition-colors rounded-md text-left flex items-center justify-between"
                               :aria-pressed="item.code === language" :data-lang="item.code" @click="changeLanguage(item.code)">
@@ -44,11 +49,11 @@
 
           <!-- 创意工坊路径设置 -->
           <div>
-              <h3 class="text-lg font-semibold mb-4">{{ t('workshop.title') }}</h3>
-              <div class="space-y-2">
-                  <div class="p-4 settings-glass rounded-lg">
+              <h3 class="text-base font-semibold mb-3">{{ t('workshop.title') }}</h3>
+              <div class="space-y-2.5">
+                  <div class="px-4 py-3.5 settings-glass rounded-lg">
                       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-                          <span class="font-medium">{{ t('workshop.custom_path') }}</span>
+                          <span class="text-sm font-medium leading-5">{{ t('workshop.custom_path') }}</span>
                           <div class="ml-auto flex flex-wrap justify-end gap-2">
                               <button id="add-workshop-path" type="button" @click="addWorkshopRow"
                                   class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
@@ -63,7 +68,7 @@
                       <div class="space-y-2 mb-2">
                           <div v-for="(row, index) in workshopPaths" :key="row.id" class="flex items-center gap-2">
                               <input type="text" :id="index === 0 ? 'workshop-path' : `workshop-path-${index}`" v-model="row.value"
-                                  class="workshop-path-input min-w-0 flex-1 p-2 rounded-md glass-effect border border-[var(--border-color)] text-sm"
+                                  class="workshop-path-input min-w-0 flex-1 rounded-md glass-effect border border-[var(--border-color)]"
                                   :aria-label="t('workshop.custom_path')" :placeholder="t('workshop.placeholder')">
                               <button type="button" @click="browseWorkshop(row.id)"
                                   class="workshop-browse-btn shrink-0 glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
@@ -73,99 +78,105 @@
                                   :aria-label="t('buttons.remove_path')" :title="t('buttons.remove_path')">×</button>
                           </div>
                       </div>
-                      <p class="text-xs text-[var(--text-secondary)] mt-1">{{ t('workshop.hint') }}</p>
+                      <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('workshop.hint') }}</p>
                   </div>
               </div>
           </div>
 
           <!-- 系统设置 -->
           <div>
-              <h3 class="text-lg font-semibold mb-4">{{ t('settings.system_settings') }}</h3>
-              <div class="space-y-2">
-                  <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <p class="font-medium">{{ t('settings.open_after_extract') }}</p>
+              <h3 class="text-base font-semibold mb-3">{{ t('settings.system_settings') }}</h3>
+              <div class="space-y-2.5">
+                  <div class="flex min-h-[3.5rem] items-center justify-between gap-4 px-4 py-3.5 settings-glass rounded-lg">
+                      <p class="text-sm font-medium leading-5">{{ t('settings.open_after_extract') }}</p>
                       <label class="toggle-switch"><input type="checkbox" id="auto-open-extract-folder" :checked="settings['auto-open-extract-folder']" @change="saveSetting('auto-open-extract-folder', ($event.target as HTMLInputElement).checked)"><span
                               class="toggle-slider"></span></label>
                   </div>
-                  <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <p class="font-medium">{{ t('settings.open_after_import') }}</p>
+                  <div class="flex min-h-[3.5rem] items-center justify-between gap-4 px-4 py-3.5 settings-glass rounded-lg">
+                      <p class="text-sm font-medium leading-5">{{ t('settings.open_after_import') }}</p>
                       <label class="toggle-switch"><input type="checkbox" id="auto-open-import-folder" :checked="settings['auto-open-import-folder']" @change="saveSetting('auto-open-import-folder', ($event.target as HTMLInputElement).checked)"><span
                               class="toggle-slider"></span></label>
                   </div>
-                  <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <div>
-                          <p class="font-medium">{{ t('settings.create_folder_per_wallpaper') }}</p>
-                          <p class="text-sm text-[var(--text-secondary)]"
-                              >{{ t('settings.create_folder_per_wallpaper_desc') }}</p>
+                  <div class="min-h-[3.5rem] px-4 py-3.5 settings-glass rounded-lg">
+                      <div class="flex items-center justify-between gap-4">
+                          <div>
+                              <p class="text-sm font-medium leading-5">{{ t('settings.create_folder_per_wallpaper') }}</p>
+                              <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed"
+                                  >{{ t('settings.create_folder_per_wallpaper_desc') }}</p>
+                          </div>
+                          <label class="toggle-switch"><input type="checkbox"
+                                  id="create-folder-per-wallpaper-checkbox" :checked="settings['create-folder-per-wallpaper']" @change="saveSetting('create-folder-per-wallpaper', ($event.target as HTMLInputElement).checked)"><span
+                                  class="toggle-slider"></span></label>
                       </div>
-                      <label class="toggle-switch"><input type="checkbox"
-                              id="create-folder-per-wallpaper-checkbox" :checked="settings['create-folder-per-wallpaper']" @change="saveSetting('create-folder-per-wallpaper', ($event.target as HTMLInputElement).checked)"><span
-                              class="toggle-slider"></span></label>
-                  </div>
-                  <div v-if="settings['create-folder-per-wallpaper']" class="flex items-center justify-between gap-2 p-4 ml-4 settings-glass rounded-lg">
-                      <span id="use-project-name-label" class="font-medium">{{ t('settings.use_project_name') }}</span>
-                      <label class="toggle-switch"><input type="checkbox" aria-labelledby="use-project-name-label"
-                              :checked="settings['use-project-name']" @change="saveSetting('use-project-name', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
+                      <div v-if="settings['create-folder-per-wallpaper']" class="mt-3 flex items-center justify-between gap-4 border-t border-[var(--border-subtle)] pt-3">
+                          <span id="use-project-name-label" class="text-sm font-medium leading-5">{{ t('settings.use_project_name') }}</span>
+                          <label class="toggle-switch"><input type="checkbox" aria-labelledby="use-project-name-label"
+                                  :checked="settings['use-project-name']" @change="saveSetting('use-project-name', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
+                      </div>
                   </div>
               </div>
           </div>
 
           <!-- 解包设置 -->
           <div>
-              <h3 class="text-lg font-semibold mb-4">{{ t('settings.extract_settings') }}</h3>
-              <div class="space-y-2">
-                  <div class="p-4 settings-glass rounded-lg">
-                      <div class="flex flex-wrap items-center justify-between gap-2">
-                          <span id="extract-filter-label" class="font-medium">{{ t('settings.filter_mode') }}</span>
-                          <div role="group" aria-labelledby="extract-filter-label" class="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 glass-effect rounded-md">
+              <h3 class="text-base font-semibold mb-3">{{ t('settings.extract_settings') }}</h3>
+              <div class="space-y-2.5">
+                  <div class="px-4 py-3.5 settings-glass rounded-lg">
+                      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                          <span id="extract-filter-label" class="text-sm font-medium leading-5">{{ t('settings.filter_mode') }}</span>
+                          <div role="group" aria-labelledby="extract-filter-label" class="ml-auto grid min-w-0 max-w-full grid-cols-2 sm:grid-cols-4 gap-1 p-1 glass-effect rounded-md">
                               <button v-for="mode in extractFilterModes" :key="mode" type="button" class="theme-btn rounded"
                                   :aria-pressed="settings['extract-filter-mode'] === mode"
                                   @click="saveSetting('extract-filter-mode', mode)">{{ t(`settings.filter_${mode}`) }}</button>
                           </div>
                       </div>
                       <div v-if="settings['extract-filter-mode'] === 'only_exts' || settings['extract-filter-mode'] === 'ignore_exts'" class="mt-3">
-                          <label for="extract-filter-exts" class="text-sm font-medium">{{ t('settings.filter_exts') }}</label>
+                          <label for="extract-filter-exts" class="text-sm font-medium leading-5">{{ t('settings.filter_exts') }}</label>
                           <input id="extract-filter-exts" type="text" aria-describedby="extract-filter-hint"
-                              class="mt-1 w-full p-2 rounded-md glass-effect border border-[var(--border-color)] text-sm"
+                              class="mt-1 w-full rounded-md glass-effect border border-[var(--border-color)]"
                               placeholder="png, jpg, mp3" :value="settings['extract-filter-exts']"
                               @input="saveSetting('extract-filter-exts', ($event.target as HTMLInputElement).value)">
-                          <p id="extract-filter-hint" class="text-xs text-[var(--text-secondary)] mt-1">{{ t('settings.filter_hint') }}</p>
+                          <p id="extract-filter-hint" class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('settings.filter_hint') }}</p>
                       </div>
                   </div>
-                  <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <div>
-                          <p class="font-medium">{{ t('settings.no_convert') }}</p>
-                          <p class="text-sm text-[var(--text-secondary)]"
-                              >{{ t('settings.no_convert_desc') }}</p>
+                  <div class="min-h-[3.5rem] px-4 py-3.5 settings-glass rounded-lg">
+                      <div class="flex items-center justify-between gap-4">
+                          <div>
+                              <p class="text-sm font-medium leading-5">{{ t('settings.no_convert') }}</p>
+                              <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed"
+                                  >{{ t('settings.no_convert_desc') }}</p>
+                          </div>
+                          <label class="toggle-switch"><input type="checkbox" id="no-tex-convert-checkbox" :checked="settings['no-tex-convert']" @change="saveSetting('no-tex-convert', ($event.target as HTMLInputElement).checked)"><span
+                                  class="toggle-slider"></span></label>
                       </div>
-                      <label class="toggle-switch"><input type="checkbox" id="no-tex-convert-checkbox" :checked="settings['no-tex-convert']" @change="saveSetting('no-tex-convert', ($event.target as HTMLInputElement).checked)"><span
-                              class="toggle-slider"></span></label>
+                      <div v-if="!settings['no-tex-convert']" class="mt-3 space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
+                          <div class="flex items-center justify-between gap-4">
+                              <span id="keep-raw-tex-label" class="text-sm font-medium leading-5">{{ t('settings.keep_raw_tex') }}</span>
+                              <label class="toggle-switch"><input type="checkbox" aria-labelledby="keep-raw-tex-label"
+                                      :checked="settings['keep-raw-tex']" @change="saveSetting('keep-raw-tex', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
+                          </div>
+                          <div class="flex items-center justify-between gap-4">
+                              <span id="write-tex-json-label" class="text-sm font-medium leading-5">{{ t('settings.write_tex_json') }}</span>
+                              <label class="toggle-switch"><input type="checkbox" aria-labelledby="write-tex-json-label"
+                                      :checked="settings['write-tex-json']" @change="saveSetting('write-tex-json', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
+                          </div>
+                      </div>
                   </div>
-                  <div v-if="!settings['no-tex-convert']" class="flex items-center justify-between gap-2 p-4 ml-4 settings-glass rounded-lg">
-                      <span id="keep-raw-tex-label" class="font-medium">{{ t('settings.keep_raw_tex') }}</span>
-                      <label class="toggle-switch"><input type="checkbox" aria-labelledby="keep-raw-tex-label"
-                              :checked="settings['keep-raw-tex']" @change="saveSetting('keep-raw-tex', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
-                  </div>
-                  <div v-if="!settings['no-tex-convert']" class="flex items-center justify-between gap-2 p-4 ml-4 settings-glass rounded-lg">
-                      <span id="write-tex-json-label" class="font-medium">{{ t('settings.write_tex_json') }}</span>
-                      <label class="toggle-switch"><input type="checkbox" aria-labelledby="write-tex-json-label"
-                              :checked="settings['write-tex-json']" @change="saveSetting('write-tex-json', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
-                  </div>
-                  <div class="flex items-center justify-between gap-2 p-4 settings-glass rounded-lg">
+                  <div class="flex min-h-[3.5rem] items-center justify-between gap-4 px-4 py-3.5 settings-glass rounded-lg">
                       <div>
-                          <span id="copy-project-files-label" class="font-medium">{{ t('settings.copy_project_files') }}</span>
-                          <p class="text-sm text-[var(--text-secondary)]">{{ t('settings.copy_project_files_desc') }}</p>
+                          <span id="copy-project-files-label" class="text-sm font-medium leading-5">{{ t('settings.copy_project_files') }}</span>
+                          <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('settings.copy_project_files_desc') }}</p>
                       </div>
                       <label class="toggle-switch"><input type="checkbox" aria-labelledby="copy-project-files-label"
                               :checked="settings['copy-project-files']" @change="saveSetting('copy-project-files', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
                   </div>
-                  <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <p class="font-medium">{{ t('settings.flatten_structure') }}</p>
+                  <div class="flex min-h-[3.5rem] items-center justify-between gap-4 px-4 py-3.5 settings-glass rounded-lg">
+                      <p class="text-sm font-medium leading-5">{{ t('settings.flatten_structure') }}</p>
                       <label class="toggle-switch"><input type="checkbox"
                               id="ignore-dir-structure-checkbox" :checked="settings['ignore-dir-structure']" @change="saveSetting('ignore-dir-structure', ($event.target as HTMLInputElement).checked)"><span class="toggle-slider"></span></label>
                   </div>
-                  <div class="flex items-center justify-between p-4 settings-glass rounded-lg">
-                      <p class="font-medium">{{ t('settings.overwrite_existing') }}</p>
+                  <div class="flex min-h-[3.5rem] items-center justify-between gap-4 px-4 py-3.5 settings-glass rounded-lg">
+                      <p class="text-sm font-medium leading-5">{{ t('settings.overwrite_existing') }}</p>
                       <label class="toggle-switch"><input type="checkbox" id="overwrite-files-checkbox" :checked="settings['overwrite-files']" @change="saveSetting('overwrite-files', ($event.target as HTMLInputElement).checked)"><span
                               class="toggle-slider"></span></label>
                   </div>
@@ -175,61 +186,74 @@
 
           <!-- 关于 -->
           <div>
-              <h3 class="text-lg font-semibold mb-4">{{ t('about.title') }}</h3>
-              <div class="p-4 settings-glass rounded-lg">
-                  <div class="flex items-center justify-between">
-                      <span class="font-medium">RePKG-GUI</span>
-                      <a href="https://github.com/naiheeeee/repkg-gui" target="_blank"
-                          class="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline flex items-center gap-1">
-                          <img src="../assets/github.svg" alt="GitHub" class="w-4 h-4" v-show="!dark">
-                          <img src="../assets/github-white.svg" alt="GitHub" class="w-4 h-4" v-show="dark">
-                          naiheeeee/repkg-gui
-                      </a>
-                  </div>
-                  <hr class="border-[var(--border-color)] my-3">
-                  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                      <div class="flex flex-wrap items-baseline gap-x-2">
-                          <span class="font-medium">{{ t('about.version') }}</span>
-                          <a href="https://github.com/naiheeeee/repkg-gui/releases/latest" target="_blank"
-                              class="text-xs text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline tabular-nums"
-                              id="app-version">{{ version }}</a>
+              <h3 class="text-base font-semibold mb-3">{{ t('about.title') }}</h3>
+              <div class="space-y-2.5">
+                  <div class="px-4 py-3.5 settings-glass rounded-lg">
+                      <div class="flex items-center justify-between">
+                          <span class="text-sm font-medium leading-5">RePKG-GUI</span>
+                          <a href="https://github.com/naiheeeee/repkg-gui" target="_blank"
+                              class="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline flex items-center gap-1">
+                              <img src="../assets/github.svg" alt="GitHub" class="w-4 h-4" v-show="!dark">
+                              <img src="../assets/github-white.svg" alt="GitHub" class="w-4 h-4" v-show="dark">
+                              naiheeeee/repkg-gui
+                          </a>
                       </div>
-                      <button id="check-for-updates" @click="checkForUpdates()" :disabled="checking" type="button" aria-describedby="update-check-status"
-                          class="ml-auto shrink-0 glass-effect rounded-md hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
-                          >{{ t('about.check_updates') }}</button>
+                      <hr class="border-[var(--border-color)] my-3">
+                      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                          <div class="flex flex-wrap items-baseline gap-x-2">
+                              <span class="text-sm font-medium leading-5">{{ t('about.version') }}</span>
+                              <a href="https://github.com/naiheeeee/repkg-gui/releases/latest" target="_blank"
+                                  class="text-xs text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline tabular-nums"
+                                  id="app-version">{{ version }}</a>
+                          </div>
+                          <button id="check-for-updates" @click="checkForUpdates()" :disabled="checking" type="button" aria-describedby="update-check-status"
+                              class="ml-auto shrink-0 glass-effect rounded-md hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
+                              >{{ t('about.check_updates') }}</button>
+                      </div>
+                      <div class="flex flex-wrap items-baseline gap-x-3">
+                          <p id="update-check-status" class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed empty:hidden" role="status">{{ updateStatus ? t(updateStatus.key, updateStatus.params) : '' }}</p>
+                          <a id="update-release-link" :href="releaseUrl" :hidden="!releaseUrl" @click="openRelease" target="_blank" rel="noopener noreferrer"
+                              class="mt-0.5 text-xs text-[var(--accent-fg)] leading-relaxed hover:underline"
+                              >{{ t('about.view_release') }}</a>
+                      </div>
+                      <hr class="border-[var(--border-color)] my-3">
+                      <div class="flex items-center justify-between gap-4">
+                          <p class="text-sm font-medium leading-5">{{ t('about.auto_check_updates') }}</p>
+                          <label class="toggle-switch"><input type="checkbox" id="auto-check-updates-checkbox" :checked="settings['auto-check-updates']" @change="saveSetting('auto-check-updates', ($event.target as HTMLInputElement).checked)"><span
+                                  class="toggle-slider"></span></label>
+                      </div>
                   </div>
-                  <div class="flex flex-wrap items-baseline gap-x-3">
-                      <p id="update-check-status" class="mt-2 text-sm text-[var(--text-secondary)] empty:hidden" role="status">{{ updateStatus ? t(updateStatus.key, updateStatus.params) : '' }}</p>
-                      <a id="update-release-link" :href="releaseUrl" :hidden="!releaseUrl" @click="openRelease" target="_blank" rel="noopener noreferrer"
-                          class="mt-2 text-sm text-[var(--accent-fg)] hover:underline"
-                          >{{ t('about.view_release') }}</a>
+                  <div class="px-4 py-3.5 settings-glass rounded-lg">
+                      <div class="flex items-center justify-between">
+                          <span class="text-sm font-medium leading-5">RePKG</span>
+                          <a href="https://github.com/notscuffed/repkg" target="_blank"
+                              class="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline flex items-center gap-1">
+                              <img src="../assets/github.svg" alt="GitHub" class="w-4 h-4" v-show="!dark">
+                              <img src="../assets/github-white.svg" alt="GitHub" class="w-4 h-4" v-show="dark">
+                              notscuffed/repkg
+                          </a>
+                      </div>
+                      <hr class="border-[var(--border-color)] my-3">
+                      <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('about.repkg_native') }}</p>
+                      <details class="mt-2 text-xs text-[var(--text-secondary)]">
+                          <summary class="cursor-pointer hover:text-[var(--accent-fg)]">{{ t('about.repkg_license') }}</summary>
+                          <pre class="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap p-3 rounded-md border border-[var(--border-subtle)] text-xs font-mono leading-relaxed">{{ repkgNotices }}</pre>
+                      </details>
                   </div>
-                  <hr class="border-[var(--border-color)] my-3">
-                  <div class="flex items-center justify-between gap-2">
-                      <p class="font-medium">{{ t('about.auto_check_updates') }}</p>
-                      <label class="toggle-switch"><input type="checkbox" id="auto-check-updates-checkbox" :checked="settings['auto-check-updates']" @change="saveSetting('auto-check-updates', ($event.target as HTMLInputElement).checked)"><span
-                              class="toggle-slider"></span></label>
-                  </div>
-              </div>
-              <div class="p-4 settings-glass rounded-lg mt-4">
-                  <div class="flex items-center justify-between">
-                      <span class="font-medium">RePKG</span>
-                      <a href="https://github.com/notscuffed/repkg" target="_blank"
-                          class="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline flex items-center gap-1">
-                          <img src="../assets/github.svg" alt="GitHub" class="w-4 h-4" v-show="!dark">
-                          <img src="../assets/github-white.svg" alt="GitHub" class="w-4 h-4" v-show="dark">
-                          notscuffed/repkg
-                      </a>
-                  </div>
-                  <hr class="border-[var(--border-color)] my-3">
-                  <p class="text-sm text-[var(--text-secondary)]">{{ t('about.repkg_native') }}</p>
-                  <details class="mt-2 text-xs text-[var(--text-secondary)]">
-                      <summary class="cursor-pointer hover:text-[var(--accent-fg)]">{{ t('about.repkg_license') }}</summary>
-                      <pre class="mt-2 whitespace-pre-wrap">{{ repkgNotices }}</pre>
-                  </details>
               </div>
           </div>
       </div>
+      <Teleport to="#app">
+          <dialog id="reset-settings-dialog" ref="resetDialog" class="rounded-xl p-5 shadow-2xl"
+              aria-labelledby="reset-settings-title" aria-describedby="reset-settings-message" @close="confirmReset">
+              <h2 id="reset-settings-title" class="text-lg font-semibold">{{ t('messages.reset_settings_title') }}</h2>
+              <p id="reset-settings-message" class="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">{{ t('messages.reset_settings_confirm') }}</p>
+              <form method="dialog" class="mt-5 flex flex-wrap justify-end gap-2">
+                  <button value="cancel" autofocus class="h-9 rounded-md px-3 text-sm glass-effect">{{ t('buttons.cancel') }}</button>
+                  <button value="reset" class="h-9 rounded-md px-3 text-sm btn-blue">{{ t('buttons.reset_confirm') }}</button>
+              </form>
+          </dialog>
+      </Teleport>
   </div>
 </template>
 
@@ -240,7 +264,7 @@ import type { Language } from '../i18n';
 import { isDesktop } from '../lib/desktop';
 import { chooseFolder } from '../lib/extraction';
 import { notify } from '../lib/notifications';
-import { extractFilterModes, importLegacySettings, saveSetting, settings } from '../lib/settings';
+import { extractFilterModes, getWorkshopPathRevision, importLegacySettings, resetSettingsToDefaults, saveSetting, settings } from '../lib/settings';
 import { checkForUpdates, checking, openRelease, releaseUrl, updateStatus, version } from '../lib/updates';
 import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
 import BackgroundSettings from './BackgroundSettings.vue';
@@ -248,6 +272,28 @@ import repkgNotices from '../../src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.
 
 const languageOpen = ref(false);
 const legacyFile = ref<HTMLInputElement>();
+const resetDialog = ref<HTMLDialogElement>();
+const resetting = ref(false);
+
+function showResetDialog() {
+  const dialog = resetDialog.value;
+  if (!dialog || dialog.open || resetting.value) return;
+  dialog.returnValue = '';
+  dialog.showModal();
+}
+
+async function confirmReset() {
+  if (resetDialog.value?.returnValue !== 'reset' || resetting.value) return;
+  resetting.value = true;
+  try {
+    if (await resetSettingsToDefaults()) {
+      if (isDesktop()) void loadWallpapers();
+      void notify(t('messages.reset_settings_success'));
+    }
+  } finally {
+    resetting.value = false;
+  }
+}
 
 async function importSettings() {
   const input = legacyFile.value;
@@ -320,8 +366,10 @@ async function autoScanWorkshop() {
   if (scanning.value) return;
   scanning.value = true;
   try {
+    const revision = getWorkshopPathRevision();
     const current = workshopPaths.value.map(row => row.value);
     const discovered = await discoverWorkshopPaths(current);
+    if (revision !== getWorkshopPathRevision()) return;
     if (!discovered.length) {
       await notify(t('messages.scan_no_paths'));
       return;

@@ -28,8 +28,10 @@ jobs:
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           $tauri = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          if ($package.version -ne $version -or $tauri.version -ne $version) {
-            throw "Tag $env:GITHUB_REF_NAME does not match package.json ($($package.version)) and tauri.conf.json ($($tauri.version))."
+          $appCargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $installerCargo = (Select-String -Path installer/src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if ($package.version -ne $version -or $tauri.version -ne $version -or $appCargo -ne $version -or $installerCargo -ne $version) {
+            throw "Tag $env:GITHUB_REF_NAME does not match package.json ($($package.version)), tauri.conf.json ($($tauri.version)), src-tauri/Cargo.toml ($appCargo), installer/src-tauri/Cargo.toml ($installerCargo)."
           }
           "number=$version" >> $env:GITHUB_OUTPUT
 
@@ -45,18 +47,29 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            src-tauri
-            installer/src-tauri
-          cache-directories: src-tauri/target/installed/release
+            src-tauri -> target
+            src-tauri -> target/installed
+            installer/src-tauri -> target
           cache-on-failure: true
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Windows x64 app and installer
+      - name: Run frontend tests
+        run: node --test tests/workshop-settings.test.mjs
+
+      - name: Run Rust tests
         run: |
-          pnpm run tauri:build
-          pnpm run build:installer
+          cargo test --manifest-path src-tauri/Cargo.toml --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path installer/src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows x64 portable app
+        run: pnpm run tauri:build
+
+      - name: Build Windows x64 standalone installer
+        run: pnpm run build:installer
 
       - name: Package portable ZIP
         env:
@@ -64,7 +77,8 @@ jobs:
         run: |
           $buildDir = 'src-tauri/target/release'
           Compress-Archive -LiteralPath "$buildDir/repkg-gui.exe" `
-            -DestinationPath "$buildDir/repkg-gui_${env:RELEASE_VERSION}_x64.zip"
+            -DestinationPath "$buildDir/repkg-gui_${env:RELEASE_VERSION}_x64.zip" `
+            -Force
 
       - name: Read release notes from tag
         run: |

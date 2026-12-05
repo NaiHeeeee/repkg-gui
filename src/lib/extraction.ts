@@ -3,7 +3,7 @@ import { t } from '../i18n';
 import { call, isDesktop } from './desktop';
 import type { ExtractionRecovery, ExtractionResult } from './desktop';
 import { notify } from './notifications';
-import { saveSetting, settings } from './settings';
+import { defaultExtractPath, saveSetting, settings } from './settings';
 import type { Wallpaper } from './workshop';
 import { joinPath, normalizePath, steamappsFromPath } from './workshop';
 
@@ -99,8 +99,7 @@ export async function chooseExtractPath(key: ExtractPathKey) {
 }
 
 export async function restoreExtractPaths(keys: ExtractPathKey[], automatic = false) {
-  const home = isDesktop() ? await call('get_home_dir').catch(() => '') : '';
-  const path = home ? joinPath(home, 'Desktop', 'RePKG-GUI') : 'C:\\RePKG-GUI';
+  const path = await defaultExtractPath();
   await Promise.all(keys.filter(key => !automatic || !settings[key])
     .map(key => saveSetting(key, path, automatic ? 'automatic' : undefined)));
 }
