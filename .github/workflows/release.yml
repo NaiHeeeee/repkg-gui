@@ -58,6 +58,9 @@ jobs:
       - name: Run frontend tests
         run: node --test tests/workshop-settings.test.mjs
 
+      - name: Build frontend
+        run: pnpm run build:frontend
+
       - name: Run Rust tests
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml --workspace
