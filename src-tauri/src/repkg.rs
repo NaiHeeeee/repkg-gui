@@ -1631,7 +1631,10 @@ mod tests {
         for _ in 0..2 {
             let extraction = extract_fixture(input.to_str().unwrap(), &opts).unwrap();
             assert_eq!(extraction.recovery_conflicts.len(), 1);
-            assert_eq!(publication_path_key(&extraction.recovery_conflicts[0].target), publication_path_key(&target));
+            assert_eq!(
+                publication_path_key(&extraction.recovery_conflicts[0].target),
+                publication_path_key(&target.canonicalize().unwrap()),
+            );
             assert_eq!(extraction.skipped_paths, [target.clone()]);
             assert!(extraction.published_files > 0);
             assert_eq!(fs::read(&target).unwrap(), b"external edit");
@@ -1822,8 +1825,9 @@ mod tests {
         let rollback_err = journal.rollback().unwrap_err();
         drop(lock);
 
+        let expected_backup = backup_dir_path.canonicalize().unwrap();
         assert!(
-            rollback_err.to_lowercase().contains(&crate::workshop_preview::clean_windows_path(&backup_dir_path).to_lowercase()),
+            rollback_err.to_lowercase().contains(&crate::workshop_preview::clean_windows_path(&expected_backup).to_lowercase()),
             "{rollback_err}",
         );
         assert!(backup_dir_path.is_dir());
