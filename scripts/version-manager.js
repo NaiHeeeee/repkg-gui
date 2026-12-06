@@ -24,21 +24,21 @@ const colors = {
 };
 
 // 需要更新的文件
+const jsonVersion = /"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"/;
+const cargoVersion = /^version[ \t]*=[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"/m;
 const VERSION_FILES = [
+  { path: 'package.json', pattern: jsonVersion },
+  { path: 'src-tauri/tauri.conf.json', pattern: jsonVersion },
+  { path: 'src-tauri/Cargo.toml', pattern: cargoVersion },
   {
-    path: 'package.json',
-    pattern: /"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"/,
-    type: 'json'
+    path: 'src-tauri/Cargo.lock',
+    pattern: /^\[\[package\]\]\r?\nname = "repkg-gui"\r?\nversion = "([0-9]+\.[0-9]+\.[0-9]+)"/m
   },
+  { path: 'installer/src-tauri/tauri.conf.json', pattern: jsonVersion },
+  { path: 'installer/src-tauri/Cargo.toml', pattern: cargoVersion },
   {
-    path: 'src-tauri/tauri.conf.json',
-    pattern: /"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"/,
-    type: 'json'
-  },
-  {
-    path: 'src-tauri/Cargo.toml',
-    pattern: /version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"/,
-    type: 'toml'
+    path: 'installer/src-tauri/Cargo.lock',
+    pattern: /^\[\[package\]\]\r?\nname = "repkg-gui-installer"\r?\nversion = "([0-9]+\.[0-9]+\.[0-9]+)"/m
   }
 ];
 

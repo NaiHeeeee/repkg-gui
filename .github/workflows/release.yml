@@ -8,14 +8,15 @@ on:
 concurrency:
   group: release-${{ github.ref }}
 
+permissions:
+  contents: read
+
 jobs:
-  release:
+  prepare:
     if: ${{ !github.event.deleted }}
-    runs-on: windows-2025
-    permissions:
-      contents: write
-    env:
-      CARGO_INCREMENTAL: 0
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.number }}
 
     steps:
       - uses: actions/checkout@v6
@@ -24,14 +25,16 @@ jobs:
 
       - name: Check release version
         id: version
+        shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           $tauri = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $installerTauri = Get-Content installer/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
           $appCargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           $installerCargo = (Select-String -Path installer/src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          if ($package.version -ne $version -or $tauri.version -ne $version -or $appCargo -ne $version -or $installerCargo -ne $version) {
-            throw "Tag $env:GITHUB_REF_NAME does not match package.json ($($package.version)), tauri.conf.json ($($tauri.version)), src-tauri/Cargo.toml ($appCargo), installer/src-tauri/Cargo.toml ($installerCargo)."
+          if ($package.version -ne $version -or $tauri.version -ne $version -or $appCargo -ne $version -or $installerTauri.version -ne $version -or $installerCargo -ne $version) {
+            throw "Tag $env:GITHUB_REF_NAME does not match package.json ($($package.version)), src-tauri/tauri.conf.json ($($tauri.version)), src-tauri/Cargo.toml ($appCargo), installer/src-tauri/tauri.conf.json ($($installerTauri.version)), installer/src-tauri/Cargo.toml ($installerCargo)."
           }
           "number=$version" >> $env:GITHUB_OUTPUT
 
@@ -44,14 +47,6 @@ jobs:
           node-version: '24'
           cache: 'pnpm'
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            src-tauri -> target
-            src-tauri -> target/installed
-            installer/src-tauri -> target
-          cache-on-failure: true
-
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
@@ -61,41 +56,171 @@ jobs:
       - name: Build frontend
         run: pnpm run build:frontend
 
-      - name: Run Rust tests
+      - name: Upload frontend dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: dist
+          retention-days: 1
+
+  build-portable:
+    needs: prepare
+    runs-on: windows-2025
+    env:
+      CARGO_INCREMENTAL: 0
+      STATIC_VCRUNTIME: 'true'
+
+    steps:
+      - name: Exclude build directories from Windows Defender
         run: |
-          cargo test --manifest-path src-tauri/Cargo.toml --workspace
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --manifest-path installer/src-tauri/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          try {
+            $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+            $paths = @($env:GITHUB_WORKSPACE, $cargoHome, $env:RUNNER_TEMP) | Where-Object { $_ }
+            Add-MpPreference -ExclusionPath $paths
+          } catch {
+            Write-Warning "Skipping Defender exclusion: $_"
+          }
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: dist
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: portable-release
+          workspaces: |
+            src-tauri -> target
 
       - name: Build Windows x64 portable app
-        run: pnpm run tauri:build
-
-      - name: Build Windows x64 standalone installer
-        run: pnpm run build:installer
+        run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
 
       - name: Package portable ZIP
         env:
-          RELEASE_VERSION: ${{ steps.version.outputs.number }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $buildDir = 'src-tauri/target/release'
-          Compress-Archive -LiteralPath "$buildDir/repkg-gui.exe" `
+          $files = @(
+            "$buildDir/repkg-gui.exe"
+            'LICENSE'
+            'src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt'
+          )
+          Compress-Archive -LiteralPath $files `
             -DestinationPath "$buildDir/repkg-gui_${env:RELEASE_VERSION}_x64.zip" `
             -Force
 
-      - name: Read release notes from tag
+      - name: Test Windows x64 portable app
+        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --workspace --features tauri/custom-protocol
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          name: portable-zip
+          path: src-tauri/target/release/repkg-gui_${{ needs.prepare.outputs.version }}_x64.zip
+          compression-level: 0
+          retention-days: 1
+
+  build-installer:
+    needs: prepare
+    runs-on: windows-2025
+    env:
+      CARGO_INCREMENTAL: 0
+      STATIC_VCRUNTIME: 'true'
+
+    steps:
+      - name: Exclude build directories from Windows Defender
         run: |
-          git tag --list --format='%(contents)' $env:GITHUB_REF_NAME |
-            Set-Content -Encoding utf8 "$env:RUNNER_TEMP/release-notes.md"
+          try {
+            $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+            $paths = @($env:GITHUB_WORKSPACE, $cargoHome, $env:RUNNER_TEMP) | Where-Object { $_ }
+            Add-MpPreference -ExclusionPath $paths
+          } catch {
+            Write-Warning "Skipping Defender exclusion: $_"
+          }
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: dist
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installer-release-${{ hashFiles('installer/src-tauri/Cargo.lock') }}
+          workspaces: |
+            src-tauri -> target
+
+      - name: Build Windows x64 standalone installer
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+          REPKG_INSTALL_PAYLOAD_DIR: ${{ runner.temp }}\repkg-installer-payload
+        run: node scripts/build-installer.js --skip-frontend
+
+      - name: Test Windows x64 standalone installer
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+          REPKG_APP_VERSION: ${{ needs.prepare.outputs.version }}
+          REPKG_INSTALL_PAYLOAD_DIR: ${{ runner.temp }}\repkg-installer-payload
+        run: cargo test --release --locked --manifest-path installer/src-tauri/Cargo.toml
+
+      - name: Upload standalone installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: standalone-installer
+          path: src-tauri/target/release/bundle/installer/repkg-gui_${{ needs.prepare.outputs.version }}_x64-installer.exe
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs:
+      - prepare
+      - build-portable
+      - build-installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Download portable ZIP
+        uses: actions/download-artifact@v8
+        with:
+          name: portable-zip
+          path: release-assets
+
+      - name: Download standalone installer
+        uses: actions/download-artifact@v8
+        with:
+          name: standalone-installer
+          path: release-assets
+
+      - name: Read release notes from tag
+        run: git tag --list --format='%(contents)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          name: repkg-gui_${{ steps.version.outputs.number }}_x64
+          name: repkg-gui_${{ needs.prepare.outputs.version }}_x64
           body_path: ${{ runner.temp }}/release-notes.md
           fail_on_unmatched_files: true
+          # Reruns fill missing assets without deleting published downloads.
+          overwrite_files: false
           files: |
-            src-tauri/target/release/bundle/installer/repkg-gui_${{ steps.version.outputs.number }}_x64-installer.exe
-            src-tauri/target/release/repkg-gui_${{ steps.version.outputs.number }}_x64.zip
+            release-assets/repkg-gui_${{ needs.prepare.outputs.version }}_x64-installer.exe
+            release-assets/repkg-gui_${{ needs.prepare.outputs.version }}_x64.zip

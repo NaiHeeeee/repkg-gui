@@ -8,7 +8,6 @@ build/
 
 # Rust / Tauri
 /src-tauri/target/
-/src-tauri/Cargo.lock
 /src-tauri/tauri.conf.json.backup
 !/src-tauri/bin/
 /installer/src-tauri/target/

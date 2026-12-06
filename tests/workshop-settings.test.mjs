@@ -683,43 +683,48 @@ test('newer opacity adjustment queued during settings recovery is preserved in U
   }
 });
 
-test('version-manager stages writes in temp files so partial write failure leaves Cargo.toml intact', async () => {
+test('version-manager stages all release versions and preserves dependency versions', async () => {
   const { updateAllVersions } = await import('../scripts/version-manager.js');
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'repkg-ver-stage-'));
   const prevCwd = process.cwd();
   try {
-    const pkgPath = path.join(tempRoot, 'package.json');
-    const tauriDir = path.join(tempRoot, 'src-tauri');
-    const tauriConfPath = path.join(tauriDir, 'tauri.conf.json');
-    const cargoPath = path.join(tauriDir, 'Cargo.toml');
-    fs.mkdirSync(tauriDir, { recursive: true });
-    const pkgOriginal = JSON.stringify({ name: 'repkg-gui', version: '0.9.0' }, null, 2);
-    const tauriOriginal = JSON.stringify({ productName: 'repkg-gui', version: '0.9.0' }, null, 2);
-    const cargoOriginal = '[package]\nname = "repkg-gui"\nversion = "0.9.0"\n';
-    fs.writeFileSync(pkgPath, pkgOriginal, 'utf8');
-    fs.writeFileSync(tauriConfPath, tauriOriginal, 'utf8');
-    fs.writeFileSync(cargoPath, cargoOriginal, 'utf8');
+    const dependency = '[[package]]\nname = "dependency"\nversion = "0.9.0"\n';
+    const files = [
+      ['package.json', '', '{"version": "0.9.0"}\n'],
+      ['src-tauri/tauri.conf.json', '', '{"version": "0.9.0"}\n'],
+      ['src-tauri/Cargo.toml', '', '[package]\nversion = "0.9.0"\n'],
+      ['src-tauri/Cargo.lock', dependency + '\n', '[[package]]\nname = "repkg-gui"\nversion = "0.9.0"\n'],
+      ['installer/src-tauri/tauri.conf.json', '', '{"version": "0.9.0"}\n'],
+      ['installer/src-tauri/Cargo.toml', '', '[package]\nversion = "0.9.0"\n'],
+      ['installer/src-tauri/Cargo.lock', dependency + '\n', '[[package]]\r\nname = "repkg-gui-installer"\r\nversion = "0.9.0"\r\n'],
+    ];
+    for (const [file, prefix, versionEntry] of files) {
+      const fixture = path.join(tempRoot, file);
+      fs.mkdirSync(path.dirname(fixture), { recursive: true });
+      fs.writeFileSync(fixture, prefix + versionEntry);
+    }
 
     process.chdir(tempRoot);
     const failingIo = {
-      readFileSync: (p, enc) => fs.readFileSync(p, enc),
       writeFileSync: (p, data, enc) => {
-        if (String(p).includes('Cargo.toml')) {
+        if (p.startsWith('installer/src-tauri/Cargo.lock.ver-tmp-')) {
           fs.writeFileSync(p, String(data).slice(0, 12), enc);
           throw new Error('simulated ENOSPC during staged write');
         }
         fs.writeFileSync(p, data, enc);
       },
-      renameSync: (from, to) => fs.renameSync(from, to),
-      rmSync: (p, opts) => fs.rmSync(p, opts),
     };
 
-    await assert.rejects(() => updateAllVersions('0.9.1', failingIo), /ENOSPC/);
-    assert.equal(fs.readFileSync(pkgPath, 'utf8'), pkgOriginal);
-    assert.equal(fs.readFileSync(tauriConfPath, 'utf8'), tauriOriginal);
-    assert.equal(fs.readFileSync(cargoPath, 'utf8'), cargoOriginal);
-    assert.equal(fs.readdirSync(tempRoot).some(name => name.includes('.ver-tmp-')), false);
-    assert.equal(fs.readdirSync(tauriDir).some(name => name.includes('.ver-tmp-')), false);
+    await assert.rejects(() => updateAllVersions('0.9.1', { ...fs, ...failingIo }), /ENOSPC/);
+    for (const [file, prefix, versionEntry] of files) {
+      assert.equal(fs.readFileSync(file, 'utf8'), prefix + versionEntry, file);
+      assert.equal(fs.readdirSync(path.dirname(file)).some(name => name.includes('.ver-tmp-')), false);
+    }
+
+    await updateAllVersions('0.9.1');
+    for (const [file, prefix, versionEntry] of files) {
+      assert.equal(fs.readFileSync(file, 'utf8'), prefix + versionEntry.replace('0.9.0', '0.9.1'), file);
+    }
   } finally {
     process.chdir(prevCwd);
     fs.rmSync(tempRoot, { recursive: true, force: true });

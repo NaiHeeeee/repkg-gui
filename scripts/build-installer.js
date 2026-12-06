@@ -7,12 +7,17 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const appDir = path.join(rootDir, 'src-tauri');
 const installerDir = path.join(rootDir, 'installer', 'src-tauri');
 const { version } = JSON.parse(fs.readFileSync(path.join(appDir, 'tauri.conf.json'), 'utf8'));
-const dynamicTarget = path.join(appDir, 'target', 'installed');
+const installedDir = path.join(appDir, 'target', 'installed');
+const dynamicTarget = path.resolve(rootDir, process.env.CARGO_TARGET_DIR || installedDir);
 const dynamicRelease = path.join(dynamicTarget, 'release');
-const installerTarget = path.join(installerDir, 'target');
-const payloadDir = path.join(dynamicTarget, 'payload');
+const installerTarget = process.env.CARGO_TARGET_DIR
+  ? dynamicTarget
+  : path.join(installerDir, 'target');
+const payloadDir = path.resolve(rootDir, process.env.REPKG_INSTALL_PAYLOAD_DIR || path.join(installedDir, 'payload'));
 
-execSync('pnpm run build:frontend', { cwd: rootDir, stdio: 'inherit' });
+if (!process.argv.includes('--skip-frontend')) {
+  execSync('pnpm run build:frontend', { cwd: rootDir, stdio: 'inherit' });
+}
 console.log('[build-installer] Building the dynamic app and extraction DLL...');
 execFileSync('cargo', [
   'build', '--release', '--target-dir', dynamicTarget,
