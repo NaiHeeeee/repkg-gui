@@ -1,6 +1,6 @@
 <h1><img src="./assets/readme/hero-motion.gif" width="100%" alt="RePKG-GUI · Wallpaper Engine scene wallpaper extraction"></h1>
 
-Browse your Steam Workshop wallpapers, batch-extract scene `.pkg` assets, or import a scene into the Wallpaper Engine editor on Windows.
+Browse your Steam Workshop wallpapers, batch-extract scene `.pkg` / `.mpkg` assets, or import a scene into the Wallpaper Engine editor on Windows.
 
 **[Download for Windows](https://github.com/NaiHeeeee/repkg-gui/releases)** · [Quick start](#quick-start) · [Features](#features) · [简体中文](./README.md)
 
@@ -15,7 +15,7 @@ Browse your Steam Workshop wallpapers, batch-extract scene `.pkg` assets, or imp
 2. Pick a downloaded scene under **Local wallpapers**. If the list is empty, open **Settings → Steam Workshop** and enter your Steam library folder or the full path to `steamapps/workshop/content/431960`.
 3. Click a card to open its details (or right-click for quick actions), then choose **Start extraction** to export assets or **Import to Wallpaper Editor** to continue editing.
 
-If you already have `.pkg` files on disk, switch to **Manual extraction**, drop or select one or more `.pkg` files, confirm the output folder, and click **Start extraction**. Click **Open output folder** once finished to inspect the extracted files.
+If you already have `.pkg`, `.mpkg`, or `.tex` files on disk, switch to **Manual extraction**, drop files or folders to batch-scan, or click to select multiple files, confirm the output folder, and click **Start extraction**. Click **Open output folder** once finished to inspect the extracted files.
 
 ## Features
 

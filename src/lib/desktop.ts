@@ -8,6 +8,12 @@ interface FileInfo {
   is_dir: boolean;
 }
 
+export interface ExtractFileEntry {
+  name: string;
+  path: string;
+  size: number;
+}
+
 interface ProjectInfo {
   title?: unknown;
   contentrating?: unknown;
@@ -62,6 +68,7 @@ interface CommandResults {
   read_workshop_directories: WorkshopListing;
   resolve_workshop_preview: boolean | null;
   get_file_info: FileInfo;
+  collect_extract_files: ExtractFileEntry[];
   open_folder: void;
   open_shell: void;
   extract_pkg: ExtractionResult;

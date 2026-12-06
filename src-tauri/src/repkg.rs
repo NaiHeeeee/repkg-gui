@@ -1,4 +1,4 @@
-use crate::core_engine::{self, path_safety, ExtractRequest, FilterMode};
+use crate::core_engine::{self, path_safety, ExtractRequest, FilterMode, MAX_PACKAGE_ENTRY_PATH_BYTES};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -116,12 +116,10 @@ fn file_version(path: &Path) -> io::Result<FileVersion> {
         };
         let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
-        (ok != 0).then(|| {
-            (
-                info.dwVolumeSerialNumber,
-                ((info.nFileIndexHigh as u64) << 32) | (info.nFileIndexLow as u64),
-            )
-        })
+        (ok != 0).then_some((
+            info.dwVolumeSerialNumber,
+            ((info.nFileIndexHigh as u64) << 32) | (info.nFileIndexLow as u64),
+        ))
     };
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
@@ -779,8 +777,94 @@ fn project_folder_name(title: &str) -> Option<String> {
     }
 }
 
+const MAX_EMBEDDED_PROJECT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_EMBEDDED_PREVIEW_BYTES: usize = 64 * 1024 * 1024;
+
+fn read_le_i32(reader: &mut impl Read) -> io::Result<i32> {
+    let mut bytes = [0u8; 4];
+    reader.read_exact(&mut bytes)?;
+    Ok(i32::from_le_bytes(bytes))
+}
+
+fn read_sized_bytes(reader: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
+    let count = usize::try_from(read_le_i32(reader)?)
+        .ok()
+        .filter(|&count| count <= max)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Invalid package field length"))?;
+    let mut bytes = Vec::new();
+    reader.take(count as u64).read_to_end(&mut bytes)?;
+    if bytes.len() != count {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(bytes)
+}
+
+fn read_embedded_package_entry(
+    package_path: &Path,
+    entry_name: &str,
+    max_bytes: usize,
+) -> io::Result<Option<Vec<u8>>> {
+    let mut reader = io::BufReader::new(fs::File::open(package_path)?);
+    let end = reader.seek(SeekFrom::End(0))?;
+    reader.seek(SeekFrom::Start(0))?;
+    let _magic = read_sized_bytes(&mut reader, 32)?;
+    let remaining = end.saturating_sub(reader.stream_position()?);
+    let max_entries = usize::try_from(remaining / 12).unwrap_or(usize::MAX);
+    let count = usize::try_from(read_le_i32(&mut reader)?)
+        .ok()
+        .filter(|&count| count <= max_entries)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Invalid package entry count"))?;
+    let mut matched = None;
+    for _ in 0..count {
+        let path_bytes =
+            read_sized_bytes(&mut reader, MAX_PACKAGE_ENTRY_PATH_BYTES)?;
+        let offset = u32::try_from(read_le_i32(&mut reader)?)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid package offset"))?;
+        let length = u32::try_from(read_le_i32(&mut reader)?)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid package length"))?;
+        if matched.is_none()
+            && std::str::from_utf8(&path_bytes)
+                .is_ok_and(|path| path.eq_ignore_ascii_case(entry_name))
+        {
+            matched = Some((offset, length));
+        }
+    }
+    let Some((offset, length)) = matched else {
+        return Ok(None);
+    };
+    let length = length as usize;
+    if length > max_bytes {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Embedded package entry exceeds size limit"));
+    }
+    let data_start = reader.stream_position()?;
+    let start = data_start
+        .checked_add(u64::from(offset))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Package offset overflow"))?;
+    let entry_end = start
+        .checked_add(length as u64)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Package length overflow"))?;
+    if entry_end > end {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Package entry outside input",
+        ));
+    }
+    reader.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    reader.take(length as u64).read_to_end(&mut bytes)?;
+    if bytes.len() != length {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(Some(bytes))
+}
+
+enum ProjectSource<'a> {
+    Disk(&'a Path),
+    Embedded(&'a Path),
+}
+
 fn copy_project_files(
-    source: &Path,
+    source: ProjectSource<'_>,
     staging: &Path,
     project: &[u8],
     info: Option<&serde_json::Value>,
@@ -790,16 +874,30 @@ fn copy_project_files(
     let mut files = vec![project_path];
     if let Some(preview) = info.and_then(|value| value["preview"].as_str()) {
         if path_safety::valid_file_name(preview) && !preview.eq_ignore_ascii_case("project.json") {
-            let path = source.join(preview);
-            match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.is_file() => {
-                    let target = staging.join(preview);
-                    fs::copy(path, &target)?;
-                    files.push(target);
+            let target = staging.join(preview);
+            match source {
+                ProjectSource::Disk(directory) => {
+                    let path = directory.join(preview);
+                    match fs::symlink_metadata(&path) {
+                        Ok(metadata) if metadata.is_file() => {
+                            fs::copy(path, &target)?;
+                            files.push(target);
+                        }
+                        Ok(_) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
                 }
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
+                ProjectSource::Embedded(package_path) => {
+                    if let Ok(Some(bytes)) = read_embedded_package_entry(
+                        package_path,
+                        preview,
+                        MAX_EMBEDDED_PREVIEW_BYTES,
+                    ) {
+                        fs::write(&target, bytes)?;
+                        files.push(target);
+                    }
+                }
             }
         }
     }
@@ -847,30 +945,55 @@ fn extract_package(
     }).map_err(|error| format!("提取失败: {error}"))?;
 
     let source = input_path.parent().unwrap_or_else(|| Path::new("."));
-    let use_project_name = options.use_project_name && options.folder_name.is_some()
-        && input_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pkg"));
+    let is_mpkg = input_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mpkg"));
+    let is_package = is_mpkg || input_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pkg"));
+    let use_project_name = options.use_project_name && options.folder_name.is_some() && is_package;
     let project = if options.copy_project || use_project_name {
-        match fs::read(source.join("project.json")) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if options.copy_project && error.kind() != io::ErrorKind::NotFound => {
-                return Err(output_error(&source.join("project.json"), error));
+        let embedded = || {
+            if !is_package {
+                return Ok(None);
             }
-            Err(_) => None,
+            read_embedded_package_entry(input_path, "project.json", MAX_EMBEDDED_PROJECT_BYTES)
+                .map(|project| project.map(|bytes| (ProjectSource::Embedded(input_path), bytes)))
+        };
+        let disk = || {
+            let path = source.join("project.json");
+            match fs::read(&path) {
+                Ok(bytes) => Ok(Some((ProjectSource::Disk(source), bytes))),
+                Err(error) if options.copy_project && error.kind() != io::ErrorKind::NotFound => {
+                    Err(output_error(&path, error))
+                }
+                Err(_) => Ok(None),
+            }
+        };
+        if is_mpkg {
+            match embedded() {
+                Ok(Some(project)) => Some(project),
+                Ok(None) => disk()?,
+                Err(_) => None,
+            }
+        } else {
+            disk()?.or_else(|| embedded().ok().flatten())
         }
     } else {
         None
     };
-    let project_info: Option<serde_json::Value> = project.as_deref()
-        .and_then(|bytes| serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).ok());
+    let project_info: Option<serde_json::Value> = project.as_ref()
+        .and_then(|(_, bytes)| serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).ok());
     let folder_name = if use_project_name {
         project_info.as_ref().and_then(|value| value["title"].as_str())
             .and_then(project_folder_name).or_else(|| options.folder_name.clone())
     } else {
         options.folder_name.clone()
     };
-    let project_files = if let Some(project) = project.filter(|_| options.copy_project) {
-        copy_project_files(source, staging.path(), &project, project_info.as_ref())
-            .map_err(|error| output_error(staging.path(), error))?
+    let project_files = if let Some((source, project)) = project.filter(|_| options.copy_project) {
+        copy_project_files(
+            source,
+            staging.path(),
+            &project,
+            project_info.as_ref(),
+        )
+        .map_err(|error| output_error(staging.path(), error))?
     } else {
         Vec::new()
     };
@@ -1121,6 +1244,122 @@ fn output_error(path: &Path, error: io::Error) -> String {
 pub struct FileInfo {
     pub is_dir: bool,
     pub size: u64,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ExtractFileEntry {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+}
+
+fn is_supported_extract_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("pkg")
+                || ext.eq_ignore_ascii_case("mpkg")
+                || ext.eq_ignore_ascii_case("tex")
+        })
+}
+
+fn is_reparse_point(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+fn push_extract_file(
+    path: &Path,
+    size: u64,
+    seen: &mut HashSet<PathBuf>,
+    entries: &mut Vec<ExtractFileEntry>,
+) {
+    if !is_supported_extract_file(path) {
+        return;
+    }
+    let cleaned = crate::workshop_preview::clean_windows_path(path);
+    let key = publication_path_key(Path::new(&cleaned));
+    if !seen.insert(key) {
+        return;
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| cleaned.clone());
+    entries.push(ExtractFileEntry {
+        name,
+        path: cleaned,
+        size,
+    });
+}
+
+fn scan_extract_directory(
+    directory: &Path,
+    seen: &mut HashSet<PathBuf>,
+    entries: &mut Vec<ExtractFileEntry>,
+) {
+    let Ok(read_dir) = fs::read_dir(directory) else {
+        return;
+    };
+    let mut children: Vec<_> = read_dir.flatten().collect();
+    children.sort_by_key(|entry| entry.file_name());
+    for child in children {
+        let Ok(file_type) = child.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = child.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if is_reparse_point(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() {
+            scan_extract_directory(&path, seen, entries);
+        } else if metadata.is_file() {
+            push_extract_file(&path, metadata.len(), seen, entries);
+        }
+    }
+}
+
+fn collect_extract_files_sync(paths: &[String]) -> Vec<ExtractFileEntry> {
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for raw in paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = Path::new(trimmed);
+        let Ok(metadata) = fs::metadata(path) else {
+            continue;
+        };
+        if metadata.is_dir() {
+            scan_extract_directory(path, &mut seen, &mut entries);
+        } else if metadata.is_file() {
+            push_extract_file(path, metadata.len(), &mut seen, &mut entries);
+        }
+    }
+    entries
+}
+
+#[tauri::command]
+pub async fn collect_extract_files(paths: Vec<String>) -> Result<Vec<ExtractFileEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || collect_extract_files_sync(&paths))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1942,5 +2181,175 @@ mod tests {
         let err = journal_a.rollback().unwrap_err();
         assert!(err.contains("已被其他任务修改"));
         assert_eq!(fs::read(&target).unwrap(), b"identical-content");
+    }
+
+    #[test]
+    fn mpkg_extracts_and_uses_project_title_folder_name() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("mobile.mpkg");
+        write_package(&input);
+        fs::write(
+            root.path().join("project.json"),
+            br#"{"title":"Mobile Scene"}"#,
+        )
+        .unwrap();
+        let output = root.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let mut opts = options(&output);
+        opts.folder_name = Some("mobile".into());
+        opts.use_project_name = true;
+        opts.only_images = false;
+
+        let result = extract_fixture(input.to_str().unwrap(), &opts).unwrap();
+        let destination = Path::new(&result.output);
+        assert_eq!(destination.file_name().unwrap(), "Mobile Scene");
+        assert_eq!(
+            fs::read(destination.join("b/scene.json")).unwrap(),
+            b"package metadata"
+        );
+    }
+
+    #[test]
+    fn standalone_mpkg_prefers_embedded_project_and_preview_over_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("3470764447.mpkg");
+        fs::write(root.path().join("project.json"), br#"{"title":"Disk Title","preview":"preview.gif"}"#).unwrap();
+        fs::write(root.path().join("preview.gif"), b"unrelated disk preview").unwrap();
+        let poster_path = format!("{}poster.png", format!("{}/", "界".repeat(20)).repeat(5));
+        assert!((256..=4096).contains(&poster_path.len()));
+        let entries: &[(&str, &[u8])] = &[
+            (&poster_path, b"poster"),
+            (
+                "project.json",
+                br#"{"title":"Embedded Mobile Title","preview":"preview.gif"}"#,
+            ),
+            ("preview.gif", b"GIF89a"),
+        ];
+        let mut package = fs::File::create(&input).unwrap();
+        let magic = b"PKGM0020";
+        package.write_all(&(magic.len() as i32).to_le_bytes()).unwrap();
+        package.write_all(magic).unwrap();
+        package.write_all(&(entries.len() as i32).to_le_bytes()).unwrap();
+        let mut offset = 0i32;
+        for (name, content) in entries {
+            package.write_all(&(name.len() as i32).to_le_bytes()).unwrap();
+            package.write_all(name.as_bytes()).unwrap();
+            package.write_all(&offset.to_le_bytes()).unwrap();
+            package.write_all(&(content.len() as i32).to_le_bytes()).unwrap();
+            offset += content.len() as i32;
+        }
+        for (_, content) in entries {
+            package.write_all(content).unwrap();
+        }
+        drop(package);
+
+        let output = root.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let mut opts = options(&output);
+        opts.folder_name = Some("3470764447".into());
+        opts.use_project_name = true;
+        opts.copy_project = true;
+        opts.filter_mode = Some("only_exts".into());
+        opts.filter_exts = Some("png".into());
+
+        let result = extract_fixture(input.to_str().unwrap(), &opts).unwrap();
+        let destination = Path::new(&result.output);
+        assert_eq!(destination.file_name().unwrap(), "Embedded Mobile Title");
+        assert_eq!(fs::read(destination.join(&poster_path)).unwrap(), b"poster");
+        assert_eq!(
+            fs::read(destination.join("project.json")).unwrap(),
+            br#"{"title":"Embedded Mobile Title","preview":"preview.gif"}"#
+        );
+        assert_eq!(fs::read(destination.join("preview.gif")).unwrap(), b"GIF89a");
+    }
+
+    #[test]
+    fn project_preview_is_only_copied_from_the_selected_metadata_source() {
+        use repkg_core::package::{write_package, Package, PackageEntry};
+
+        let root = tempfile::tempdir().unwrap();
+        let disk_project = br#"{"title":"Disk Title","preview":"disk.gif"}"#;
+        let embedded_project = br#"{"title":"Embedded Title","preview":"embedded.gif"}"#;
+        fs::write(root.path().join("project.json"), disk_project).unwrap();
+        fs::write(root.path().join("embedded.gif"), b"unrelated disk preview").unwrap();
+
+        for (name, include_project, title, project_bytes, excluded_preview) in [
+            ("embedded.mpkg", true, "Embedded Title", embedded_project.as_slice(), "embedded.gif"),
+            ("disk.pkg", true, "Disk Title", disk_project.as_slice(), "disk.gif"),
+            ("fallback.mpkg", false, "Disk Title", disk_project.as_slice(), "disk.gif"),
+        ] {
+            let input = root.path().join(name);
+            let mut entries = vec![PackageEntry::new("disk.gif".into(), b"unrelated package preview".to_vec())];
+            if include_project {
+                entries.push(PackageEntry::new("project.json".into(), embedded_project.to_vec()));
+            }
+            write_package(
+                &mut fs::File::create(&input).unwrap(),
+                &mut Package { magic: "PKGV0005".into(), entries, data_start: 0 },
+            ).unwrap();
+
+            let mut opts = options(&root.path().join(format!("{name}-output")));
+            opts.folder_name = Some("fallback title".into());
+            opts.use_project_name = true;
+            opts.copy_project = true;
+            opts.filter_mode = Some("only_exts".into());
+            opts.filter_exts = Some("png".into());
+
+            let result = extract_fixture(input.to_str().unwrap(), &opts).unwrap();
+            let destination = Path::new(&result.output);
+            assert_eq!(destination.file_name().unwrap(), title);
+            assert_eq!(fs::read(destination.join("project.json")).unwrap(), project_bytes);
+            assert!(!destination.join(excluded_preview).exists());
+        }
+    }
+
+    #[test]
+    fn embedded_package_reader_rejects_paths_over_4096_utf8_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("oversized.mpkg");
+        let mut package = fs::File::create(&input).unwrap();
+        let magic = b"PKGM0020";
+        package.write_all(&(magic.len() as i32).to_le_bytes()).unwrap();
+        package.write_all(magic).unwrap();
+        package.write_all(&1i32.to_le_bytes()).unwrap();
+        let path = format!("{}/x", "界".repeat(1365));
+        assert_eq!(path.len(), 4097);
+        package.write_all(&4097i32.to_le_bytes()).unwrap();
+        package.write_all(path.as_bytes()).unwrap();
+        package.write_all(&[0; 8]).unwrap();
+        drop(package);
+
+        let error = read_embedded_package_entry(&input, "project.json", MAX_EMBEDDED_PROJECT_BYTES)
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "Invalid package field length");
+    }
+
+    #[test]
+    fn collect_extract_files_scans_folders_recursively_and_dedupes() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("batch/sub");
+        fs::create_dir_all(&nested).unwrap();
+        let direct_pkg = root.path().join("direct.pkg");
+        let nested_mpkg = nested.join("scene.MPKG");
+        let nested_tex = root.path().join("batch/icon.tex");
+        let ignored = nested.join("readme.txt");
+        fs::write(&direct_pkg, b"pkg").unwrap();
+        fs::write(&nested_mpkg, b"mpkg-data").unwrap();
+        fs::write(&nested_tex, b"tex!").unwrap();
+        fs::write(&ignored, b"ignore").unwrap();
+
+        let entries = tauri::async_runtime::block_on(collect_extract_files(vec![
+            direct_pkg.to_string_lossy().into_owned(),
+            root.path().join("batch").to_string_lossy().into_owned(),
+            nested_mpkg.to_string_lossy().to_uppercase(),
+            ignored.to_string_lossy().into_owned(),
+        ]))
+        .unwrap();
+        let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["direct.pkg", "icon.tex", "scene.MPKG"]);
+        assert_eq!(entries[0].size, 3);
+        assert_eq!(entries[1].size, 4);
+        assert_eq!(entries[2].size, 9);
     }
 }

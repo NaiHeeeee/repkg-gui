@@ -12,7 +12,7 @@
     "local_wallpapers": "ローカルの壁紙",
     "manual_extract": "手動抽出",
     "select_output": "出力先",
-    "drag_drop": "ここに .pkg または .tex ファイルをドロップするか、クリックして選択",
+    "drag_drop": "ここに .pkg、.mpkg、.tex ファイルやフォルダーをドロップするか、クリックして選択",
     "load_failed": "読み込み失敗",
     "no_wallpapers": "壁紙が見つかりません",
     "ensure_path": "Steam ワークショップのパスが存在し、壁紙ファイルが含まれているか確認してください。"
@@ -101,7 +101,8 @@
     "set_extract_path_first": "先に出力先フォルダーを設定してください。",
     "enter_valid_path": "Steam ワークショップのパスを入力してください。",
     "enter_extract_path": "出力先フォルダーのパスを入力",
-    "select_pkg_files": "先に .pkg または .tex ファイルを選択してください。",
+    "select_pkg_files": "先に .pkg、.mpkg、または .tex ファイルを選択してください。",
+    "no_supported_files_found": "抽出可能な .pkg、.mpkg、または .tex ファイルが見つかりませんでした。",
     "select_folder_error": "フォルダーの選択に失敗しました：{error}",
     "open_folder_error": "フォルダーを開けませんでした：{error}",
     "select_file_error": "ファイルの選択に失敗しました：{error}",

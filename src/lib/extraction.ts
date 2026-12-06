@@ -171,7 +171,7 @@ export async function extractPackages(files: readonly PackageFile[]) {
     for (const file of files) {
       let folderName = null;
       if (separate) {
-        const stem = file.name.replace(/\.(pkg|tex)$/i, '') || file.name;
+        const stem = file.name.replace(/\.(pkg|mpkg|tex)$/i, '') || file.name;
         folderName = stem;
         for (let suffix = 1; options.overwrite && usedNames.has(folderName.toLowerCase()); suffix++) {
           folderName = stem + '_' + suffix;

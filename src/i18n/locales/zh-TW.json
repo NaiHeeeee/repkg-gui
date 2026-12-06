@@ -12,7 +12,7 @@
     "local_wallpapers": "本機桌布",
     "manual_extract": "手動提取",
     "select_output": "提取到",
-    "drag_drop": "將 .pkg 或 .tex 檔案拖曳到這裡，或點擊選擇",
+    "drag_drop": "將 .pkg、.mpkg、.tex 檔案或資料夾拖曳到這裡，或點擊選擇",
     "load_failed": "載入失敗",
     "no_wallpapers": "找不到桌布",
     "ensure_path": "請確認 Steam 工作坊路徑存在且包含桌布檔案。"
@@ -101,7 +101,8 @@
     "set_extract_path_first": "請先設定輸出資料夾路徑。",
     "enter_valid_path": "請輸入 Steam 工作坊路徑。",
     "enter_extract_path": "請輸入輸出資料夾路徑",
-    "select_pkg_files": "請先選擇要提取的 .pkg 或 .tex 檔案。",
+    "select_pkg_files": "請先選擇要提取的 .pkg、.mpkg 或 .tex 檔案。",
+    "no_supported_files_found": "找不到可提取的 .pkg、.mpkg 或 .tex 檔案。",
     "select_folder_error": "選擇資料夾失敗：{error}",
     "open_folder_error": "開啟資料夾失敗：{error}",
     "select_file_error": "選擇檔案失敗：{error}",

@@ -1,3 +1,5 @@
+pub(crate) use repkg_core::package::MAX_PACKAGE_ENTRY_PATH_BYTES;
+
 #[cfg(not(feature = "dynamic-core"))]
 pub(crate) use repkg_core::{extract_file, path_safety, ExtractRequest, FilterMode};
 

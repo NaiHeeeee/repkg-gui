@@ -13,7 +13,7 @@ use tauri_plugin_opener::OpenerExt;
 // 引入 RePKG 模块
 mod repkg;
 mod core_engine;
-use repkg::{extract_pkg, get_file_info, retry_extract_recovery};
+use repkg::{collect_extract_files, extract_pkg, get_file_info, retry_extract_recovery};
 
 // 引入壁纸编辑器模块
 mod wallpaper_editor;
@@ -310,7 +310,7 @@ fn open_folder(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let path = path.replace('/', "\\");
     if !Path::new(&path).is_dir() {
-        return Err(format!("路径不存在: {}", path));
+        return Err(format!("路径不存在: {path}"));
     }
 
     #[cfg(target_os = "windows")]
@@ -322,7 +322,7 @@ fn open_folder(path: String) -> Result<(), String> {
 
     cmd.arg(&path)
         .spawn()
-        .map_err(|e| format!("无法打开文件夹: {}", e))?;
+        .map_err(|e| format!("无法打开文件夹: {e}"))?;
     Ok(())
 }
 
@@ -417,7 +417,7 @@ fn open_shell(app: tauri::AppHandle, path: String) -> Result<(), String> {
     }
     app.opener()
         .open_url(&path, None::<&str>)
-        .map_err(|e| format!("无法打开链接: {}", e))
+        .map_err(|e| format!("无法打开链接: {e}"))
 }
 
 fn is_allowed_shell_url(path: &str) -> bool {
@@ -699,6 +699,7 @@ pub fn run() {
             is_window_maximized,
             extract_pkg,
             retry_extract_recovery,
+            collect_extract_files,
             get_file_info,
             import_to_wallpaper_editor,
             find_wallpaper_engine_steamapps,

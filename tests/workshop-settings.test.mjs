@@ -350,6 +350,47 @@ test('batch extraction keeps skipped files and shows only the latest returned re
   }
 });
 
+test('batch extraction strips .mpkg extension and deduplicates colliding folder names', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  const output = 'C:\\extracted';
+  const calls = [];
+  globalThis.isTauri = true;
+  globalThis.document = { documentElement: {}, createElement: () => ({}) };
+  globalThis.window = { __TAURI_INTERNALS__: { invoke(command, args) {
+    assert.equal(command, 'extract_pkg');
+    calls.push({ input: args.input, folderName: args.options.folder_name });
+    return { output: output + '\\' + args.options.folder_name, publishedFiles: 1, skippedPaths: [], recoveryConflicts: [], cleanupWarnings: [], unreadableLogs: [] };
+  } } };
+  try {
+    const { settings } = await server.ssrLoadModule('/lib/settings.ts');
+    const { notification } = await server.ssrLoadModule('/lib/notifications.ts');
+    const { extractPackages } = await server.ssrLoadModule('/lib/extraction.ts');
+    settings['extract-path-manual'] = output;
+    settings['create-folder-per-wallpaper'] = true;
+    settings['overwrite-files'] = true;
+    const batch = extractPackages([
+      { name: 'mobile.mpkg', path: 'D:\\a\\mobile.mpkg', size: 10 },
+      { name: 'scene.pkg', path: 'D:\\b\\scene.pkg', size: 20 },
+      { name: 'scene.MPKG', path: 'D:\\c\\scene.MPKG', size: 30 },
+      { name: 'icon.tex', path: 'D:\\d\\icon.tex', size: 40 },
+    ]);
+    await new Promise(setImmediate);
+    notification.value.finish();
+    await batch;
+    assert.deepEqual(calls, [
+      { input: 'D:\\a\\mobile.mpkg', folderName: 'mobile' },
+      { input: 'D:\\b\\scene.pkg', folderName: 'scene' },
+      { input: 'D:\\c\\scene.MPKG', folderName: 'scene_1' },
+      { input: 'D:\\d\\icon.tex', folderName: 'icon' },
+    ]);
+  } finally {
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.isTauri;
+    await server.close();
+  }
+});
+
 test('flushSettings retries pending edits after a failed save and reports retry outcome', async () => {
   const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
   let shouldFail = true;

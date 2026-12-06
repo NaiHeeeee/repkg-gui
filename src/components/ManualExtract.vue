@@ -14,9 +14,9 @@
                       d="M12 2.25V10M9.25 7.25L12 10L14.75 7.25" />
               </svg>
               <p class="mt-4 text-lg font-medium text-[var(--text-primary)]">{{ t('extract.drag_drop') }}</p>
-              <input type="file" id="file-input" ref="fileInput" @click.stop @change="pickBrowserFiles" class="hidden" multiple accept=".pkg,.tex">
+              <input type="file" id="file-input" ref="fileInput" @click.stop @change="pickBrowserFiles" class="hidden" multiple accept=".pkg,.mpkg,.tex">
           </div>
-          <div id="file-list" class="mt-4 space-y-2">
+          <div id="file-list" class="mt-4 max-h-72 overflow-y-auto space-y-2">
               <div v-for="file in files" :key="file.path" class="flex items-center justify-between gap-3 p-2 glass-effect rounded-lg text-sm">
                   <div class="min-w-0 flex items-center gap-2">
                       <button type="button" class="shrink-0 px-2 hover:text-[var(--danger-text)]"
@@ -68,28 +68,40 @@ const fileInput = ref<HTMLInputElement>();
 const files = ref<PackageFile[]>([]);
 const dragging = ref(false);
 const desktop = isDesktop();
-const isSupportedFile = (name: string) => /\.(pkg|tex)$/i.test(name);
+const windowsDesktop = desktop && /windows/i.test(navigator.userAgent);
+const isSupportedFile = (name: string) => /\.(pkg|mpkg|tex)$/i.test(name);
 let stopListening: (() => void) | undefined;
 let disposed = false;
 
+function pathKey(path: string) {
+  const normalized = path.replaceAll('\\', '/');
+  return windowsDesktop ? normalized.toLowerCase() : normalized;
+}
+
 function add(entries: PackageFile[]) {
-  const known = new Set(files.value.map(file => file.path.replaceAll('\\', '/')));
+  const known = new Set(files.value.map(file => pathKey(file.path)));
   for (const file of entries) {
-    const key = file.path.replaceAll('\\', '/');
+    const key = pathKey(file.path);
     if (known.has(key)) continue;
     known.add(key);
     files.value.push(file);
   }
 }
 
-async function addPaths(paths: string[]) {
-  const entries = [];
-  for (const path of paths.filter(isSupportedFile)) {
-    const info = await call('get_file_info', { path }).catch(() => null);
-    if (info?.is_dir) continue;
-    entries.push({ name: path.split(/[/\\]/).pop() ?? path, path, size: info?.size ?? 0 });
+async function addPaths(paths: string[], notifyWhenEmpty = false) {
+  if (disposed || !paths.length) return;
+  try {
+    const entries = await call('collect_extract_files', { paths });
+    if (disposed) return;
+    if (entries.length) {
+      add(entries);
+    } else if (notifyWhenEmpty) {
+      void notify(t('messages.no_supported_files_found'), { duration: 3000 });
+    }
+  } catch (error) {
+    if (disposed) return;
+    void notify(t('messages.select_file_error', { error: String(error) }));
   }
-  add(entries);
 }
 
 function addBrowserFiles(entries: FileList | null | undefined) {
@@ -108,7 +120,7 @@ async function choose() {
     return;
   }
   try {
-    const paths = await selectFiles(['pkg', 'tex'], true);
+    const paths = await selectFiles(['pkg', 'mpkg', 'tex'], true);
     if (paths) await addPaths(Array.isArray(paths) ? paths : [paths]);
   } catch (error) {
     void notify(t('messages.select_file_error', { error: String(error) }));
@@ -137,19 +149,42 @@ function drop(event: DragEvent) {
 onMounted(async () => {
   if (!desktop) return;
   let draggingPackages = false;
+  let overDropzone = false;
+  let dragToken = 0;
   stopListening = await getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (disposed) return;
     if (payload.type === 'leave') {
-      draggingPackages = dragging.value = false;
+      dragToken++;
+      draggingPackages = overDropzone = dragging.value = false;
       return;
     }
-    if (payload.type === 'enter') draggingPackages = payload.paths.some(isSupportedFile);
     const { x, y } = payload.position;
     const target = document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio);
     const over = !!dropzone.value?.contains(target);
+    overDropzone = over;
+    if (payload.type === 'enter') {
+      const token = ++dragToken;
+      draggingPackages = payload.paths.some(isSupportedFile);
+      if (!draggingPackages && payload.paths.length) {
+        void (async () => {
+          for (const path of payload.paths.slice(0, 32)) {
+            if (disposed || token !== dragToken) return;
+            const info = await call('get_file_info', { path }).catch(() => null);
+            if (disposed || token !== dragToken) return;
+            if (info?.is_dir) {
+              draggingPackages = true;
+              dragging.value = overDropzone;
+              return;
+            }
+          }
+        })();
+      }
+    }
     dragging.value = payload.type !== 'drop' && over && draggingPackages;
     if (payload.type === 'drop') {
-      draggingPackages = false;
-      if (over) void addPaths(payload.paths);
+      dragToken++;
+      draggingPackages = overDropzone = false;
+      if (over) void addPaths(payload.paths, true);
     }
   }).catch(() => undefined);
   if (disposed) stopListening?.();

@@ -12,7 +12,7 @@
     "local_wallpapers": "Local wallpapers",
     "manual_extract": "Manual extraction",
     "select_output": "Extract to",
-    "drag_drop": "Drop .pkg or .tex files here, or click to select",
+    "drag_drop": "Drop .pkg, .mpkg, .tex files or folders here, or click to select",
     "load_failed": "Failed to load",
     "no_wallpapers": "No wallpapers found",
     "ensure_path": "Make sure the Steam Workshop folder exists and contains wallpapers."
@@ -101,7 +101,8 @@
     "set_extract_path_first": "Set an output folder first.",
     "enter_valid_path": "Enter a Steam Workshop path.",
     "enter_extract_path": "Enter output folder path",
-    "select_pkg_files": "Select at least one .pkg or .tex file first.",
+    "select_pkg_files": "Select at least one .pkg, .mpkg, or .tex file first.",
+    "no_supported_files_found": "No .pkg, .mpkg, or .tex files were found.",
     "select_folder_error": "Failed to select folder: {error}",
     "open_folder_error": "Failed to open folder: {error}",
     "select_file_error": "Failed to select file: {error}",

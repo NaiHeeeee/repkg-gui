@@ -1,6 +1,6 @@
 <h1><img src="./assets/readme/hero-motion.gif" width="100%" alt="RePKG-GUI · Wallpaper Engine 场景壁纸解包"></h1>
 
-在 Windows 上浏览 Steam 创意工坊壁纸、批量提取场景 `.pkg` 资源，或将场景导入 Wallpaper Engine 编辑器继续编辑。
+在 Windows 上浏览 Steam 创意工坊壁纸、批量提取场景 `.pkg` / `.mpkg` 资源，或将场景导入 Wallpaper Engine 编辑器继续编辑。
 
 **[下载 Windows 安装包](https://github.com/NaiHeeeee/repkg-gui/releases)** · [快速上手](#快速上手) · [功能概览](#功能概览) · [English](./README_en.md)
 
@@ -15,7 +15,7 @@
 2. 在 **本地壁纸** 页面选择已下载的场景壁纸；若列表为空，可在 **设置 → Steam 创意工坊** 中填写 Steam 库文件夹或 `steamapps/workshop/content/431960` 路径。
 3. 点击壁纸卡片打开详情（或右键菜单快捷操作），选择 **开始提取** 导出资源，或选择 **导入壁纸编辑器** 生成可编辑项目。
 
-如需直接解包本地 `.pkg` 文件，可切换到 **手动提取**，拖入或选择一个或多个 `.pkg` 文件，确认输出目录后点击 **开始提取**，完成后可直接点击 **打开提取文件夹** 查看结果。
+如需直接解包本地 `.pkg`、`.mpkg` 或 `.tex` 文件，可切换到 **手动提取**，拖入文件或文件夹（支持批量扫描），或点击选择多个文件，确认输出目录后点击 **开始提取**，完成后可直接点击 **打开提取文件夹** 查看结果。
 
 ## 功能概览
 
