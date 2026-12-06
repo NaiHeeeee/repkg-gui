@@ -140,8 +140,12 @@ jobs:
           workspaces: |
             android/rust-jni -> target
 
+      - name: Install cargo-binstall
+        uses: taiki-e/install-action@cargo-binstall
+
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        shell: bash
+        run: cargo binstall --no-confirm cargo-ndk@4.1.2
 
       - name: Run Rust JNI unit tests
         shell: bash
