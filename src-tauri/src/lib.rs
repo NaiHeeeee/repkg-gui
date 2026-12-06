@@ -246,18 +246,16 @@ fn merge_settings(
     }
     let _file_lock = ExclusiveFileLock::acquire(&path.with_extension("json.lock"))?;
 
-    if let Some(revision) = revision {
-        let contents = serde_json::to_string_pretty(&serde_json::Value::Object(changes))
-            .map_err(|e| format!("无法序列化设置: {e}"))?;
-        return recover_settings(path, revision, &contents);
-    }
-
-    let mut merged = match settings_bytes(path).map_err(|e| format!("无法读取原设置: {e}"))? {
-        Some(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
-            Ok(serde_json::Value::Object(object)) => object,
-            _ => return Err(format!("SETTINGS_CORRUPT:{:x}", Sha256::digest(&bytes))),
-        },
-        None => serde_json::Map::new(),
+    let mut merged = if revision.is_some() {
+        serde_json::Map::new()
+    } else {
+        match settings_bytes(path).map_err(|e| format!("无法读取原设置: {e}"))? {
+            Some(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                Ok(serde_json::Value::Object(object)) => object,
+                _ => return Err(format!("SETTINGS_CORRUPT:{:x}", Sha256::digest(&bytes))),
+            },
+            None => serde_json::Map::new(),
+        }
     };
 
     for (key, value) in changes {
@@ -279,9 +277,21 @@ fn merge_settings(
         merged.insert(key, value);
     }
 
+    if merged
+        .get("workshop-paths")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|paths| paths.iter().all(serde_json::Value::is_string))
+    {
+        merged.remove("workshop-path");
+    }
+
     let contents = serde_json::to_string_pretty(&serde_json::Value::Object(merged))
         .map_err(|e| format!("无法序列化设置: {e}"))?;
-    replace_text_file(path, &contents)
+    if let Some(revision) = revision {
+        recover_settings(path, revision, &contents)
+    } else {
+        replace_text_file(path, &contents)
+    }
 }
 
 fn recover_settings(path: &Path, revision: &str, contents: &str) -> Result<(), String> {
@@ -737,6 +747,49 @@ mod settings_tests {
         drop(lock);
         assert!(matches!(read(&retry, false), SettingsFile::Ready { value } if value["theme"] == "dark"));
         assert_eq!(fs::read_to_string(legacy).unwrap(), original);
+    }
+
+    #[test]
+    fn merge_settings_removes_legacy_workshop_path_only_with_a_string_array() {
+        use serde_json::json;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("settings.json");
+        for (paths, remove_legacy) in [
+            (None, false),
+            (Some(json!(["D:/new-library"])), true),
+            (Some(json!([])), true),
+            (Some(json!(["D:/new-library", 42])), false),
+            (Some(json!("D:/new-library")), false),
+        ] {
+            let mut expected = json!({
+                "workshop-path": "D:/old-library",
+                "other-version-setting": {"enabled": true},
+            });
+            if let Some(paths) = paths {
+                expected["workshop-paths"] = paths;
+            }
+            fs::write(&path, expected.to_string()).unwrap();
+
+            let change = json!({"theme": "dark"});
+            merge_settings(&path, None, change.as_object().unwrap().clone(), false).unwrap();
+            expected["theme"] = json!("dark");
+            if remove_legacy {
+                expected.as_object_mut().unwrap().remove("workshop-path");
+            }
+            let SettingsFile::Ready { value } = read_settings(&path).unwrap() else {
+                panic!("merged settings could not be read");
+            };
+            assert_eq!(value, expected);
+        }
+
+        fs::write(&path, r#"{"workshop-path":"D:/old-library","other-version-setting":true}"#).unwrap();
+        let change = json!({"workshop-paths": []});
+        merge_settings(&path, None, change.as_object().unwrap().clone(), false).unwrap();
+        let SettingsFile::Ready { value } = read_settings(&path).unwrap() else {
+            panic!("merged settings could not be read");
+        };
+        assert_eq!(value, json!({"workshop-paths": [], "other-version-setting": true}));
     }
 
     #[test]

@@ -45,7 +45,6 @@ interface Settings {
   'overwrite-files': boolean;
   'extract-path': string;
   'extract-path-manual': string;
-  'workshop-path': string;
   'workshop-paths': string[];
   'custom-background': BackgroundSettings | null;
 }
@@ -70,7 +69,6 @@ const defaults: Settings = {
   'overwrite-files': false,
   'extract-path': '',
   'extract-path-manual': '',
-  'workshop-path': '',
   'workshop-paths': [],
   'custom-background': null
 };
@@ -164,6 +162,9 @@ async function readSettings() {
         catch { delete stored[jsonKey]; }
       }
     }
+    if (!Array.isArray(stored['workshop-paths'])) {
+      stored['workshop-path'] = localStorage.getItem('repkg-workshop-path');
+    }
   }
 
   return parseSettings(stored);
@@ -191,7 +192,7 @@ function parseSettings(stored: Record<string, unknown>) {
         Object.assign(parsed, { [key]: value === true || value === 'true' });
       }
     } else if (typeof value === 'string') {
-      const clean = key === 'workshop-path' || key === 'extract-path' || key === 'extract-path-manual'
+      const clean = key === 'extract-path' || key === 'extract-path-manual'
         ? normalizePath(value) : value;
       Object.assign(parsed, { [key]: clean });
     }
@@ -200,10 +201,9 @@ function parseSettings(stored: Record<string, unknown>) {
     parsed['extract-filter-mode'] = 'media';
   }
   parsed['only-images'] = parsed['extract-filter-mode'] === 'media';
-  if (!parsed['workshop-paths'].length && parsed['workshop-path']) {
-    parsed['workshop-paths'] = [parsed['workshop-path']];
-  } else if (parsed['workshop-paths'].length && !parsed['workshop-path']) {
-    parsed['workshop-path'] = parsed['workshop-paths'][0];
+  const legacyPath = stored['workshop-path'];
+  if (!Array.isArray(stored['workshop-paths']) && typeof legacyPath === 'string') {
+    parsed['workshop-paths'] = dedupePaths([legacyPath]);
   }
   return parsed;
 }
@@ -464,6 +464,32 @@ function encodeBrowserSetting(value: Settings[keyof Settings]) {
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
+function writeBrowserSettings(changes: Partial<Settings>) {
+  const previous = new Map<string, string | null>();
+  try {
+    for (const [key, value] of Object.entries(changes)) {
+      const storageKey = 'repkg-' + key;
+      previous.set(storageKey, localStorage.getItem(storageKey));
+      localStorage.setItem(storageKey, encodeBrowserSetting(value));
+    }
+    if (Object.hasOwn(changes, 'workshop-paths')) {
+      const legacyKey = 'repkg-workshop-path';
+      previous.set(legacyKey, localStorage.getItem(legacyKey));
+      localStorage.removeItem(legacyKey);
+    }
+  } catch (error) {
+    for (const [key, value] of [...previous].reverse()) {
+      try {
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+      } catch {
+        // Attempt to restore the remaining keys even if storage is still failing.
+      }
+    }
+    throw error;
+  }
+}
+
 export async function resetSettingsToDefaults() {
   if (loaded === undefined) await initializeSettings();
   const desktop = isDesktop();
@@ -477,24 +503,9 @@ export async function resetSettingsToDefaults() {
   };
 
   if (!desktop) {
-    const previous = new Map<string, string | null>();
     try {
-      for (const [key, value] of Object.entries(next)) {
-        const storageKey = 'repkg-' + key;
-        const old = localStorage.getItem(storageKey);
-        localStorage.setItem(storageKey, encodeBrowserSetting(value));
-        previous.set(storageKey, old);
-      }
+      writeBrowserSettings(next);
     } catch (error) {
-      // Restore the keys already written if browser storage fails partway through.
-      try {
-        for (const [key, value] of previous) {
-          if (value === null) localStorage.removeItem(key);
-          else localStorage.setItem(key, value);
-        }
-      } catch {
-        // The original failure is still reported when storage is unavailable.
-      }
       reportSaveFailure(error);
       return false;
     }
@@ -514,7 +525,7 @@ export async function resetSettingsToDefaults() {
 export async function saveSetting<K extends keyof Settings>(
   key: K, value: Settings[K], kind?: 'automatic'
 ) {
-  if ((key === 'workshop-paths' || key === 'workshop-path') && kind !== 'automatic') {
+  if (key === 'workshop-paths' && kind !== 'automatic') {
     bumpWorkshopPathRevision();
   }
   if (loaded === undefined) await initializeSettings();
@@ -522,18 +533,22 @@ export async function saveSetting<K extends keyof Settings>(
   let nextValue = value;
   if (key === 'workshop-paths' && Array.isArray(value)) {
     nextValue = dedupePaths(value) as Settings[K];
-    settings['workshop-path'] = (nextValue as string[])[0] ?? '';
-  } else if ((key === 'workshop-path' || key === 'extract-path' || key === 'extract-path-manual') && typeof value === 'string') {
+  } else if ((key === 'extract-path' || key === 'extract-path-manual') && typeof value === 'string') {
     nextValue = normalizePath(value) as Settings[K];
   }
-  settings[key] = nextValue;
+  const desktop = isDesktop();
+  if (desktop || key !== 'workshop-paths') settings[key] = nextValue;
   if (key === 'extract-filter-mode') settings['only-images'] = nextValue === 'media';
 
-  if (!isDesktop()) {
+  if (!desktop) {
     try {
-      localStorage.setItem('repkg-' + key, encodeBrowserSetting(nextValue));
-      if (key === 'extract-filter-mode') localStorage.setItem('repkg-only-images', String(settings['only-images']));
-      if (key === 'workshop-paths') localStorage.setItem('repkg-workshop-path', settings['workshop-path']);
+      if (key === 'workshop-paths') {
+        writeBrowserSettings({ [key]: nextValue });
+        settings[key] = nextValue;
+      } else {
+        localStorage.setItem('repkg-' + key, encodeBrowserSetting(nextValue));
+        if (key === 'extract-filter-mode') localStorage.setItem('repkg-only-images', String(settings['only-images']));
+      }
       loaded = true;
       return true;
     } catch (error) {
@@ -544,7 +559,6 @@ export async function saveSetting<K extends keyof Settings>(
 
   edits[key] = nextValue;
   if (key === 'extract-filter-mode') edits['only-images'] = settings['only-images'];
-  if (key === 'workshop-paths') edits['workshop-path'] = settings['workshop-path'];
   if (key === 'custom-background') {
     replacedBackground = true;
     backgroundPatch = {};
@@ -586,13 +600,17 @@ function validateImportedSetting(key: keyof Settings, value: unknown) {
 export async function importLegacySettings(file: File) {
   const stored = JSON.parse(await file.text());
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw new Error(file.name);
+  const hasLegacyWorkshopPath = Object.hasOwn(stored, 'workshop-path');
+  if (hasLegacyWorkshopPath && typeof stored['workshop-path'] !== 'string') {
+    throw new Error('Invalid setting: workshop-path');
+  }
   const keys = (Object.keys(defaults) as (keyof Settings)[]).filter(key => Object.hasOwn(stored, key));
-  if (!keys.length) throw new Error(file.name);
+  if (!keys.length && !hasLegacyWorkshopPath) throw new Error(file.name);
   for (const key of keys) {
     if (!validateImportedSetting(key, stored[key])) throw new Error(`Invalid setting: ${key}`);
   }
   const parsed = parseSettings(stored);
-  if (keys.includes('workshop-path') && !keys.includes('workshop-paths')) keys.push('workshop-paths');
+  if (hasLegacyWorkshopPath && !keys.includes('workshop-paths')) keys.push('workshop-paths');
   if (loaded === undefined) await initializeSettings();
   if (keys.includes('only-images') && !keys.includes('extract-filter-mode')) keys.push('extract-filter-mode');
   const saves = keys.filter(key => key !== 'only-images').map(key => saveSetting(key, parsed[key]));

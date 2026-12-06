@@ -63,6 +63,8 @@ test('an offline configured library can be retried and legacy settings import on
       ['{"theme":123}', 'theme'],
       ['{"workshop-paths":true}', 'workshop-paths'],
       ['{"workshop-paths":[123]}', 'workshop-paths'],
+      ['{"workshop-path":123}', 'workshop-path'],
+      ['{"workshop-path":null,"workshop-paths":[]}', 'workshop-path'],
       ['{"custom-background":"invalid"}', 'custom-background'],
     ]) {
       await assert.rejects(
@@ -180,7 +182,7 @@ test('in-flight scan does not overwrite workshop paths imported via legacy setti
     await Promise.all([scanPromise, importPromise]);
     await settings.flushSettings();
     assert.deepEqual(settings.settings['workshop-paths'], [importedNew]);
-    assert.deepEqual(writes, [{ 'workshop-paths': [importedNew], 'workshop-path': importedNew }]);
+    assert.deepEqual(writes, [{ 'workshop-paths': [importedNew] }]);
   } finally {
     delete globalThis.window;
     delete globalThis.document;
@@ -489,6 +491,7 @@ test('mid-session settings corruption triggers re-reading revision and recovery'
     assert.equal(await settings.saveSetting('theme', 'dark'), true);
     assert.equal(writes.length, 1);
     assert.equal(writes[0].revision, 'rev-mid-session');
+    assert.equal(Object.hasOwn(writes[0].changes, 'workshop-path'), false);
     assert.equal(writes[0].changes.theme, 'dark');
   } finally {
     delete globalThis.window;
@@ -895,6 +898,7 @@ test('desktop reset replaces all settings after an in-flight preference write', 
         return firstWrite.then(() => Object.assign(disk['custom-background'], args.changes['custom-background']));
       }
       Object.assign(disk, args.changes);
+      if (Array.isArray(disk['workshop-paths'])) delete disk['workshop-path'];
       return;
     }
     throw new Error('Unexpected command ' + command);
@@ -932,7 +936,6 @@ test('desktop reset replaces all settings after an in-flight preference write', 
       'overwrite-files': false,
       'extract-path': output,
       'extract-path-manual': output,
-      'workshop-path': '',
       'workshop-paths': [],
       'custom-background': null,
     };
@@ -952,13 +955,111 @@ test('desktop reset replaces all settings after an in-flight preference write', 
   }
 });
 
+test('desktop reads a legacy workshop path and imports only the normalized array', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  const writes = [];
+  globalThis.isTauri = true;
+  globalThis.document = { documentElement: {}, createElement: () => ({}) };
+  globalThis.window = { __TAURI_INTERNALS__: { invoke(command, args) {
+    if (command === 'read_settings_file') {
+      return { status: 'ready', value: { 'workshop-path': '  D:/old-library/  ' } };
+    }
+    if (command === 'write_settings_file') {
+      writes.push(args.changes);
+      return;
+    }
+    throw new Error('Unexpected command ' + command);
+  } } };
+  const settingsFile = value => new File([JSON.stringify(value)], 'settings.json');
+
+  try {
+    const { initializeSettings, importLegacySettings, saveSetting, settings } =
+      await server.ssrLoadModule('/lib/settings.ts');
+    assert.equal(await initializeSettings(), true);
+    assert.deepEqual(settings['workshop-paths'], ['D:\\old-library']);
+    assert.equal(Object.hasOwn(settings, 'workshop-path'), false);
+    assert.deepEqual(writes, []);
+
+    assert.equal(await saveSetting('theme', 'dark'), true);
+    assert.equal(await importLegacySettings(settingsFile({ 'workshop-path': ' X:/imported/ ' })), true);
+    assert.deepEqual(settings['workshop-paths'], ['X:\\imported']);
+    assert.equal(await importLegacySettings(settingsFile({
+      'workshop-path': 'D:/stale',
+      'workshop-paths': [],
+    })), true);
+    assert.deepEqual(settings['workshop-paths'], []);
+    assert.deepEqual(writes, [{ theme: 'dark' }, { 'workshop-paths': ['X:\\imported'] }, { 'workshop-paths': [] }]);
+  } finally {
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.isTauri;
+    await server.close();
+  }
+});
+
+test('browser migrates a legacy workshop path and rolls back a failed save and cleanup', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  const storage = new Map([['repkg-workshop-path', ' D:/old-library/ ']]);
+  const before = new Map(storage);
+  let failWrite = true;
+  let failRemoval = true;
+  globalThis.isTauri = false;
+  globalThis.document = { documentElement: {}, createElement: () => ({}) };
+  globalThis.window = {};
+  const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: key => storage.get(key) ?? null,
+      setItem(key, value) {
+        if (key === 'repkg-workshop-paths' && failWrite) {
+          failWrite = false;
+          throw new Error('Browser storage unavailable');
+        }
+        storage.set(key, value);
+      },
+      removeItem(key) {
+        if (key === 'repkg-workshop-path' && failRemoval) {
+          failRemoval = false;
+          throw new Error('Browser storage unavailable');
+        }
+        storage.delete(key);
+      },
+    },
+  });
+  try {
+    const { initializeSettings, saveSetting, settings } = await server.ssrLoadModule('/lib/settings.ts');
+    assert.equal(await initializeSettings(), true);
+    assert.deepEqual(settings['workshop-paths'], ['D:\\old-library']);
+    assert.equal(Object.hasOwn(settings, 'workshop-path'), false);
+    assert.deepEqual(storage, before);
+
+    for (const replacement of [['X:/new-library'], []]) {
+      assert.equal(await saveSetting('workshop-paths', replacement), false);
+      assert.deepEqual(settings['workshop-paths'], ['D:\\old-library']);
+      assert.deepEqual(storage, before);
+    }
+    assert.equal(await saveSetting('workshop-paths', []), true);
+    assert.deepEqual(settings['workshop-paths'], []);
+    assert.deepEqual(storage, new Map([['repkg-workshop-paths', '[]']]));
+  } finally {
+    if (localStorageDescriptor) Object.defineProperty(globalThis, 'localStorage', localStorageDescriptor);
+    else delete globalThis.localStorage;
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.isTauri;
+    await server.close();
+  }
+});
+
 test('browser reset writes every default key and restores previous storage after a failed write', async () => {
   const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
   const storage = new Map([
     ['repkg-theme', 'dark'],
     ['repkg-language', 'ja-JP'],
     ['repkg-glass-effect', 'true'],
-    ['repkg-workshop-paths', JSON.stringify(['D:\\old-library'])],
+    ['repkg-workshop-path', 'D:\\old-library'],
+    ['repkg-workshop-paths', '[]'],
     ['repkg-only-images', 'true'],
     ['repkg-custom-background', JSON.stringify({ enabled: true, type: 'image', url: 'https://example.com/background.png' })],
     ['unrelated-local-storage', 'keep'],
@@ -980,7 +1081,13 @@ test('browser reset writes every default key and restores previous storage after
         }
         storage.set(key, value);
       },
-      removeItem: key => storage.delete(key),
+      removeItem(key) {
+        if (key === failKey) {
+          failKey = undefined;
+          throw new Error('Browser storage unavailable');
+        }
+        storage.delete(key);
+      },
     },
   });
   try {
@@ -988,6 +1095,13 @@ test('browser reset writes every default key and restores previous storage after
     const { detectLanguage } = await server.ssrLoadModule('/i18n/index.ts');
     assert.equal(await initializeSettings(), true);
     const beforeSettings = { ...settings };
+    assert.deepEqual(beforeSettings['workshop-paths'], []);
+    assert.equal(await resetSettingsToDefaults(), false);
+    assert.deepEqual(storage, before);
+    assert.deepEqual({ ...settings }, beforeSettings);
+    assert.equal(backgroundImported.value, 0);
+
+    failKey = 'repkg-workshop-path';
     assert.equal(await resetSettingsToDefaults(), false);
     assert.deepEqual(storage, before);
     assert.deepEqual({ ...settings }, beforeSettings);
@@ -1001,7 +1115,8 @@ test('browser reset writes every default key and restores previous storage after
     assert.equal(settings['only-images'], false);
     assert.equal(settings['extract-path'], 'C:\\RePKG-GUI');
     assert.equal(settings['extract-path-manual'], 'C:\\RePKG-GUI');
-    assert.equal(settings['workshop-path'], '');
+    assert.equal(Object.hasOwn(settings, 'workshop-path'), false);
+    assert.equal(storage.has('repkg-workshop-path'), false);
     assert.deepEqual(settings['workshop-paths'], []);
     assert.equal(settings['custom-background'], null);
     assert.equal(backgroundImported.value, 1);
@@ -1054,7 +1169,7 @@ test('reset prevents a pending Workshop path lookup from restoring old paths', a
     assert.equal(await oldSave, false);
     assert.equal(writes.length, 1);
     assert.deepEqual(writes[0]['workshop-paths'], []);
-    assert.equal(writes[0]['workshop-path'], '');
+    assert.equal(Object.hasOwn(writes[0], 'workshop-path'), false);
     assert.equal(settings['extract-path'], 'C:\\RePKG-GUI');
     assert.deepEqual(settings['workshop-paths'], []);
   } finally {
