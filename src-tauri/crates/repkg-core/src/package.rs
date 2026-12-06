@@ -1,5 +1,7 @@
 use super::binary::*;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::fs::{self, File};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::Path;
 
 pub const MAX_PACKAGE_ENTRY_PATH_BYTES: usize = 4096;
 
@@ -137,4 +139,44 @@ pub(crate) fn write_package_header(writer: &mut impl Write, package: &mut Packag
     }
     package.data_start = header_size;
     Ok(())
+}
+
+pub fn read_package_entry_by_name(
+    path: &Path,
+    entry_name: &str,
+    max_bytes: usize,
+) -> io::Result<Option<Vec<u8>>> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let package = read_package(&mut reader, false)?;
+    let Some(entry) = package
+        .entries
+        .iter()
+        .find(|entry| entry.path.eq_ignore_ascii_case(entry_name))
+    else {
+        return Ok(None);
+    };
+    let length = entry.length as usize;
+    if length > max_bytes {
+        return Err(invalid("Embedded package entry exceeds size limit"));
+    }
+    reader.seek(SeekFrom::Start(
+        package.data_start + u64::from(entry.offset),
+    ))?;
+    Ok(Some(read_bytes(&mut reader, length)?))
+}
+
+pub fn extract_package_entry_to_file(
+    package_path: &Path,
+    entry_name: &str,
+    out_path: &Path,
+    max_bytes: usize,
+) -> io::Result<bool> {
+    let Some(bytes) = read_package_entry_by_name(package_path, entry_name, max_bytes)? else {
+        return Ok(false);
+    };
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(out_path, bytes)?;
+    Ok(true)
 }

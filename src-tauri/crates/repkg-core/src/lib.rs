@@ -17,12 +17,25 @@ use path_safety::valid_file_name;
 pub use protocol::{ExtractRequest, FilterMode};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
-#[cfg(test)]
-use {binary::read_bytes, std::io::Cursor};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tex_converter::{convert_tex, converted_extension, tex_json};
 use tex_reader::read_conversion_tex;
 use tex_types::Tex;
+#[cfg(test)]
+use {binary::read_bytes, std::io::Cursor};
+
+#[derive(Debug, Clone)]
+pub struct ExtractProgress<'a> {
+    pub current: usize,
+    pub total: usize,
+    pub entry_path: &'a str,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct ExtractSummary {
+    pub extracted_files: Vec<PathBuf>,
+}
 
 const MEDIA_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "mp4", "webm", "bmp", "tif", "tiff", "webp", "avi", "mov", "mkv",
@@ -44,19 +57,81 @@ fn allows(filter: &FilterMode, extension: &str, raw_tex_media: bool) -> bool {
     }
 }
 
+fn check_cancelled(cancel: Option<&AtomicBool>) -> io::Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Extraction cancelled",
+        ));
+    }
+    Ok(())
+}
+
 pub fn extract_file(request: &ExtractRequest) -> io::Result<()> {
-    let mut input = BufReader::new(File::open(&request.input)?);
+    extract_file_with_hooks(request, None, &mut |_| {}).map(|_| ())
+}
+
+pub fn extract_file_with_hooks(
+    request: &ExtractRequest,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(ExtractProgress<'_>),
+) -> io::Result<ExtractSummary> {
+    check_cancelled(cancel)?;
+    extract_with_hooks(
+        request,
+        File::open(&request.input)?,
+        cancel,
+        on_progress,
+        false,
+    )
+}
+
+/// Extracts original entries before generated artifacts so originals can claim their names first.
+pub fn extract_file_preserving_entries(
+    request: &ExtractRequest,
+    input: File,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(ExtractProgress<'_>),
+) -> io::Result<ExtractSummary> {
+    extract_with_hooks(request, input, cancel, on_progress, true)
+}
+
+fn extract_with_hooks(
+    request: &ExtractRequest,
+    input: File,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(ExtractProgress<'_>),
+    originals_first: bool,
+) -> io::Result<ExtractSummary> {
+    check_cancelled(cancel)?;
+    let mut input = BufReader::new(input);
     fs::create_dir_all(&request.output)?;
     let root = request.output.canonicalize()?;
+    let mut summary = ExtractSummary::default();
     match extension(&request.input).as_str() {
         "tex" => {
             let name = request
                 .input
                 .file_name()
                 .ok_or_else(|| invalid("Missing TEX file name"))?;
-            let path = safe_archive_path(&name.to_string_lossy())?;
+            let name_str = name.to_string_lossy();
+            let path = safe_archive_path(&name_str)?;
+            on_progress(ExtractProgress {
+                current: 1,
+                total: 1,
+                entry_path: &name_str,
+            });
+            check_cancelled(cancel)?;
             let tex = read_conversion_tex(&mut input)?;
-            write_texture(request, &root, &path, &tex, true)
+            write_texture(
+                request,
+                &root,
+                &path,
+                &tex,
+                true,
+                &mut summary.extracted_files,
+            )?;
+            Ok(summary)
         }
         "pkg" | "mpkg" => {
             let package = read_package(&mut input, false)?;
@@ -65,8 +140,20 @@ pub fn extract_file(request: &ExtractRequest) -> io::Result<()> {
                 .iter()
                 .map(|entry| safe_archive_path(&entry.path))
                 .collect::<io::Result<Vec<_>>>()?;
-            for (entry, path) in package.entries.iter().zip(paths) {
-                let ext = extension(&path);
+            let mut entries: Vec<_> = package.entries.iter().zip(paths).collect();
+            if originals_first && !request.no_tex_convert {
+                entries.sort_by_key(|(entry, _)| entry.kind == EntryType::Tex);
+            }
+            let total = entries.len();
+            for (index, (entry, path)) in entries.iter().enumerate() {
+                check_cancelled(cancel)?;
+                on_progress(ExtractProgress {
+                    current: index + 1,
+                    total,
+                    entry_path: &entry.path,
+                });
+                check_cancelled(cancel)?;
+                let ext = extension(path);
                 let convert = entry.kind == EntryType::Tex && !request.no_tex_convert;
                 let raw = (!convert || request.keep_raw_tex)
                     && allows(&request.filter, &ext, request.no_tex_convert);
@@ -77,22 +164,40 @@ pub fn extract_file(request: &ExtractRequest) -> io::Result<()> {
                 if raw {
                     input.seek(SeekFrom::Start(start))?;
                     let mut bytes = input.by_ref().take(u64::from(entry.length));
-                    write_output(&root, &path, request.overwrite, |file| {
-                        if io::copy(&mut bytes, file)? != u64::from(entry.length) {
-                            return Err(io::ErrorKind::UnexpectedEof.into());
+                    if let Some(written) = write_output(&root, path, request.overwrite, |file| {
+                        let mut buffer = [0; 64 * 1024];
+                        while bytes.limit() > 0 {
+                            check_cancelled(cancel)?;
+                            let count = bytes.read(&mut buffer)?;
+                            if count == 0 {
+                                return Err(io::ErrorKind::UnexpectedEof.into());
+                            }
+                            file.write_all(&buffer[..count])?;
                         }
+                        check_cancelled(cancel)?;
                         Ok(())
-                    })?;
+                    })? {
+                        summary.extracted_files.push(written);
+                    }
                 }
                 if convert {
-                    let mut section = SectionReader::new(&mut input, start, u64::from(entry.length))?;
+                    check_cancelled(cancel)?;
+                    let mut section =
+                        SectionReader::new(&mut input, start, u64::from(entry.length))?;
                     match read_conversion_tex(&mut section) {
-                        Ok(tex) => write_texture(request, &root, &path, &tex, false)?,
+                        Ok(tex) => write_texture(
+                            request,
+                            &root,
+                            path,
+                            &tex,
+                            false,
+                            &mut summary.extracted_files,
+                        )?,
                         Err(_) => continue,
                     }
                 }
             }
-            Ok(())
+            Ok(summary)
         }
         extension => Err(invalid(format!("Unsupported input extension: {extension}"))),
     }
@@ -104,6 +209,7 @@ fn write_texture(
     path: &Path,
     tex: &Tex,
     standalone: bool,
+    extracted_files: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
     let products = (|| {
         let converted = if standalone || allows(&request.filter, converted_extension(tex)?, false) {
@@ -126,20 +232,24 @@ fn write_texture(
         Err(error) => return Err(error),
     };
     if let Some(converted) = converted {
-        write_output(
+        if let Some(written) = write_output(
             root,
             &path.with_extension(converted.extension),
             request.overwrite,
             |file| file.write_all(&converted.bytes),
-        )?;
+        )? {
+            extracted_files.push(written);
+        }
     }
     if let Some(metadata) = metadata {
-        write_output(
+        if let Some(written) = write_output(
             root,
             &path.with_extension("tex-json"),
             request.overwrite,
             |file| file.write_all(&metadata),
-        )?;
+        )? {
+            extracted_files.push(written);
+        }
     }
     Ok(())
 }
@@ -167,7 +277,7 @@ fn write_output(
     path: &Path,
     overwrite: bool,
     write: impl FnOnce(&mut File) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Option<PathBuf>> {
     let mut directory = root.to_owned();
     for part in path.parent().into_iter().flat_map(Path::components) {
         let Component::Normal(name) = part else {
@@ -197,8 +307,11 @@ fn write_output(
                 .create_new(true)
                 .open(&target)
             {
-                Ok(mut file) => write(&mut file),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+                Ok(mut file) => {
+                    write(&mut file)?;
+                    Ok(Some(target))
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
                 Err(error) => Err(error),
             };
         }
@@ -206,7 +319,8 @@ fn write_output(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    write(&mut File::create(target)?)
+    write(&mut File::create(&target)?)?;
+    Ok(Some(target))
 }
 
 #[cfg(test)]

@@ -587,6 +587,41 @@ fn extraction_filters_final_format_and_independent_texture_artifacts() {
 }
 
 #[test]
+fn mobile_staging_prefers_original_asset_over_tex_conversion() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("source.pkg");
+    let encoded_texture = serialized(&texture(
+        TexImageContainerVersion::V1,
+        TexFormat::R8,
+        &[80; 16],
+    ));
+    package(
+        &archive,
+        vec![
+            PackageEntry::new("assets/sample.tex".into(), encoded_texture),
+            PackageEntry::new("assets/sample.png".into(), b"original".to_vec()),
+        ],
+    );
+    let output = temp.path().join("output");
+    let mut request = request(&archive, &output);
+    request.overwrite = false;
+    let mut progress = Vec::new();
+    let summary = extract_file_preserving_entries(
+        &request,
+        File::open(&archive).unwrap(),
+        None,
+        &mut |event| progress.push((event.current, event.total)),
+    )
+    .unwrap();
+    assert_eq!(progress, [(1, 2), (2, 2)]);
+    assert_eq!(summary.extracted_files.len(), 1);
+    assert_eq!(
+        fs::read(output.join("assets/sample.png")).unwrap(),
+        b"original"
+    );
+}
+
+#[test]
 fn standalone_texture_ignores_filters_and_respects_overwrite() {
     let temporary = tempfile::tempdir().unwrap();
     let output = temporary.path().join("output");
@@ -1393,5 +1428,99 @@ fn pack_tex_round_trips_png_jpeg_gif_and_video() {
     assert_eq!(
         (fallback.header.image_width, fallback.header.image_height),
         (1920, 1080)
+    );
+}
+
+#[test]
+fn extract_file_with_hooks_reports_progress_files_and_supports_cancellation() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let root = tempfile::tempdir().unwrap();
+    let archive = root.path().join("sample.mpkg");
+    package(
+        &archive,
+        vec![
+            PackageEntry::new("a/first.txt".into(), b"one".to_vec()),
+            PackageEntry::new("b/second.txt".into(), b"two".to_vec()),
+            PackageEntry::new("c/third.txt".into(), b"three".to_vec()),
+        ],
+    );
+
+    let output = root.path().join("out");
+    let mut seen = Vec::new();
+    let summary = extract_file_with_hooks(&request(&archive, &output), None, &mut |progress| {
+        seen.push((progress.current, progress.total, progress.entry_path.to_owned()));
+    })
+    .unwrap();
+
+    assert_eq!(
+        seen,
+        vec![
+            (1, 3, "a/first.txt".to_owned()),
+            (2, 3, "b/second.txt".to_owned()),
+            (3, 3, "c/third.txt".to_owned()),
+        ]
+    );
+    assert_eq!(summary.extracted_files.len(), 3);
+    assert!(summary.extracted_files.iter().all(|path| path.is_file()));
+
+    let cancel = AtomicBool::new(false);
+    let cancel_out = root.path().join("cancelled");
+    let mut steps = 0usize;
+    let error = extract_file_with_hooks(
+        &request(&archive, &cancel_out),
+        Some(&cancel),
+        &mut |progress| {
+            steps += 1;
+            if progress.current == 1 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(steps, 1);
+    assert!(!cancel_out.join("a/first.txt").exists());
+}
+
+#[test]
+fn inspect_package_summary_reads_embedded_project_json_and_preview() {
+    let root = tempfile::tempdir().unwrap();
+    let archive = root.path().join("wallpaper.mpkg");
+    let project_json = "\u{feff}{\"title\":\"Warm Scene\",\"preview\":\"thumb.gif\"}";
+    package(
+        &archive,
+        vec![
+            PackageEntry::new("project.json".into(), project_json.as_bytes().to_vec()),
+            PackageEntry::new("thumb.gif".into(), b"GIF89a".to_vec()),
+            PackageEntry::new("materials/bg.tex".into(), vec![0u8; 16]),
+        ],
+    );
+
+    let summary = info::inspect_package_summary(&archive).unwrap();
+    assert_eq!(summary.magic, "PKGV0001");
+    assert_eq!(summary.entry_count, 3);
+    assert_eq!(summary.tex_count, 1);
+    assert!(summary.has_embedded_project_json);
+    assert_eq!(
+        summary.embedded_project_json.as_deref(),
+        Some("{\"title\":\"Warm Scene\",\"preview\":\"thumb.gif\"}")
+    );
+    assert_eq!(summary.embedded_preview_entry.as_deref(), Some("thumb.gif"));
+
+    let preview_out = root.path().join("cache/thumb.gif");
+    assert!(
+        package::extract_package_entry_to_file(&archive, "THUMB.GIF", &preview_out, 1024).unwrap()
+    );
+    assert_eq!(fs::read(&preview_out).unwrap(), b"GIF89a");
+    assert!(
+        !package::extract_package_entry_to_file(&archive, "missing.png", &preview_out, 1024)
+            .unwrap()
+    );
+    assert_eq!(
+        package::read_package_entry_by_name(&archive, "thumb.gif", 3)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidData
     );
 }
