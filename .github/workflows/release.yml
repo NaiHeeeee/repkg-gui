@@ -51,7 +51,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run frontend tests
-        run: node --test tests/workshop-settings.test.mjs
+        run: node --test tests/workshop-settings.test.mjs tests/release-notes.test.mjs
 
       - name: Build frontend
         run: pnpm run build:frontend
@@ -208,8 +208,10 @@ jobs:
           name: standalone-installer
           path: release-assets
 
-      - name: Read release notes from tag
-        run: git tag --list --format='%(contents)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+      - name: Build release notes with changelog
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/build-release-notes.mjs --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release-notes.md"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
