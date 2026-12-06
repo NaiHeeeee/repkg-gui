@@ -2,8 +2,8 @@
     <TitleBar />
     <div class="app-layout h-screen">
         <aside :inert="drawerOpen" class="flex flex-col bg-[var(--bg-secondary)] p-4">
-            <div class="mb-6 flex justify-center">
-                <img src="./assets/icon.svg" alt="" width="30" height="30" class="shrink-0">
+            <div class="mb-5 flex h-9 items-center justify-center">
+                <img src="./assets/icon.svg" alt="" width="38" height="31" class="shrink-0">
                 <h1 class="sr-only">RePKG</h1>
             </div>
             <nav class="flex flex-1 flex-col gap-2">

@@ -1,41 +1,134 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
   <defs>
     <linearGradient id="tile-bg" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#282724"/>
-      <stop offset="100%" stop-color="#191816"/>
+      <stop offset="0%" stop-color="#FDFCF9"/>
+      <stop offset="54%" stop-color="#F5F1E8"/>
+      <stop offset="100%" stop-color="#E7DFD1"/>
     </linearGradient>
+    <radialGradient id="tile-sheen" cx="256" cy="76" r="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.70"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tile-bounce" cx="256" cy="306" r="205" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E07B56" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#E07B56" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="tile-rim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#48453F"/>
-      <stop offset="100%" stop-color="#2B2926"/>
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#B9AC96" stop-opacity="0.52"/>
     </linearGradient>
-    <linearGradient id="accent-arrow" x1="256" y1="104" x2="256" y2="270" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E89274"/>
-      <stop offset="100%" stop-color="#D46E4D"/>
+    <clipPath id="left-clip"><path d="M 165.6 138 L 288.4 138 C 311.787 138 318.643 138 326.344 141.924 A 36 36 0 0 1 342.076 157.656 C 346 165.357 346 172.213 346 195.6 L 346 290.4 C 346 313.787 346 320.643 342.076 328.344 A 36 36 0 0 1 326.344 344.076 C 318.643 348 311.787 348 288.4 348 L 165.6 348 C 142.213 348 135.357 348 127.656 344.076 A 36 36 0 0 1 111.924 328.344 C 108 320.643 108 313.787 108 290.4 L 108 195.6 C 108 172.213 108 165.357 111.924 157.656 A 36 36 0 0 1 127.656 141.924 C 135.357 138 142.213 138 165.6 138 Z"/></clipPath>
+    <clipPath id="right-clip"><path d="M 223.6 138 L 346.4 138 C 369.787 138 376.643 138 384.344 141.924 A 36 36 0 0 1 400.076 157.656 C 404 165.357 404 172.213 404 195.6 L 404 290.4 C 404 313.787 404 320.643 400.076 328.344 A 36 36 0 0 1 384.344 344.076 C 376.643 348 369.787 348 346.4 348 L 223.6 348 C 200.213 348 193.357 348 185.656 344.076 A 36 36 0 0 1 169.924 328.344 C 166 320.643 166 313.787 166 290.4 L 166 195.6 C 166 172.213 166 165.357 169.924 157.656 A 36 36 0 0 1 185.656 141.924 C 193.357 138 200.213 138 223.6 138 Z"/></clipPath>
+    <clipPath id="hero-clip"><path d="M 190 164 L 322 164 C 347.986 164 355.603 164 364.16 168.36 A 40 40 0 0 1 381.64 185.84 C 386 194.397 386 202.014 386 228 L 386 320 C 386 345.986 386 353.603 381.64 362.16 A 40 40 0 0 1 364.16 379.64 C 355.603 384 347.986 384 322 384 L 190 384 C 164.014 384 156.397 384 147.84 379.64 A 40 40 0 0 1 130.36 362.16 C 126 353.603 126 345.986 126 320 L 126 228 C 126 202.014 126 194.397 130.36 185.84 A 40 40 0 0 1 147.84 168.36 C 156.397 164 164.014 164 190 164 Z"/></clipPath>
+
+    <linearGradient id="left-fill" x1="108" y1="138" x2="346" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F0A27D" stop-opacity="0.54"/>
+      <stop offset="100%" stop-color="#DE8059" stop-opacity="0.40"/>
     </linearGradient>
+    <linearGradient id="left-gloss" x1="227" y1="138" x2="227" y2="243" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="left-rim" x1="227" y1="138" x2="227" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+      <stop offset="55%" stop-color="#FFF4EC" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#E5A284" stop-opacity="0.46"/>
+    </linearGradient>
+
+    <linearGradient id="right-fill" x1="166" y1="138" x2="404" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E37E58" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#C95B37" stop-opacity="0.58"/>
+    </linearGradient>
+    <linearGradient id="right-gloss" x1="285" y1="138" x2="285" y2="243" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="right-rim" x1="285" y1="138" x2="285" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.90"/>
+      <stop offset="55%" stop-color="#FFF4EC" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#E5A284" stop-opacity="0.46"/>
+    </linearGradient>
+
+    <linearGradient id="hero-fill" x1="126" y1="164" x2="347" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EC916D" stop-opacity="0.94"/>
+      <stop offset="50%" stop-color="#CF5D37" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#A94120" stop-opacity="0.97"/>
+    </linearGradient>
+    <radialGradient id="hero-glow" cx="300.2" cy="238.8" r="123.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFEAD8" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#FFEAD8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hero-sun" x1="300.2" y1="205.8" x2="300.2" y2="271.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDFB"/>
+      <stop offset="100%" stop-color="#FFE1CA"/>
+    </linearGradient>
+    <linearGradient id="hero-ridge1" x1="126" y1="263" x2="126" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B44322" stop-opacity="0.56"/>
+      <stop offset="100%" stop-color="#8B2E14" stop-opacity="0.72"/>
+    </linearGradient>
+    <linearGradient id="hero-ridge2" x1="126" y1="291.6" x2="126" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8F2E14" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#651F0C" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="hero-gloss" x1="256" y1="164" x2="256" y2="300.4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="hero-bounce" x1="256" y1="384" x2="256" y2="354" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD4BA" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#FFD4BA" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="hero-rim" x1="256" y1="164" x2="256" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDFB" stop-opacity="0.94"/>
+      <stop offset="45%" stop-color="#FFF5EC" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFD6BE" stop-opacity="0.56"/>
+    </linearGradient>
+
+    <filter id="wing-shadow" x="42" y="68" width="428" height="364" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#8A3E20" flood-opacity="0.16"/>
+    </filter>
+    <filter id="hero-shadow" x="84" y="138" width="344" height="304" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#7D3016" flood-opacity="0.26"/>
+    </filter>
   </defs>
+  <!-- Apple G2 Continuous Smooth-Corner Warm Ceramic Base -->
+  <path d="M 190.4 24 L 321.6 24 C 389.163 24 408.968 24 431.215 35.335 A 104 104 0 0 1 476.665 80.785 C 488 103.032 488 122.837 488 190.4 L 488 321.6 C 488 389.163 488 408.968 476.665 431.215 A 104 104 0 0 1 431.215 476.665 C 408.968 488 389.163 488 321.6 488 L 190.4 488 C 122.837 488 103.032 488 80.785 476.665 A 104 104 0 0 1 35.335 431.215 C 24 408.968 24 389.163 24 321.6 L 24 190.4 C 24 122.837 24 103.032 35.335 80.785 A 104 104 0 0 1 80.785 35.335 C 103.032 24 122.837 24 190.4 24 Z" fill="url(#tile-bg)"/>
+  <path d="M 190.4 24 L 321.6 24 C 389.163 24 408.968 24 431.215 35.335 A 104 104 0 0 1 476.665 80.785 C 488 103.032 488 122.837 488 190.4 L 488 321.6 C 488 389.163 488 408.968 476.665 431.215 A 104 104 0 0 1 431.215 476.665 C 408.968 488 389.163 488 321.6 488 L 190.4 488 C 122.837 488 103.032 488 80.785 476.665 A 104 104 0 0 1 35.335 431.215 C 24 408.968 24 389.163 24 321.6 L 24 190.4 C 24 122.837 24 103.032 35.335 80.785 A 104 104 0 0 1 80.785 35.335 C 103.032 24 122.837 24 190.4 24 Z" fill="url(#tile-sheen)"/>
+  <path d="M 190.4 24 L 321.6 24 C 389.163 24 408.968 24 431.215 35.335 A 104 104 0 0 1 476.665 80.785 C 488 103.032 488 122.837 488 190.4 L 488 321.6 C 488 389.163 488 408.968 476.665 431.215 A 104 104 0 0 1 431.215 476.665 C 408.968 488 389.163 488 321.6 488 L 190.4 488 C 122.837 488 103.032 488 80.785 476.665 A 104 104 0 0 1 35.335 431.215 C 24 408.968 24 389.163 24 321.6 L 24 190.4 C 24 122.837 24 103.032 35.335 80.785 A 104 104 0 0 1 80.785 35.335 C 103.032 24 122.837 24 190.4 24 Z" fill="url(#tile-bounce)"/>
+  <path d="M 189.5 25.5 L 322.5 25.5 C 389.088 25.5 408.608 25.5 430.534 36.672 A 102.5 102.5 0 0 1 475.328 81.466 C 486.5 103.392 486.5 122.912 486.5 189.5 L 486.5 322.5 C 486.5 389.088 486.5 408.608 475.328 430.534 A 102.5 102.5 0 0 1 430.534 475.328 C 408.608 486.5 389.088 486.5 322.5 486.5 L 189.5 486.5 C 122.912 486.5 103.392 486.5 81.466 475.328 A 102.5 102.5 0 0 1 36.672 430.534 C 25.5 408.608 25.5 389.088 25.5 322.5 L 25.5 189.5 C 25.5 122.912 25.5 103.392 36.672 81.466 A 102.5 102.5 0 0 1 81.466 36.672 C 103.392 25.5 122.912 25.5 189.5 25.5 Z" stroke="url(#tile-rim)" stroke-width="3"/>
+  <path d="M 190.4 24 L 321.6 24 C 389.163 24 408.968 24 431.215 35.335 A 104 104 0 0 1 476.665 80.785 C 488 103.032 488 122.837 488 190.4 L 488 321.6 C 488 389.163 488 408.968 476.665 431.215 A 104 104 0 0 1 431.215 476.665 C 408.968 488 389.163 488 321.6 488 L 190.4 488 C 122.837 488 103.032 488 80.785 476.665 A 104 104 0 0 1 35.335 431.215 C 24 408.968 24 389.163 24 321.6 L 24 190.4 C 24 122.837 24 103.032 35.335 80.785 A 104 104 0 0 1 80.785 35.335 C 103.032 24 122.837 24 190.4 24 Z" stroke="#9C8D78" stroke-opacity="0.22" stroke-width="2"/>
 
-  <!-- Charcoal squircle base -->
-  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#tile-bg)"/>
-  <rect x="25.5" y="25.5" width="461" height="461" rx="106.5" stroke="url(#tile-rim)" stroke-width="3"/>
+  <!-- Left Fanned Liquid Glass Wing -->
+  <g transform="rotate(-16 256 360)" filter="url(#wing-shadow)">
+    <path d="M 165.6 138 L 288.4 138 C 311.787 138 318.643 138 326.344 141.924 A 36 36 0 0 1 342.076 157.656 C 346 165.357 346 172.213 346 195.6 L 346 290.4 C 346 313.787 346 320.643 342.076 328.344 A 36 36 0 0 1 326.344 344.076 C 318.643 348 311.787 348 288.4 348 L 165.6 348 C 142.213 348 135.357 348 127.656 344.076 A 36 36 0 0 1 111.924 328.344 C 108 320.643 108 313.787 108 290.4 L 108 195.6 C 108 172.213 108 165.357 111.924 157.656 A 36 36 0 0 1 127.656 141.924 C 135.357 138 142.213 138 165.6 138 Z" fill="url(#left-fill)"/>
+    <g clip-path="url(#left-clip)">
+      <rect x="108" y="138" width="238" height="105" fill="url(#left-gloss)"/>
+    </g>
+    <path d="M 164.7 139.5 L 289.3 139.5 C 311.713 139.5 318.283 139.5 325.663 143.26 A 34.5 34.5 0 0 1 340.74 158.337 C 344.5 165.717 344.5 172.287 344.5 194.7 L 344.5 291.3 C 344.5 313.713 344.5 320.283 340.74 327.663 A 34.5 34.5 0 0 1 325.663 342.74 C 318.283 346.5 311.713 346.5 289.3 346.5 L 164.7 346.5 C 142.287 346.5 135.717 346.5 128.337 342.74 A 34.5 34.5 0 0 1 113.26 327.663 C 109.5 320.283 109.5 313.713 109.5 291.3 L 109.5 194.7 C 109.5 172.287 109.5 165.717 113.26 158.337 A 34.5 34.5 0 0 1 128.337 143.26 C 135.717 139.5 142.287 139.5 164.7 139.5 Z" stroke="url(#left-rim)" stroke-width="2.6"/>
+  </g>
 
-  <!-- Open isometric .pkg interior cavity -->
-  <polygon points="144,235 256,171 368,235 256,299" fill="#131210"/>
-  <ellipse cx="256" cy="239" rx="68" ry="32" fill="#D97757" opacity="0.18"/>
+  <!-- Right Fanned Liquid Glass Wing -->
+  <g transform="rotate(16 256 360)" filter="url(#wing-shadow)">
+    <path d="M 223.6 138 L 346.4 138 C 369.787 138 376.643 138 384.344 141.924 A 36 36 0 0 1 400.076 157.656 C 404 165.357 404 172.213 404 195.6 L 404 290.4 C 404 313.787 404 320.643 400.076 328.344 A 36 36 0 0 1 384.344 344.076 C 376.643 348 369.787 348 346.4 348 L 223.6 348 C 200.213 348 193.357 348 185.656 344.076 A 36 36 0 0 1 169.924 328.344 C 166 320.643 166 313.787 166 290.4 L 166 195.6 C 166 172.213 166 165.357 169.924 157.656 A 36 36 0 0 1 185.656 141.924 C 193.357 138 200.213 138 223.6 138 Z" fill="url(#right-fill)"/>
+    <g clip-path="url(#right-clip)">
+      <rect x="166" y="138" width="238" height="105" fill="url(#right-gloss)"/>
+    </g>
+    <path d="M 222.7 139.5 L 347.3 139.5 C 369.713 139.5 376.283 139.5 383.663 143.26 A 34.5 34.5 0 0 1 398.74 158.337 C 402.5 165.717 402.5 172.287 402.5 194.7 L 402.5 291.3 C 402.5 313.713 402.5 320.283 398.74 327.663 A 34.5 34.5 0 0 1 383.663 342.74 C 376.283 346.5 369.713 346.5 347.3 346.5 L 222.7 346.5 C 200.287 346.5 193.717 346.5 186.337 342.74 A 34.5 34.5 0 0 1 171.26 327.663 C 167.5 320.283 167.5 313.713 167.5 291.3 L 167.5 194.7 C 167.5 172.287 167.5 165.717 171.26 158.337 A 34.5 34.5 0 0 1 186.337 143.26 C 193.717 139.5 200.287 139.5 222.7 139.5 Z" stroke="url(#right-rim)" stroke-width="2.6"/>
+  </g>
 
-  <!-- Back open rim (gapped cleanly for rising extraction arrow) -->
-  <path d="M144 235 L212 196" stroke="#706B62" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M300 196 L368 235" stroke="#706B62" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Terracotta rising extraction arrow -->
-  <path d="M256 263 V109" stroke="url(#accent-arrow)" stroke-width="26" stroke-linecap="round"/>
-  <path d="M196 169 L256 109 L316 169" stroke="url(#accent-arrow)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Isometric package front faces -->
-  <polygon points="144,235 256,299 256,407 144,343" fill="#302D29"/>
-  <polygon points="256,299 368,235 368,343 256,407" fill="#24221E"/>
-
-  <!-- Crisp warm-white isometric structure -->
-  <path d="M144 235 V343 L256 407 L368 343 V235" stroke="#ECE9E2" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M144 235 L256 299 L368 235" stroke="#ECE9E2" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M256 299 V407" stroke="#ECE9E2" stroke-width="18" stroke-linecap="round"/>
+  <!-- Central Hero Liquid Glass Wallpaper Card -->
+  <g filter="url(#hero-shadow)">
+    <path d="M 190 164 L 322 164 C 347.986 164 355.603 164 364.16 168.36 A 40 40 0 0 1 381.64 185.84 C 386 194.397 386 202.014 386 228 L 386 320 C 386 345.986 386 353.603 381.64 362.16 A 40 40 0 0 1 364.16 379.64 C 355.603 384 347.986 384 322 384 L 190 384 C 164.014 384 156.397 384 147.84 379.64 A 40 40 0 0 1 130.36 362.16 C 126 353.603 126 345.986 126 320 L 126 228 C 126 202.014 126 194.397 130.36 185.84 A 40 40 0 0 1 147.84 168.36 C 156.397 164 164.014 164 190 164 Z" fill="url(#hero-fill)"/>
+    <g clip-path="url(#hero-clip)">
+      <rect x="126" y="164" width="260" height="220" fill="url(#hero-glow)"/>
+      <circle cx="300.2" cy="238.8" r="33" fill="url(#hero-sun)"/>
+      <path d="M 118 392 V 304.8 C 183.2 265.2, 245.6 265.2, 297.6 320.2 C 334 333.4, 360 311.4, 394 302.6 V 392 Z" fill="url(#hero-ridge1)"/>
+      <path d="M 118 392 V 335.6 C 188.4 348.8, 240.4 291.6, 313.2 291.6 C 349.6 291.6, 370.4 309.2, 394 318 V 392 Z" fill="url(#hero-ridge2)"/>
+      <rect x="126" y="164" width="260" height="136.4" fill="url(#hero-gloss)"/>
+      <rect x="126" y="354" width="260" height="30" fill="url(#hero-bounce)"/>
+    </g>
+    <path d="M 189.1 165.5 L 322.9 165.5 C 347.911 165.5 355.243 165.5 363.479 169.696 A 38.5 38.5 0 0 1 380.304 186.521 C 384.5 194.757 384.5 202.089 384.5 227.1 L 384.5 320.9 C 384.5 345.911 384.5 353.243 380.304 361.479 A 38.5 38.5 0 0 1 363.479 378.304 C 355.243 382.5 347.911 382.5 322.9 382.5 L 189.1 382.5 C 164.089 382.5 156.757 382.5 148.521 378.304 A 38.5 38.5 0 0 1 131.696 361.479 C 127.5 353.243 127.5 345.911 127.5 320.9 L 127.5 227.1 C 127.5 202.089 127.5 194.757 131.696 186.521 A 38.5 38.5 0 0 1 148.521 169.696 C 156.757 165.5 164.089 165.5 189.1 165.5 Z" stroke="url(#hero-rim)" stroke-width="3"/>
+  </g>
 </svg>
