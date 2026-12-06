@@ -1,6 +1,8 @@
 use super::binary::*;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
+pub const MAX_PACKAGE_ENTRY_PATH_BYTES: usize = 4096;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryType {
     Tex,
@@ -61,7 +63,7 @@ pub fn read_package(
     )?;
     let mut entries = Vec::new();
     for _ in 0..count {
-        let path = read_string_i32_size(reader, 255)?;
+        let path = read_string_i32_size(reader, MAX_PACKAGE_ENTRY_PATH_BYTES)?;
         entries.push(PackageEntry {
             kind: entry_type(&path),
             path,
@@ -94,17 +96,33 @@ pub fn read_package(
 }
 
 pub fn write_package(writer: &mut impl Write, package: &mut Package) -> io::Result<()> {
-    let mut offset = 0i32;
-    let mut header_size = 8 + package.magic.len() as u64;
     for entry in &mut package.entries {
         let bytes = entry
             .bytes
             .as_ref()
             .ok_or_else(|| invalid("Missing package entry bytes"))?;
-        let length = i32::try_from(bytes.len()).map_err(|_| invalid("Package entry too large"))?;
+        entry.length = u32::try_from(bytes.len()).map_err(|_| invalid("Package entry too large"))?;
+    }
+    write_package_header(writer, package)?;
+    for entry in &package.entries {
+        writer.write_all(entry.bytes.as_deref().expect("entry was validated"))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn write_package_header(writer: &mut impl Write, package: &mut Package) -> io::Result<()> {
+    if package.magic.len() > 32 || package.entries.len() > i32::MAX as usize {
+        return Err(invalid("Package header exceeds format limit"));
+    }
+    let mut offset = 0i32;
+    let mut header_size = 8 + package.magic.len() as u64;
+    for entry in &mut package.entries {
+        if entry.path.len() > MAX_PACKAGE_ENTRY_PATH_BYTES {
+            return Err(invalid("Package entry path exceeds format limit"));
+        }
+        let length = i32::try_from(entry.length).map_err(|_| invalid("Package entry too large"))?;
         entry.kind = entry_type(&entry.path);
         entry.offset = offset as u32;
-        entry.length = length as u32;
         offset = offset
             .checked_add(length)
             .ok_or_else(|| invalid("Package exceeds offset limit"))?;
@@ -113,12 +131,9 @@ pub fn write_package(writer: &mut impl Write, package: &mut Package) -> io::Resu
     write_string_i32_size(writer, &package.magic, 32)?;
     write_count(writer, package.entries.len(), i32::MAX as usize)?;
     for entry in &package.entries {
-        write_string_i32_size(writer, &entry.path, 255)?;
+        write_string_i32_size(writer, &entry.path, MAX_PACKAGE_ENTRY_PATH_BYTES)?;
         write_u32_le(writer, entry.offset)?;
         write_u32_le(writer, entry.length)?;
-    }
-    for entry in &package.entries {
-        writer.write_all(entry.bytes.as_deref().expect("entry was validated"))?;
     }
     package.data_start = header_size;
     Ok(())

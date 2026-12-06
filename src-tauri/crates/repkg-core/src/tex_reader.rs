@@ -76,6 +76,7 @@ fn read_tex_with_mipmaps(
         version
     };
     let format = MipmapFormat::from_tex(header.format, image_format);
+    let is_video = format == MipmapFormat::Mp4 || header.flags.contains(TexFlags::IS_VIDEO_TEXTURE);
     let mut images = Vec::with_capacity(image_count);
     for _ in 0..image_count {
         let mipmap_count = read_count(reader, MAXIMUM_MIPMAP_COUNT)?;
@@ -86,7 +87,7 @@ fn read_tex_with_mipmaps(
                 MipmapBytes::First => index == 0,
                 MipmapBytes::None => false,
             };
-            let mut mipmap = read_mipmap(reader, mipmap_version, format, end, read_mipmap_bytes)?;
+            let mut mipmap = read_mipmap(reader, mipmap_version, format, is_video, end, read_mipmap_bytes)?;
             if read_mipmap_bytes
                 && (decompress == DecompressMode::All
                     || (decompress == DecompressMode::First && index == 0))
@@ -119,6 +120,7 @@ fn read_mipmap(
     reader: &mut (impl Read + Seek),
     version: TexImageContainerVersion,
     format: MipmapFormat,
+    is_video: bool,
     end: u64,
     read_mipmap_bytes: bool,
 ) -> io::Result<TexMipmap> {
@@ -126,7 +128,7 @@ fn read_mipmap(
         if read_i32_le(reader)? != 1 || read_i32_le(reader)? != 2 {
             return Err(invalid("Invalid TEX V4 mipmap prefix"));
         }
-        let condition = read_n_string(reader, MAXIMUM_MIPMAP_BYTE_COUNT)?;
+        let condition = read_n_string(reader, MAXIMUM_CONDITION_JSON_LENGTH)?;
         if read_i32_le(reader)? != 1 {
             return Err(invalid("Invalid TEX V4 mipmap condition marker"));
         }
@@ -136,15 +138,18 @@ fn read_mipmap(
     };
     let width = read_dimension(reader)?;
     let height = read_dimension(reader)?;
-    let (lz4, decompressed_length) = if version == TexImageContainerVersion::V1 {
-        (false, 0)
+    let lz4 = version != TexImageContainerVersion::V1 && read_i32_le(reader)? == 1;
+    let max_length = if is_video && !lz4 {
+        MAXIMUM_MIPMAP_STORED_LENGTH
     } else {
-        (
-            read_i32_le(reader)? == 1,
-            read_count(reader, MAXIMUM_MIPMAP_BYTE_COUNT)?,
-        )
+        MAXIMUM_MIPMAP_BYTE_COUNT
     };
-    let stored_length = read_count(reader, MAXIMUM_MIPMAP_BYTE_COUNT)?;
+    let decompressed_length = if version == TexImageContainerVersion::V1 {
+        0
+    } else {
+        read_count(reader, max_length)?
+    };
+    let stored_length = read_count(reader, max_length)?;
     let start = reader.stream_position()?;
     let data_end = start
         .checked_add(stored_length as u64)
@@ -244,9 +249,55 @@ pub fn decompress_mipmap(mipmap: &mut TexMipmap) -> io::Result<()> {
             format,
         )?);
         mipmap.format = MipmapFormat::Rgba8888;
+    } else if let MipmapFormat::Etc2(format) = mipmap.format {
+        mipmap.bytes = Some(decode_etc2(
+            expanded.as_deref().unwrap_or(bytes),
+            mipmap.width,
+            mipmap.height,
+            format,
+        )?);
+        mipmap.format = MipmapFormat::Rgba8888;
     } else if let Some(expanded) = expanded {
         mipmap.bytes = Some(expanded);
     }
     mipmap.lz4 = false;
     Ok(())
+}
+
+fn decode_etc2(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    format: Etc2Format,
+) -> io::Result<Vec<u8>> {
+    let output_len = pixel_bytes(width, height, 4)?;
+    let blocks_wide = width.div_ceil(4) as usize;
+    let blocks_high = height.div_ceil(4) as usize;
+    let block_size = match format {
+        Etc2Format::Rgb8 => 8,
+        Etc2Format::Rgba8 => 16,
+    };
+    let expected = blocks_wide
+        .checked_mul(blocks_high)
+        .and_then(|blocks| blocks.checked_mul(block_size))
+        .ok_or_else(|| invalid("Invalid ETC2 dimensions"))?;
+    if bytes.len() != expected {
+        return Err(invalid("Invalid ETC2 byte count"));
+    }
+    let mut bgra = vec![0u32; width as usize * height as usize];
+    let result = match format {
+        Etc2Format::Rgb8 => {
+            texture2ddecoder::decode_etc2_rgb(bytes, width as usize, height as usize, &mut bgra)
+        }
+        Etc2Format::Rgba8 => {
+            texture2ddecoder::decode_etc2_rgba8(bytes, width as usize, height as usize, &mut bgra)
+        }
+    };
+    result.map_err(|error| invalid(format!("Failed to decode ETC2 texture: {error}")))?;
+    let mut rgba = Vec::with_capacity(output_len);
+    for pixel in bgra {
+        let [b, g, r, a] = pixel.to_le_bytes();
+        rgba.extend_from_slice(&[r, g, b, a]);
+    }
+    Ok(rgba)
 }

@@ -1,7 +1,8 @@
-use super::binary::invalid;
+use super::binary::{invalid, is_mp4};
 use super::tex_types::*;
 use image::codecs::{gif::GifEncoder, png::PngEncoder};
-use image::{Delay, ExtendedColorType, Frame, ImageEncoder, RgbaImage};
+use image::imageops::{resize, FilterType};
+use image::{Delay, ExtendedColorType, Frame, GrayImage, ImageEncoder, RgbaImage};
 use std::borrow::Cow;
 use std::io;
 
@@ -37,12 +38,7 @@ pub fn convert_tex(tex: &Tex) -> io::Result<ConvertedTexture<'_>> {
     let mipmap = first_mipmap(tex)?;
     let bytes = decoded_bytes(mipmap)?;
     if extension == "mp4" {
-        let valid = bytes.get(4..12).is_some_and(|header| {
-            [b"ftypisom", b"ftypmsnv", b"ftypmp42"]
-                .iter()
-                .any(|magic| header.eq_ignore_ascii_case(*magic))
-        });
-        if !valid {
+        if !is_mp4(bytes) {
             return Err(invalid("Expected MP4 magic header"));
         }
     } else if !mipmap.format.is_image() {
@@ -65,7 +61,7 @@ fn first_mipmap(tex: &Tex) -> io::Result<&TexMipmap> {
 }
 
 fn decoded_bytes(mipmap: &TexMipmap) -> io::Result<&[u8]> {
-    if mipmap.lz4 || matches!(mipmap.format, MipmapFormat::Dxt(_)) {
+    if mipmap.lz4 || matches!(mipmap.format, MipmapFormat::Dxt(_) | MipmapFormat::Etc2(_)) {
         return Err(invalid("Mipmap has not been decompressed"));
     }
     mipmap
@@ -77,7 +73,9 @@ fn decoded_bytes(mipmap: &TexMipmap) -> io::Result<&[u8]> {
 fn raw_layout(format: MipmapFormat) -> io::Result<(usize, ExtendedColorType)> {
     match format {
         MipmapFormat::R8 => Ok((1, ExtendedColorType::L8)),
-        MipmapFormat::Rgba8888 | MipmapFormat::Rg88 => Ok((4, ExtendedColorType::Rgba8)),
+        MipmapFormat::Rgba8888 | MipmapFormat::Rgb888 | MipmapFormat::Rg88 => {
+            Ok((4, ExtendedColorType::Rgba8))
+        }
         _ => Err(invalid("Expected a raw pixel format")),
     }
 }
@@ -85,6 +83,18 @@ fn raw_layout(format: MipmapFormat) -> io::Result<(usize, ExtendedColorType)> {
 fn raw_pixels(mipmap: &TexMipmap) -> io::Result<Cow<'_, [u8]>> {
     let (channels, _) = raw_layout(mipmap.format)?;
     let bytes = decoded_bytes(mipmap)?;
+    if mipmap.format == MipmapFormat::Rgb888 {
+        let length = pixel_bytes(mipmap.width, mipmap.height, 3)?;
+        pixel_bytes(mipmap.width, mipmap.height, 4)?;
+        let bytes = bytes
+            .get(..length)
+            .ok_or_else(|| invalid("Truncated RGB888 pixels"))?;
+        return Ok(bytes
+            .chunks_exact(3)
+            .flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255])
+            .collect::<Vec<_>>()
+            .into());
+    }
     if mipmap.format == MipmapFormat::Rg88 {
         let length = pixel_bytes(mipmap.width, mipmap.height, 2)?;
         pixel_bytes(mipmap.width, mipmap.height, 4)?;
@@ -105,28 +115,93 @@ fn raw_pixels(mipmap: &TexMipmap) -> io::Result<Cow<'_, [u8]>> {
         .into())
 }
 
+fn crop_raw_pixels(
+    pixels: &[u8],
+    source_width: u32,
+    target_width: u32,
+    target_height: u32,
+    channels: usize,
+) -> Vec<u8> {
+    let stride = source_width as usize * channels;
+    let row_bytes = target_width as usize * channels;
+    pixels
+        .chunks_exact(stride)
+        .take(target_height as usize)
+        .flat_map(|row| row[..row_bytes].iter().copied())
+        .collect()
+}
+
 fn encode_png(tex: &Tex, mipmap: &TexMipmap) -> io::Result<Vec<u8>> {
     let (channels, color) = raw_layout(mipmap.format)?;
     let (width, height) = (tex.header.image_width, tex.header.image_height);
-    validate_crop(mipmap, 0, 0, width, height)?;
+    pixel_bytes(width, height, channels)?;
     let pixels = raw_pixels(mipmap)?;
-    let pixels = if width != mipmap.width || height != mipmap.height {
-        let stride = mipmap.width as usize * channels;
-        Cow::Owned(
+    let pixels = if tex.header.texture_width > width || tex.header.texture_height > height {
+        let active_length = |mip: u32, texture: u32, image: u32| {
+            if texture > image {
+                let texture = u64::from(texture);
+                ((u64::from(mip) * u64::from(image) + texture / 2) / texture)
+                    .clamp(1, u64::from(mip)) as u32
+            } else {
+                mip
+            }
+        };
+        let crop_w = active_length(mipmap.width, tex.header.texture_width, width);
+        let crop_h = active_length(mipmap.height, tex.header.texture_height, height);
+        let cropped = if crop_w < mipmap.width || crop_h < mipmap.height {
+            Cow::Owned(crop_raw_pixels(&pixels, mipmap.width, crop_w, crop_h, channels))
+        } else {
             pixels
-                .chunks_exact(stride)
-                .take(height as usize)
-                .flat_map(|row| row[..width as usize * channels].iter().copied())
-                .collect(),
-        )
-    } else {
+        };
+        if crop_w == width && crop_h == height {
+            cropped
+        } else {
+            Cow::Owned(resize_raw_pixels(
+                &cropped, crop_w, crop_h, width, height, channels,
+            )?)
+        }
+    } else if width == mipmap.width && height == mipmap.height {
         pixels
+    } else if width <= mipmap.width && height <= mipmap.height {
+        Cow::Owned(crop_raw_pixels(&pixels, mipmap.width, width, height, channels))
+    } else {
+        Cow::Owned(resize_raw_pixels(
+            &pixels,
+            mipmap.width,
+            mipmap.height,
+            width,
+            height,
+            channels,
+        )?)
     };
     let mut png = Vec::new();
     PngEncoder::new(&mut png)
         .write_image(&pixels, width, height, color)
         .map_err(io::Error::other)?;
     Ok(png)
+}
+
+fn resize_raw_pixels(
+    pixels: &[u8],
+    source_width: u32,
+    source_height: u32,
+    target_width: u32,
+    target_height: u32,
+    channels: usize,
+) -> io::Result<Vec<u8>> {
+    match channels {
+        1 => {
+            let image = GrayImage::from_raw(source_width, source_height, pixels.to_vec())
+                .ok_or_else(|| invalid("Invalid grayscale mipmap buffer"))?;
+            Ok(resize(&image, target_width, target_height, FilterType::CatmullRom).into_raw())
+        }
+        4 => {
+            let image = RgbaImage::from_raw(source_width, source_height, pixels.to_vec())
+                .ok_or_else(|| invalid("Invalid RGBA mipmap buffer"))?;
+            Ok(resize(&image, target_width, target_height, FilterType::CatmullRom).into_raw())
+        }
+        _ => Err(invalid("Unsupported raw channel count")),
+    }
 }
 
 fn validate_crop(mipmap: &TexMipmap, x: u32, y: u32, width: u32, height: u32) -> io::Result<()> {
@@ -230,9 +305,12 @@ pub fn tex_json(tex: &Tex) -> io::Result<Vec<u8>> {
     let header = &tex.header;
     let format = match header.format {
         TexFormat::Rgba8888 => "rgba8888",
+        TexFormat::Rgb888 => "rgb888",
+        TexFormat::Etc2Rgb8 => "etc2_rgb8",
+        TexFormat::Etc2Rgba8 => "etc2_rgba8",
         TexFormat::R8 => "r8",
         TexFormat::Rg88 => "rg88",
-        TexFormat::Dxt1 => "dxt1",
+        TexFormat::Dxt1 | TexFormat::Dxt1a => "dxt1",
         TexFormat::Dxt3 => "dxt3",
         TexFormat::Dxt5 => "dxt5",
     };

@@ -4,11 +4,8 @@ use std::io::{self, Write};
 
 pub fn write_tex(writer: &mut impl Write, tex: &Tex) -> io::Result<()> {
     use TexImageContainerVersion::*;
-    if tex.version == V4 {
-        return Err(invalid("Writing TEXB0004 is not supported"));
-    }
     if matches!(tex.version, V1 | V2) && tex.image_format != FreeImageFormat::Unknown {
-        return Err(invalid("Embedded image format requires TEXB0003"));
+        return Err(invalid("Embedded image format requires TEXB0003 or TEXB0004"));
     }
     if tex.header.flags.contains(TexFlags::IS_GIF) != tex.animation.is_some() {
         return Err(invalid("TEX animation flag and frame container disagree"));
@@ -28,14 +25,31 @@ pub fn write_tex(writer: &mut impl Write, tex: &Tex) -> io::Result<()> {
     write_u32_le(writer, tex.header.unknown)?;
     write_n_string(writer, tex.version.magic())?;
     write_count(writer, tex.images.len(), MAXIMUM_IMAGE_COUNT)?;
-    if tex.version == V3 {
-        write_i32_le(writer, tex.image_format as i32)?;
+    let is_video_mp4 = tex.image_format == FreeImageFormat::Mp4;
+    match tex.version {
+        V1 | V2 => {}
+        V3 => write_i32_le(writer, tex.image_format as i32)?,
+        V4 => {
+            let stored_format = if is_video_mp4 {
+                FreeImageFormat::Unknown
+            } else {
+                tex.image_format
+            };
+            write_i32_le(writer, stored_format as i32)?;
+            write_i32_le(writer, i32::from(is_video_mp4))?;
+        }
     }
+    let mipmap_version = if tex.version == V4 && !is_video_mp4 {
+        V3
+    } else {
+        tex.version
+    };
     let format = MipmapFormat::from_tex(tex.header.format, tex.image_format);
+    let is_video = format == MipmapFormat::Mp4 || tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE);
     for image in &tex.images {
         write_count(writer, image.mipmaps.len(), MAXIMUM_MIPMAP_COUNT)?;
         for mipmap in &image.mipmaps {
-            write_mipmap(writer, mipmap, tex.version, format)?;
+            write_mipmap(writer, mipmap, mipmap_version, format, is_video)?;
         }
     }
     if let Some(animation) = &tex.animation {
@@ -49,6 +63,7 @@ fn write_mipmap(
     mipmap: &TexMipmap,
     version: TexImageContainerVersion,
     format: MipmapFormat,
+    is_video: bool,
 ) -> io::Result<()> {
     if mipmap.format != format {
         return Err(invalid("Mipmap encoding disagrees with TEX header"));
@@ -58,19 +73,30 @@ fn write_mipmap(
         .as_deref()
         .ok_or_else(|| invalid("Missing mipmap bytes"))?;
     if version == TexImageContainerVersion::V1 && mipmap.lz4 {
-        return Err(invalid("LZ4 compression requires TEXB0002 or TEXB0003"));
+        return Err(invalid("LZ4 compression requires TEXB0002 or newer"));
+    }
+    if version == TexImageContainerVersion::V4 {
+        let condition_json = mipmap.condition_json.as_deref().unwrap_or("");
+        if condition_json.len() > MAXIMUM_CONDITION_JSON_LENGTH {
+            return Err(invalid("TEX V4 condition JSON exceeds size limit"));
+        }
+        write_i32_le(writer, 1)?;
+        write_i32_le(writer, 2)?;
+        write_n_string(writer, condition_json)?;
+        write_i32_le(writer, 1)?;
     }
     write_count(writer, mipmap.width as usize, i32::MAX as usize)?;
     write_count(writer, mipmap.height as usize, i32::MAX as usize)?;
+    let max_length = if is_video && !mipmap.lz4 {
+        MAXIMUM_MIPMAP_STORED_LENGTH
+    } else {
+        MAXIMUM_MIPMAP_BYTE_COUNT
+    };
     if version != TexImageContainerVersion::V1 {
         write_i32_le(writer, i32::from(mipmap.lz4))?;
-        write_count(
-            writer,
-            mipmap.decompressed_length,
-            MAXIMUM_MIPMAP_BYTE_COUNT,
-        )?;
+        write_count(writer, mipmap.decompressed_length, max_length)?;
     }
-    write_count(writer, bytes.len(), MAXIMUM_MIPMAP_BYTE_COUNT)?;
+    write_count(writer, bytes.len(), max_length)?;
     writer.write_all(bytes)
 }
 

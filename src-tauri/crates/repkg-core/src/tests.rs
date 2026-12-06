@@ -1,10 +1,14 @@
 use super::info::{inspect_package, inspect_tex};
+use super::pack::{
+    pack_directory, pack_tex_file, video_bytes_to_tex, PackPackageOptions, PackTexOptions,
+    MPKG_MAGIC, PKG_MAGIC,
+};
 use super::package::{write_package, Package, PackageEntry};
 use super::tex_reader::{read_tex, DecompressMode};
 use super::tex_types::*;
 use super::tex_writer::{compress_mipmap, write_tex};
 use super::*;
-use image::AnimationDecoder;
+use image::{AnimationDecoder, Delay, Frame, Rgba, RgbaImage};
 
 fn texture(version: TexImageContainerVersion, format: TexFormat, bytes: &[u8]) -> Tex {
     Tex {
@@ -93,6 +97,332 @@ fn package_round_trip_supports_metadata_only_and_rejects_invalid_offsets() {
     assert!(metadata.entries.iter().all(|entry| entry.bytes.is_none()));
     bytes.pop();
     assert!(read_package(&mut Cursor::new(bytes), false).is_err());
+}
+
+#[test]
+fn package_paths_round_trip_and_extract_long_nested_utf8_names() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let entry_path = format!("{}asset.bin", format!("{}/", "界".repeat(20)).repeat(5));
+    assert!((256..=4096).contains(&entry_path.len()));
+    let source_file = source.join(&entry_path);
+    fs::create_dir_all(source_file.parent().unwrap()).unwrap();
+    fs::write(&source_file, b"long path payload").unwrap();
+
+    for (extension, magic) in [("pkg", PKG_MAGIC), ("mpkg", MPKG_MAGIC)] {
+        let archive = root.path().join(format!("archive.{extension}"));
+        pack_directory(&source, &archive, &PackPackageOptions::default()).unwrap();
+        let parsed = read_package(&mut File::open(&archive).unwrap(), true).unwrap();
+        assert_eq!(parsed.magic, magic);
+        assert_eq!(parsed.entries[0].path, entry_path);
+        assert_eq!(
+            parsed.entries[0].bytes.as_deref(),
+            Some(b"long path payload".as_slice())
+        );
+
+        let output = root.path().join(extension);
+        extract_file(&request(&archive, &output)).unwrap();
+        assert_eq!(
+            fs::read(output.join(&entry_path)).unwrap(),
+            b"long path payload"
+        );
+    }
+}
+
+#[test]
+fn package_reader_and_writer_enforce_4096_utf8_byte_path_limit() {
+    let mut path = format!("{}asset.bin", format!("{}/", "界".repeat(20)).repeat(67));
+    assert_eq!(path.len(), 4096);
+    let mut package = Package {
+        magic: PKG_MAGIC.into(),
+        entries: vec![PackageEntry::new(path.clone(), vec![42])],
+        data_start: 0,
+    };
+    let mut bytes = Vec::new();
+    write_package(&mut bytes, &mut package).unwrap();
+    let parsed = read_package(&mut Cursor::new(&bytes), true).unwrap();
+    assert_eq!(parsed.entries[0].path, path);
+    assert_eq!(parsed.entries[0].bytes.as_deref(), Some([42].as_slice()));
+
+    path.push('x');
+    package.entries[0].path = path;
+    let mut rejected_output = Vec::new();
+    assert_eq!(
+        write_package(&mut rejected_output, &mut package).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    assert!(rejected_output.is_empty());
+
+    let path_length_start = 8 + PKG_MAGIC.len();
+    let path_start = path_length_start + 4;
+    bytes[path_length_start..path_start].copy_from_slice(&4097i32.to_le_bytes());
+    bytes.insert(path_start + 4096, b'x');
+    let error = read_package(&mut Cursor::new(bytes), true).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(error.to_string(), "Invalid count 4097, maximum 4096");
+}
+
+#[test]
+fn mipmap_limits_distinguish_raw_video_from_images_and_lz4() {
+    let length = MAXIMUM_MIPMAP_BYTE_COUNT + 1;
+    let mut tex = texture(TexImageContainerVersion::V2, TexFormat::Rgba8888, &[]);
+    let mut header = serialized(&tex);
+    let stored = header.len() - 4;
+    let expanded = stored - 4;
+    let lz4 = expanded - 4;
+    let flags = b"TEXV0005\0TEXI0001\0".len() + 4;
+
+    for field in [stored, expanded] {
+        let mut oversized = header.clone();
+        oversized[field..field + 4].copy_from_slice(&(length as i32).to_le_bytes());
+        let error = read_tex(&mut Cursor::new(oversized), false, DecompressMode::None).unwrap_err();
+        assert_eq!(error.to_string(), format!("Invalid count {length}, maximum {MAXIMUM_MIPMAP_BYTE_COUNT}"));
+    }
+    tex.images[0].mipmaps[0].decompressed_length = length;
+    assert!(write_tex(&mut io::sink(), &tex).is_err());
+
+    header[flags..flags + 4].copy_from_slice(&TexFlags::IS_VIDEO_TEXTURE.0.to_le_bytes());
+    header[expanded..stored].copy_from_slice(&i32::MAX.to_le_bytes());
+    header[stored..].copy_from_slice(&(length as i32).to_le_bytes());
+    let error = read_tex(&mut Cursor::new(&header), true, DecompressMode::All).unwrap_err();
+    assert_eq!(error.to_string(), "TEX mipmap extends beyond input");
+
+    let mut stream = tempfile::tempfile().unwrap();
+    stream.write_all(&header).unwrap();
+    stream.set_len(header.len() as u64 + length as u64).unwrap();
+    stream.rewind().unwrap();
+    let parsed = read_tex(&mut stream, false, DecompressMode::None).unwrap();
+    let mipmap = &parsed.images[0].mipmaps[0];
+    assert_eq!(mipmap.stored_length, length);
+    assert_eq!(mipmap.decompressed_length, i32::MAX as usize);
+    assert!(mipmap.bytes.is_none());
+
+    for field in [expanded, stored] {
+        let mut negative = header.clone();
+        negative[field..field + 4].copy_from_slice(&(-1i32).to_le_bytes());
+        let error = read_tex(&mut Cursor::new(negative), false, DecompressMode::None).unwrap_err();
+        assert!(error.to_string().starts_with("Invalid count -1"));
+    }
+
+    header[lz4..expanded].copy_from_slice(&1i32.to_le_bytes());
+    for field in [stored, expanded] {
+        let mut oversized = header.clone();
+        oversized[expanded..stored].copy_from_slice(&0i32.to_le_bytes());
+        oversized[field..field + 4].copy_from_slice(&(length as i32).to_le_bytes());
+        let error = read_tex(&mut Cursor::new(oversized), false, DecompressMode::None).unwrap_err();
+        assert_eq!(error.to_string(), format!("Invalid count {length}, maximum {MAXIMUM_MIPMAP_BYTE_COUNT}"));
+    }
+    tex.header.flags = TexFlags::IS_VIDEO_TEXTURE;
+    tex.images[0].mipmaps[0].lz4 = true;
+    assert!(write_tex(&mut io::sink(), &tex).is_err());
+    assert!(pixel_bytes(8192, 8192, 4).is_err());
+}
+
+#[test]
+fn v4_video_payload_over_250_mb_can_be_written_and_extracted() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    fs::create_dir(&source).unwrap();
+    let tex_path = source.join("large-video.tex");
+    let output = root.path().join("output");
+    let length = MAXIMUM_MIPMAP_BYTE_COUNT + 1;
+    let prefix = b"\0\0\0\x10ftypisom\0\0\0\0";
+    let mut payload = vec![0u8; length];
+    payload[..prefix.len()].copy_from_slice(prefix);
+    payload[length - 1] = 42;
+    let tex = video_bytes_to_tex(payload, Some(3840), Some(2160)).unwrap();
+    write_tex(&mut File::create(&tex_path).unwrap(), &tex).unwrap();
+    drop(tex);
+
+    let parsed = read_tex(
+        &mut File::open(&tex_path).unwrap(),
+        false,
+        DecompressMode::None,
+    )
+    .unwrap();
+    let mipmap = &parsed.images[0].mipmaps[0];
+    assert_eq!(parsed.image_format, FreeImageFormat::Mp4);
+    assert_eq!(mipmap.stored_length, length);
+    assert_eq!(mipmap.decompressed_length, length);
+    assert!(!mipmap.lz4);
+
+    let archive = root.path().join("large-video.mpkg");
+    pack_directory(&source, &archive, &PackPackageOptions::default()).unwrap();
+    extract_file(&request(&archive, &output)).unwrap();
+    let mut video = File::open(output.join("large-video.mp4")).unwrap();
+    assert_eq!(video.metadata().unwrap().len(), length as u64);
+    assert_eq!(read_bytes(&mut video, prefix.len()).unwrap(), prefix);
+    video.seek(SeekFrom::End(-1)).unwrap();
+    assert_eq!(read_bytes(&mut video, 1).unwrap(), [42]);
+}
+
+#[test]
+fn v4_condition_json_reader_and_writer_enforce_independent_limit() {
+    let mut tex = video_bytes_to_tex(b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00".to_vec(), Some(1), Some(1)).unwrap();
+    let condition = format!("{{}}{}", " ".repeat(MAXIMUM_CONDITION_JSON_LENGTH - 2));
+    tex.images[0].mipmaps[0].condition_json = Some(condition);
+    let mut bytes = serialized(&tex);
+    let parsed = read_tex(&mut Cursor::new(&bytes), true, DecompressMode::None).unwrap();
+    assert_eq!(
+        parsed.images[0].mipmaps[0].condition_json,
+        tex.images[0].mipmaps[0].condition_json
+    );
+
+    let condition = tex.images[0].mipmaps[0].condition_json.as_mut().unwrap();
+    condition.push(' ');
+    assert_eq!(
+        write_tex(&mut io::sink(), &tex).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    let condition_start = bytes.windows(2).position(|window| window == b"{}").unwrap();
+    bytes.insert(condition_start, b' ');
+    let error = read_tex(&mut Cursor::new(bytes), false, DecompressMode::None).unwrap_err();
+    assert_eq!(error.to_string(), "Unterminated or oversized string");
+}
+
+#[test]
+fn packing_rejects_same_path_and_preserves_existing_output_on_error() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mp4");
+    let original = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00";
+    fs::write(&source, original).unwrap();
+    let alias = root.path().join(".").join("source.mp4");
+    let error = pack_tex_file(&source, &alias, &PackTexOptions::default()).unwrap_err();
+    assert_eq!(error.to_string(), "Input and output refer to the same file");
+    assert_eq!(fs::read(&source).unwrap(), original);
+
+    let output = root.path().join("existing.tex");
+    fs::write(&output, b"previous TEX").unwrap();
+    let options = PackTexOptions { video_width: Some(i32::MAX as u32), ..PackTexOptions::default() };
+    assert!(pack_tex_file(&source, &output, &options).is_err());
+    assert_eq!(fs::read(&output).unwrap(), b"previous TEX");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn pack_directory_skips_existing_output_inside_source() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path();
+    let output = source.join("archive.pkg");
+    fs::write(source.join("payload.bin"), b"payload").unwrap();
+    fs::write(&output, b"previous archive").unwrap();
+
+    let invalid = PackPackageOptions { magic: Some("x".repeat(33)), ..PackPackageOptions::default() };
+    assert!(pack_directory(source, &output, &invalid).is_err());
+    assert_eq!(fs::read(&output).unwrap(), b"previous archive");
+    assert_eq!(fs::read_dir(source).unwrap().count(), 2);
+
+    let report = pack_directory(source, &output, &PackPackageOptions::default()).unwrap();
+    assert_eq!(report.entries, 1);
+    let archive = read_package(&mut File::open(&output).unwrap(), true).unwrap();
+    assert_eq!(archive.entries[0].path, "payload.bin");
+    assert_eq!(archive.entries[0].bytes.as_deref(), Some(b"payload".as_slice()));
+}
+
+#[cfg(windows)]
+#[test]
+fn pack_directory_skips_junction_entries_and_rejects_junction_root() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let outside = root.path().join("outside");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(source.join("inside.bin"), b"inside").unwrap();
+    fs::write(outside.join("outside.bin"), b"outside").unwrap();
+
+    let junction = source.join("junction");
+    let created = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&outside)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    // Remove the junction itself before the temp directory is cleaned up.
+    let output = root.path().join("archive.pkg");
+    let from_link = pack_directory(&junction, &output, &PackPackageOptions::default());
+    // Packing the real root must never include the outside file.
+    let from_root = pack_directory(&source, &output, &PackPackageOptions::default());
+    fs::remove_dir(&junction).unwrap();
+    assert_eq!(from_link.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert_eq!(from_root.unwrap().entries, 1);
+    let archive = read_package(&mut File::open(output).unwrap(), false).unwrap();
+    assert_eq!(archive.entries[0].path, "inside.bin");
+}
+
+#[test]
+fn package_tex_conversion_cannot_read_past_entry_into_next_payload() {
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("section.pkg");
+    let output = root.path().join("extracted");
+    let mut tex = serialized(&texture(TexImageContainerVersion::V2, TexFormat::R8, &[40; 16]));
+    let tail = tex.split_off(tex.len() - 16);
+    package(&input, vec![
+        PackageEntry::new("truncated.tex".into(), tex),
+        PackageEntry::new("tail.bin".into(), tail.clone()),
+    ]);
+    extract_file(&request(&input, &output)).unwrap();
+    assert!(!output.join("truncated.png").exists());
+    assert_eq!(fs::read(output.join("tail.bin")).unwrap(), tail);
+}
+
+#[test]
+fn raw_v4_marker_one_video_uses_v4_mipmap_layout() {
+    let payload = b"\x00\x00\x00\x10ftypmp41\x00\x00\x00\x00";
+    let mut bytes = b"TEXV0005\0TEXI0001\0".to_vec();
+    for value in [0i32, 32, 4, 2, 4, 2, 0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(b"TEXB0004\0");
+    for value in [1i32, -1, 1, 1, 1, 2] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(b"{}\0");
+    for value in [1i32, 4, 2, 0, 16, 16] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(payload);
+    let tex = read_conversion_tex(&mut Cursor::new(bytes)).unwrap();
+    assert_eq!(tex.version, TexImageContainerVersion::V4);
+    assert_eq!(tex.image_format, FreeImageFormat::Mp4);
+    assert_eq!(tex.images[0].mipmaps[0].condition_json.as_deref(), Some("{}"));
+    let video = convert_tex(&tex).unwrap();
+    assert_eq!(video.extension, "mp4");
+    assert_eq!(video.bytes.as_ref(), payload);
+}
+
+#[test]
+fn android_v4_marker_zero_video_uses_v3_mipmap_layout() {
+    let payload = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00";
+    let mut bytes = b"TEXV0005\0TEXI0001\0".to_vec();
+    // The Android fixture sets IS_VIDEO_TEXTURE and CLAMP_UVS on an RGBA8888 TEX.
+    for value in [0i32, 34, 4, 2, 4, 2, 0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(b"TEXB0004\0");
+    // One image, Unknown image format, video marker zero, one mipmap.
+    for value in [1i32, -1, 0, 1] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [4i32, 2, 0, 16, 16] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(payload);
+
+    let tex = read_conversion_tex(&mut Cursor::new(&bytes)).unwrap();
+    assert_eq!(tex.version, TexImageContainerVersion::V4);
+    assert_eq!(tex.image_format, FreeImageFormat::Unknown);
+    assert_eq!(
+        tex.header.flags.0,
+        TexFlags::IS_VIDEO_TEXTURE.0 | TexFlags::CLAMP_UVS.0
+    );
+    let mipmap = &tex.images[0].mipmaps[0];
+    assert_eq!(mipmap.format, MipmapFormat::Rgba8888);
+    assert!(mipmap.condition_json.is_none());
+    let video = convert_tex(&tex).unwrap();
+    assert_eq!(video.extension, "mp4");
+    assert_eq!(video.bytes.as_ref(), payload);
+    assert_eq!(serialized(&tex), bytes);
 }
 
 #[test]
@@ -370,35 +700,20 @@ fn golden_fixtures() -> Vec<(&'static str, Vec<u8>, &'static str)> {
         .unwrap()
         .bytes
         .into_owned();
-    let mut embedded = texture(V3, TexFormat::R8, &png_bytes);
+    let mut embedded = texture(V4, TexFormat::R8, &png_bytes);
     embedded.image_format = FreeImageFormat::Png;
     embedded.images[0].mipmaps[0].format = MipmapFormat::Image(FreeImageFormat::Png);
-    // V4 stores an additional video indicator. Non-MP4 mipmaps keep the V3 layout.
-    let mut embedded = serialized(&embedded);
-    embedded[53] = b'4';
-    embedded.splice(63..63, 0i32.to_le_bytes());
+    let embedded = serialized(&embedded);
     let mut mp4 = texture(
-        V3,
+        V4,
         TexFormat::Rgba8888,
         b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00",
     );
     mp4.header.flags = TexFlags::IS_VIDEO_TEXTURE;
     mp4.image_format = FreeImageFormat::Mp4;
     mp4.images[0].mipmaps[0].format = MipmapFormat::Mp4;
-    let mut mp4 = serialized(&mp4);
-    mp4[53] = b'4';
-    mp4[59..63].copy_from_slice(&(-1i32).to_le_bytes());
-    mp4.splice(63..63, 1i32.to_le_bytes());
-    mp4.splice(
-        71..71,
-        [
-            1i32.to_le_bytes().as_slice(),
-            &2i32.to_le_bytes(),
-            b"{}\0",
-            &1i32.to_le_bytes(),
-        ]
-        .concat(),
-    );
+    mp4.images[0].mipmaps[0].condition_json = Some("{}".into());
+    let mp4 = serialized(&mp4);
 
     let color = [0x00, 0xf8, 0xe0, 0x07, 0xe4, 0xe4, 0xe4, 0xe4];
     let dxt3 = [
@@ -599,4 +914,484 @@ fn read_gif(bytes: &[u8]) -> Vec<((u32, u32), Vec<u8>)> {
             )
         })
         .collect()
+}
+
+#[test]
+fn texture_v4_writer_round_trips_mp4_and_non_mp4_containers() {
+    let mp4_payload = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00".to_vec();
+    let mut mp4_tex = texture(TexImageContainerVersion::V4, TexFormat::Rgba8888, &mp4_payload);
+    mp4_tex.header.flags = TexFlags::IS_VIDEO_TEXTURE;
+    mp4_tex.image_format = FreeImageFormat::Mp4;
+    mp4_tex.images[0].mipmaps[0].format = MipmapFormat::Mp4;
+    mp4_tex.images[0].mipmaps[0].condition_json = Some(r#"{"video":true}"#.into());
+    let mp4_bytes = serialized(&mp4_tex);
+    let parsed_mp4 = read_tex(&mut Cursor::new(&mp4_bytes), true, DecompressMode::None).unwrap();
+    assert_eq!(parsed_mp4.version, TexImageContainerVersion::V4);
+    assert_eq!(parsed_mp4.image_format, FreeImageFormat::Mp4);
+    assert_eq!(
+        parsed_mp4.images[0].mipmaps[0].condition_json.as_deref(),
+        Some(r#"{"video":true}"#)
+    );
+    assert_eq!(serialized(&parsed_mp4), mp4_bytes);
+
+    let png_bytes = convert_tex(&texture(
+        TexImageContainerVersion::V1,
+        TexFormat::R8,
+        &[64; 16],
+    ))
+    .unwrap()
+    .bytes
+    .into_owned();
+    let mut non_mp4 = texture(TexImageContainerVersion::V4, TexFormat::Rgba8888, &png_bytes);
+    non_mp4.image_format = FreeImageFormat::Png;
+    non_mp4.images[0].mipmaps[0].format = MipmapFormat::Image(FreeImageFormat::Png);
+    let non_mp4_bytes = serialized(&non_mp4);
+    let parsed_non_mp4 =
+        read_tex(&mut Cursor::new(&non_mp4_bytes), true, DecompressMode::None).unwrap();
+    assert_eq!(parsed_non_mp4.version, TexImageContainerVersion::V4);
+    assert_eq!(parsed_non_mp4.image_format, FreeImageFormat::Png);
+    assert!(parsed_non_mp4.images[0].mipmaps[0].condition_json.is_none());
+    assert_eq!(serialized(&parsed_non_mp4), non_mp4_bytes);
+}
+
+#[test]
+fn smaller_and_mixed_mipmaps_resize_to_header_dimensions() {
+    for (format, mip_w, mip_h, img_w, img_h, mut bytes) in [
+        (TexFormat::Rgba8888, 2, 2, 6, 4, vec![200u8; 2 * 2 * 4]),
+        (TexFormat::R8, 2, 2, 5, 3, vec![120u8; 2 * 2]),
+        (TexFormat::Rg88, 2, 2, 4, 6, vec![90u8; 2 * 2 * 2]),
+        (TexFormat::Rgba8888, 4, 2, 3, 5, vec![180u8; 4 * 2 * 4]),
+    ] {
+        let has_padded_columns = mip_w > img_w && mip_h < img_h;
+        if has_padded_columns {
+            for (index, pixel) in bytes.chunks_exact_mut(4).enumerate() {
+                let color = if index % 4 == 3 { [255, 0, 0, 255] } else { [0, 255, 0, 255] };
+                pixel.copy_from_slice(&color);
+            }
+        }
+        let tex = Tex {
+            header: TexHeader {
+                format,
+                flags: TexFlags::NONE,
+                texture_width: mip_w,
+                texture_height: mip_h,
+                image_width: img_w,
+                image_height: img_h,
+                unknown: 0,
+            },
+            version: TexImageContainerVersion::V2,
+            image_format: FreeImageFormat::Unknown,
+            images: vec![TexImage {
+                mipmaps: vec![TexMipmap {
+                    width: mip_w,
+                    height: mip_h,
+                    format: MipmapFormat::from_tex(format, FreeImageFormat::Unknown),
+                    lz4: false,
+                    decompressed_length: bytes.len(),
+                    stored_length: bytes.len(),
+                    condition_json: None,
+                    bytes: Some(bytes),
+                }],
+            }],
+            animation: None,
+        };
+        let converted = convert_tex(&tex).unwrap();
+        assert_eq!(converted.extension, "png");
+        let decoded = image::load_from_memory(&converted.bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (img_w, img_h));
+        if has_padded_columns {
+            for pixel in decoded.to_rgba8().pixels() {
+                assert_eq!(pixel.0[0], 0);
+                assert!(pixel.0[1] >= 254);
+            }
+        }
+    }
+
+    let mut invalid_zero = texture(TexImageContainerVersion::V2, TexFormat::R8, &[50; 16]);
+    invalid_zero.header.image_width = 0;
+    assert!(convert_tex(&invalid_zero).is_err());
+
+    // Downscaled POT-padded mobile texture: active region [0..2, 0..2] is red,
+    // padding [2..4, ..] and [.., 2..4] is transparent black. Resizing should crop
+    // proportional padding before upscaling to image_width x image_height.
+    let mut padded_mip = vec![0u8; 4 * 4 * 4];
+    for y in 0..2 {
+        for x in 0..2 {
+            let i = (y * 4 + x) * 4;
+            padded_mip[i..i + 4].copy_from_slice(&[255, 0, 0, 255]);
+        }
+    }
+    let padded_tex = Tex {
+        header: TexHeader {
+            format: TexFormat::Rgba8888,
+            flags: TexFlags::NONE,
+            texture_width: 8,
+            texture_height: 8,
+            image_width: 4,
+            image_height: 4,
+            unknown: 0,
+        },
+        version: TexImageContainerVersion::V2,
+        image_format: FreeImageFormat::Unknown,
+        images: vec![TexImage {
+            mipmaps: vec![TexMipmap {
+                width: 4,
+                height: 4,
+                format: MipmapFormat::Rgba8888,
+                lz4: false,
+                decompressed_length: padded_mip.len(),
+                stored_length: padded_mip.len(),
+                condition_json: None,
+                bytes: Some(padded_mip),
+            }],
+        }],
+        animation: None,
+    };
+    let padded_png = image::load_from_memory(&convert_tex(&padded_tex).unwrap().bytes)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(padded_png.dimensions(), (4, 4));
+    assert_eq!(padded_png.get_pixel(3, 3).0, [255, 0, 0, 255]);
+}
+
+#[test]
+fn etc2_rgb8_etc2_rgba8_rgb888_and_dxt1a_decode_to_rgba_png() {
+    // Individual-mode ETC2 RGB block: red = (15<<4)|15 = 0xFF, green = 0, blue = 0,
+    // table=0, diff=0, flip=0, all pixel indices = 0 (delta +2 -> clamped 255, 2, 2).
+    let etc2_rgb_block = [0xFFu8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    // EAC alpha block: base=0x80, mul=0, table=0, all indices=0 -> constant alpha ~128.
+    let eac_alpha_block = [0x80u8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    let etc2_rgba_block = [eac_alpha_block.as_slice(), &etc2_rgb_block].concat();
+
+    for (format, block, expected_alpha) in [
+        (TexFormat::Etc2Rgb8, etc2_rgb_block.as_slice(), 255u8),
+        (TexFormat::Etc2Rgba8, etc2_rgba_block.as_slice(), 128u8),
+    ] {
+        let mut tex = Tex {
+            header: TexHeader {
+                format,
+                flags: TexFlags::NONE,
+                texture_width: 8,
+                texture_height: 8,
+                image_width: 8,
+                image_height: 8,
+                unknown: 0,
+            },
+            version: TexImageContainerVersion::V4,
+            image_format: FreeImageFormat::Unknown,
+            images: vec![TexImage {
+                mipmaps: vec![TexMipmap {
+                    width: 4,
+                    height: 4,
+                    format: MipmapFormat::from_tex(format, FreeImageFormat::Unknown),
+                    lz4: false,
+                    decompressed_length: block.len(),
+                    stored_length: block.len(),
+                    condition_json: None,
+                    bytes: Some(block.to_vec()),
+                }],
+            }],
+            animation: None,
+        };
+        compress_mipmap(&mut tex.images[0].mipmaps[0]).unwrap();
+        let bytes = serialized(&tex);
+        let decoded = read_conversion_tex(&mut Cursor::new(&bytes)).unwrap();
+        let png = image::load_from_memory(&convert_tex(&decoded).unwrap().bytes)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(png.dimensions(), (8, 8));
+        let [r, g, b, a] = png.get_pixel(0, 0).0;
+        assert!(r > 240 && g < 16 && b < 16, "unexpected RGB: {:?}", [r, g, b, a]);
+        assert!((i16::from(a) - i16::from(expected_alpha)).abs() <= 4, "alpha={a}");
+    }
+
+    // RGB888 raw pixels
+    let rgb_tex = texture(TexImageContainerVersion::V2, TexFormat::Rgb888, &[10, 20, 30].repeat(16));
+    let rgb_png = image::load_from_memory(&convert_tex(&rgb_tex).unwrap().bytes)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(rgb_png.dimensions(), (3, 2));
+    assert_eq!(rgb_png.get_pixel(0, 0).0, [10, 20, 30, 255]);
+
+    // DXT1a (format = 12)
+    let dxt1a_block = [0xe0, 0x07, 0x00, 0xf8, 0xe4, 0xe4, 0xe4, 0xe4];
+    let mut dxt1a_tex = texture(TexImageContainerVersion::V3, TexFormat::Dxt1a, &dxt1a_block);
+    dxt1a_tex.header.image_width = 4;
+    dxt1a_tex.header.image_height = 4;
+    let dxt1a_bytes = serialized(&dxt1a_tex);
+    let dxt1a = read_conversion_tex(&mut Cursor::new(&dxt1a_bytes)).unwrap();
+    let dxt1a_png = image::load_from_memory(&convert_tex(&dxt1a).unwrap().bytes)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(dxt1a_png.dimensions(), (4, 4));
+    assert_eq!(dxt1a_png.get_pixel(0, 0).0, [0, 255, 0, 255]);
+    assert_eq!(dxt1a_png.get_pixel(3, 0).0[3], 0);
+}
+
+#[test]
+fn pack_directory_auto_detects_pkg_and_mpkg_and_extracts_mpkg_unicode_entries() {
+    let temporary = tempfile::tempdir().unwrap();
+    let empty_dir = temporary.path().join("empty");
+    fs::create_dir(&empty_dir).unwrap();
+    assert!(pack_directory(
+        &empty_dir,
+        &temporary.path().join("empty.mpkg"),
+        &PackPackageOptions::default(),
+    )
+    .is_err());
+
+    let source_dir = temporary.path().join("source");
+    fs::create_dir_all(source_dir.join("壁纸/材质")).unwrap();
+    let tex_bytes = serialized(&texture(
+        TexImageContainerVersion::V2,
+        TexFormat::R8,
+        &[77; 16],
+    ));
+    fs::write(source_dir.join("壁纸/材质/前景.tex"), &tex_bytes).unwrap();
+    fs::write(source_dir.join("场景配置.json"), r#"{"name":"中文"}"#.as_bytes()).unwrap();
+
+    let pkg_path = temporary.path().join("desktop.pkg");
+    let pkg_report =
+        pack_directory(&source_dir, &pkg_path, &PackPackageOptions::default()).unwrap();
+    assert_eq!(pkg_report.magic, PKG_MAGIC);
+    assert_eq!(pkg_report.entries, 2);
+    assert_eq!(inspect_package(&pkg_path).unwrap().magic, PKG_MAGIC);
+
+    let mpkg_path = temporary.path().join("android.mpkg");
+    let mpkg_report =
+        pack_directory(&source_dir, &mpkg_path, &PackPackageOptions::default()).unwrap();
+    assert_eq!(mpkg_report.magic, MPKG_MAGIC);
+    assert_eq!(mpkg_report.entries, 2);
+    assert_eq!(inspect_package(&mpkg_path).unwrap().magic, MPKG_MAGIC);
+
+    let forced_mpkg = temporary.path().join("forced.pkg");
+    let forced_report = pack_directory(
+        &source_dir,
+        &forced_mpkg,
+        &PackPackageOptions {
+            magic: None,
+            mpkg: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(forced_report.magic, MPKG_MAGIC);
+
+    let custom_magic = temporary.path().join("custom.pkg");
+    let custom_report = pack_directory(
+        &source_dir,
+        &custom_magic,
+        &PackPackageOptions {
+            magic: Some("PKGV0001".into()),
+            mpkg: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(custom_report.magic, "PKGV0001");
+
+    let extracted = temporary.path().join("extracted-mpkg");
+    extract_file(&request(&mpkg_path, &extracted)).unwrap();
+    assert_eq!(
+        fs::read(extracted.join("场景配置.json")).unwrap(),
+        r#"{"name":"中文"}"#.as_bytes()
+    );
+    let png = image::open(extracted.join("壁纸/材质/前景.png"))
+        .unwrap()
+        .into_luma8();
+    assert_eq!(png.dimensions(), (3, 2));
+    assert_eq!(png.into_raw(), [77; 6]);
+}
+
+fn synthetic_mp4_with_dimensions(width: u32, height: u32) -> Vec<u8> {
+    let wrap_box = |kind: &[u8; 4], payload: &[u8]| {
+        let mut out = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(payload);
+        out
+    };
+    let make_track = |handler: &[u8; 4], width: u32, height: u32| {
+        let mut tkhd_payload = [0u8; 84];
+        tkhd_payload[76..80].copy_from_slice(&(width << 16).to_be_bytes());
+        tkhd_payload[80..84].copy_from_slice(&(height << 16).to_be_bytes());
+        let mut hdlr_payload = [0u8; 12];
+        hdlr_payload[8..12].copy_from_slice(handler);
+        let mut track = wrap_box(b"tkhd", &tkhd_payload);
+        track.extend_from_slice(&wrap_box(b"mdia", &wrap_box(b"hdlr", &hdlr_payload)));
+        wrap_box(b"trak", &track)
+    };
+    let mut tracks = make_track(b"soun", 32, 16);
+    tracks.extend_from_slice(&make_track(b"vide", width, height));
+    let moov = wrap_box(b"moov", &tracks);
+    let mut mp4 = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00".to_vec();
+    mp4.extend_from_slice(&moov);
+    mp4
+}
+
+#[test]
+fn mp4_packing_checks_ftyp_and_ignores_truncated_dimension_boxes() {
+    for bytes in [b"\x00\x00\x00\x0cftyp".as_slice(), b"\x00\x00\x00\x10ftypwebm", b"\x00\x00\x00\x10junkisom"] {
+        let error = video_bytes_to_tex(bytes.to_vec(), Some(1), Some(1)).unwrap_err();
+        assert_eq!(error.to_string(), "Expected MP4 magic header");
+    }
+    let mut mp4 = synthetic_mp4_with_dimensions(1280, 720);
+    let valid = video_bytes_to_tex(mp4.clone(), None, None).unwrap();
+    assert_eq!((valid.header.image_width, valid.header.image_height), (1280, 720));
+    let length = (mp4.len() - 16 + 1) as u32;
+    mp4[16..20].copy_from_slice(&length.to_be_bytes());
+    let truncated = video_bytes_to_tex(mp4, None, None).unwrap();
+    assert_eq!((truncated.header.image_width, truncated.header.image_height), (1920, 1080));
+
+    let root = tempfile::tempdir().unwrap();
+    let webm = root.path().join("video.webm");
+    fs::write(&webm, b"not MP4").unwrap();
+    let error = pack_tex_file(&webm, &root.path().join("video.tex"), &PackTexOptions::default()).unwrap_err();
+    assert_eq!(error.to_string(), "Only MP4 video can be packed into TEX");
+}
+
+#[test]
+fn pack_tex_round_trips_png_jpeg_gif_and_video() {
+    let temporary = tempfile::tempdir().unwrap();
+    let sample = RgbaImage::from_fn(3, 2, |x, y| {
+        Rgba([(x * 60 + 20) as u8, (y * 100 + 30) as u8, 180, 255])
+    });
+
+    // PNG -> RGBA8888 (LZ4), R8, RG88
+    let png_path = temporary.path().join("sample.png");
+    sample.save(&png_path).unwrap();
+    for (format, lz4) in [
+        (TexFormat::Rgba8888, false),
+        (TexFormat::Rgba8888, true),
+        (TexFormat::R8, false),
+        (TexFormat::Rg88, true),
+    ] {
+        let tex_path = temporary.path().join(format!("out-{format:?}-{lz4}.tex"));
+        pack_tex_file(
+            &png_path,
+            &tex_path,
+            &PackTexOptions {
+                format,
+                lz4,
+                ..PackTexOptions::default()
+            },
+        )
+        .unwrap();
+        let meta = inspect_tex(&tex_path).unwrap();
+        assert_eq!(meta.header.format, format);
+        assert_eq!((meta.header.texture_width, meta.header.texture_height), (4, 2));
+        assert_eq!((meta.header.image_width, meta.header.image_height), (3, 2));
+        assert_eq!(meta.images[0].mipmaps[0].lz4, lz4);
+        let decoded = read_conversion_tex(&mut File::open(&tex_path).unwrap()).unwrap();
+        let converted = convert_tex(&decoded).unwrap();
+        assert_eq!(converted.extension, "png");
+        let round_tripped = image::load_from_memory(&converted.bytes)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(round_tripped.dimensions(), (3, 2));
+        if format == TexFormat::Rgba8888 {
+            assert_eq!(round_tripped, sample);
+        }
+    }
+
+    // JPEG -> TEX
+    let jpg_path = temporary.path().join("photo.jpg");
+    image::DynamicImage::ImageRgba8(sample.clone())
+        .into_rgb8()
+        .save(&jpg_path)
+        .unwrap();
+    let jpg_tex = temporary.path().join("photo.tex");
+    pack_tex_file(&jpg_path, &jpg_tex, &PackTexOptions::default()).unwrap();
+    let jpg_meta = inspect_tex(&jpg_tex).unwrap();
+    assert_eq!((jpg_meta.header.image_width, jpg_meta.header.image_height), (3, 2));
+
+    // Animated GIF -> multi-frame TEX -> GIF and no_gif static mode
+    let gif_path = temporary.path().join("anim.gif");
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(File::create(&gif_path).unwrap());
+        let frame1 = RgbaImage::from_pixel(3, 2, Rgba([255, 0, 0, 255]));
+        let frame2 = RgbaImage::from_pixel(3, 2, Rgba([0, 0, 255, 255]));
+        encoder
+            .encode_frame(Frame::from_parts(
+                frame1,
+                0,
+                0,
+                Delay::from_numer_denom_ms(120, 1),
+            ))
+            .unwrap();
+        encoder
+            .encode_frame(Frame::from_parts(
+                frame2,
+                0,
+                0,
+                Delay::from_numer_denom_ms(250, 1),
+            ))
+            .unwrap();
+    }
+    let gif_tex_path = temporary.path().join("anim.tex");
+    pack_tex_file(
+        &gif_path,
+        &gif_tex_path,
+        &PackTexOptions {
+            lz4: true,
+            ..PackTexOptions::default()
+        },
+    )
+    .unwrap();
+    let gif_tex = read_conversion_tex(&mut File::open(&gif_tex_path).unwrap()).unwrap();
+    assert!(gif_tex.header.flags.contains(TexFlags::IS_GIF));
+    assert_eq!(gif_tex.images.len(), 2);
+    let converted_gif = convert_tex(&gif_tex).unwrap();
+    assert_eq!(converted_gif.extension, "gif");
+    let frames = read_gif(&converted_gif.bytes);
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].0, (120, 1));
+    assert_eq!(frames[1].0, (250, 1));
+
+    let static_gif_tex = temporary.path().join("static-gif.tex");
+    pack_tex_file(
+        &gif_path,
+        &static_gif_tex,
+        &PackTexOptions {
+            no_gif: true,
+            ..PackTexOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!inspect_tex(&static_gif_tex)
+        .unwrap()
+        .header
+        .flags
+        .contains(TexFlags::IS_GIF));
+
+    // MP4 video -> V4 video TEX with auto-probed dimensions -> extracted MP4
+    let mp4_bytes = synthetic_mp4_with_dimensions(1280, 720);
+    let mp4_path = temporary.path().join("clip.mp4");
+    fs::write(&mp4_path, &mp4_bytes).unwrap();
+    let video_tex_path = temporary.path().join("clip.tex");
+    pack_tex_file(&mp4_path, &video_tex_path, &PackTexOptions::default()).unwrap();
+    let video_meta = inspect_tex(&video_tex_path).unwrap();
+    assert_eq!(video_meta.version, TexImageContainerVersion::V4);
+    assert_eq!(video_meta.image_format, FreeImageFormat::Mp4);
+    assert!(video_meta.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE));
+    assert_eq!(
+        (video_meta.header.image_width, video_meta.header.image_height),
+        (1280, 720)
+    );
+    assert_eq!(
+        (
+            video_meta.header.texture_width,
+            video_meta.header.texture_height
+        ),
+        (2048, 1024)
+    );
+    let video_out = temporary.path().join("video-out");
+    extract_file(&request(&video_tex_path, &video_out)).unwrap();
+    assert_eq!(fs::read(video_out.join("clip.mp4")).unwrap(), mp4_bytes);
+
+    // Fallback default dimensions when video container has no tkhd
+    let fallback =
+        video_bytes_to_tex(b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00".to_vec(), None, None)
+            .unwrap();
+    assert_eq!(
+        (fallback.header.image_width, fallback.header.image_height),
+        (1920, 1080)
+    );
 }

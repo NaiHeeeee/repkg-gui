@@ -2,6 +2,7 @@ mod binary;
 mod dxt;
 mod ffi;
 pub mod info;
+pub mod pack;
 pub mod package;
 pub mod path_safety;
 mod protocol;
@@ -10,12 +11,14 @@ pub mod tex_reader;
 pub mod tex_types;
 pub mod tex_writer;
 
-use binary::{invalid, read_bytes};
+use binary::{invalid, SectionReader};
 use package::{read_package, EntryType};
 use path_safety::valid_file_name;
 pub use protocol::{ExtractRequest, FilterMode};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+#[cfg(test)]
+use {binary::read_bytes, std::io::Cursor};
 use std::path::{Component, Path, PathBuf};
 use tex_converter::{convert_tex, converted_extension, tex_json};
 use tex_reader::read_conversion_tex;
@@ -55,7 +58,7 @@ pub fn extract_file(request: &ExtractRequest) -> io::Result<()> {
             let tex = read_conversion_tex(&mut input)?;
             write_texture(request, &root, &path, &tex, true)
         }
-        "pkg" => {
+        "pkg" | "mpkg" => {
             let package = read_package(&mut input, false)?;
             let paths = package
                 .entries
@@ -70,10 +73,9 @@ pub fn extract_file(request: &ExtractRequest) -> io::Result<()> {
                 if !convert && !raw {
                     continue;
                 }
-                input.seek(SeekFrom::Start(
-                    package.data_start + u64::from(entry.offset),
-                ))?;
+                let start = package.data_start + u64::from(entry.offset);
                 if raw {
+                    input.seek(SeekFrom::Start(start))?;
                     let mut bytes = input.by_ref().take(u64::from(entry.length));
                     write_output(&root, &path, request.overwrite, |file| {
                         if io::copy(&mut bytes, file)? != u64::from(entry.length) {
@@ -83,11 +85,8 @@ pub fn extract_file(request: &ExtractRequest) -> io::Result<()> {
                     })?;
                 }
                 if convert {
-                    input.seek(SeekFrom::Start(
-                        package.data_start + u64::from(entry.offset),
-                    ))?;
-                    let bytes = read_bytes(&mut input, entry.length as usize)?;
-                    match read_conversion_tex(&mut Cursor::new(bytes)) {
+                    let mut section = SectionReader::new(&mut input, start, u64::from(entry.length))?;
+                    match read_conversion_tex(&mut section) {
                         Ok(tex) => write_texture(request, &root, &path, &tex, false)?,
                         Err(_) => continue,
                     }
