@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Left and right solid tucked fanned wings -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M 35.6,66.2 C 33.0,66.6 31.2,65.2 30.6,62.6 L 27.6,49.8 C 26.8,46.0 29.0,42.5 32.8,41.6 L 46.2,38.2 C 48.2,37.7 50.0,38.4 51.2,40.1 L 43.2,40.1 C 38.4,40.1 35.6,42.9 35.6,47.7 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M 72.4,66.2 C 75.0,66.6 76.8,65.2 77.4,62.6 L 80.4,49.8 C 81.2,46.0 79.0,42.5 75.2,41.6 L 61.8,38.2 C 59.8,37.7 58.0,38.4 56.8,40.1 L 64.8,40.1 C 69.6,40.1 72.4,42.9 72.4,47.7 Z" />
+
+    <!-- Central Apple smooth-corner wallpaper card with negative-space sun and waves -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M 46.96 42.5 L 61.04 42.5 C 64.678 42.5 65.744 42.5 66.942 43.11 A 5.6 5.6 0 0 1 69.39 45.558 C 70 46.756 70 47.822 70 51.46 L 70 61.54 C 70 65.178 70 66.244 69.39 67.442 A 5.6 5.6 0 0 1 66.942 69.89 C 65.744 70.5 64.678 70.5 61.04 70.5 L 46.96 70.5 C 43.322 70.5 42.256 70.5 41.058 69.89 A 5.6 5.6 0 0 1 38.61 67.442 C 38 66.244 38 65.178 38 61.54 L 38 51.46 C 38 47.822 38 46.756 38.61 45.558 A 5.6 5.6 0 0 1 41.058 43.11 C 42.256 42.5 43.322 42.5 46.96 42.5 Z M 56.14,52.02 A 3.3,3.3 0 1,0 62.74,52.02 A 3.3,3.3 0 1,0 56.14,52.02 Z M 41.8,66.7 H 66.2 V 62.5 C 62.2,60 58.6,60 55.6,62.3 C 51.4,57.3 46.2,57.9 41.8,62.5 Z" />
+</vector>

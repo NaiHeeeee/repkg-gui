@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RePKG-GUI</string>
+
+    <!-- Navigation & Dock -->
+    <string name="tab_library">ライブラリ</string>
+    <string name="tab_extract">手動抽出</string>
+    <string name="tab_settings">設定</string>
+
+    <!-- Storage permission banner -->
+    <string name="perm_all_files_title">すべてのファイルへのアクセス権が必要です</string>
+    <string name="perm_all_files_desc">アクセスを許可すると、端末内の .mpkg/.pkg 壁紙を直接スキャンし、大容量コピーなしで Download フォルダへ抽出できます。</string>
+    <string name="perm_all_files_action">権限を付与</string>
+
+    <!-- Root mode & Wallpaper Engine private directory -->
+    <string name="root_required_error">/data/user/0/ のプライベート領域は Root モードを有効にしないと読み取れません。</string>
+    <string name="root_auth_failed_error">Root 権限が拒否されたか未 Root 端末です。Magisk / KernelSU / APatch で許可して再試行してください。</string>
+    <string name="root_banner_title">プライベートフォルダの読み取りには Root が必要です</string>
+    <string name="root_banner_desc_disabled">Android のサンドボックス制限により通常権限では /data/user/0/io.wallpaperengine.weclient/files/downloads/ にアクセスできません。Root モードを有効にするとゼロコピーで直接読み取り・抽出できます。</string>
+    <string name="root_banner_desc_failed">Root 認証に失敗しました。Root 管理アプリで RePKG-GUI を許可してから再試行してください。</string>
+    <string name="root_banner_action_enable">Root モードを有効化</string>
+    <string name="root_banner_action_retry">Root 認証を再試行</string>
+    <string name="library_quick_root_we">Root で Wallpaper Engine 壁紙を読み込む</string>
+    <string name="extract_scan_we_root">Wallpaper Engine を走査 (Root)</string>
+    <string name="settings_root_mode">Root モード（Magisk / KernelSU / APatch）</string>
+    <string name="settings_root_mode_desc">RootService 経由で /data/user/0/ と Android/data をゼロコピー読み取り・抽出</string>
+    <string name="settings_root_status_connected">Root 許可済み</string>
+    <string name="settings_root_status_checking">Root 権限を要求中…</string>
+    <string name="settings_root_status_denied">未許可または未 Root</string>
+    <string name="settings_we_quick_toggle">Wallpaper Engine プライベート領域を走査</string>
+    <string name="settings_we_quick_toggle_desc">/data/user/0/io.wallpaperengine.weclient/files/downloads（要 Root）</string>
+    <string name="settings_add_manual_path">パス入力</string>
+    <string name="settings_manual_path_title">スキャンパスを手動追加</string>
+    <string name="settings_manual_path_hint">/data/user/0/io.wallpaperengine.weclient/files/downloads</string>
+    <string name="root_enabled_toast">Root モードを有効化し、Wallpaper Engine フォルダを追加しました</string>
+    <string name="root_disabled_toast">Root モードを無効化しました</string>
+
+    <!-- Library Screen -->
+    <string name="library_title">壁紙ライブラリ</string>
+    <string name="library_search_hint">タイトル・タグ・ファイル名で検索</string>
+    <string name="library_import_mpkg">.mpkg / .pkg をインポート</string>
+    <string name="library_refresh">更新</string>
+    <string name="library_sort_modified">更新日時</string>
+    <string name="library_sort_name">名前</string>
+    <string name="library_sort_size">サイズ</string>
+    <string name="library_sort_direction_section">並び替え方向</string>
+    <string name="library_sort_desc">降順</string>
+    <string name="library_sort_asc">昇順</string>
+    <string name="library_filter_all">すべて</string>
+    <string name="library_filter_everyone">全年齢</string>
+    <string name="library_filter_questionable">注意</string>
+    <string name="library_filter_mature">成人向け</string>
+    <string name="library_empty_title">壁紙が見つかりません</string>
+    <string name="library_empty_desc">「インポート」で .mpkg をライブラリに集約するか、設定からスキャンフォルダを追加してください。</string>
+    <string name="library_count_fmt">%1$d 件の壁紙</string>
+    <string name="library_scanning">フォルダをスキャン中…</string>
+    <string name="library_import_success_fmt">%1$d 件をライブラリにインポートしました</string>
+    <string name="library_import_failed">インポート失敗：%1$s</string>
+
+    <!-- Wallpaper Detail Sheet -->
+    <string name="detail_type">種類</string>
+    <string name="detail_rating">レーティング</string>
+    <string name="detail_size">ファイルサイズ</string>
+    <string name="detail_entries">収録エントリ</string>
+    <string name="detail_tex_count">TEX リソース</string>
+    <string name="detail_path">場所</string>
+    <string name="detail_description">説明</string>
+    <string name="detail_tags">タグ</string>
+    <string name="detail_extract_now">今すぐ抽出</string>
+    <string name="detail_delete_managed">ライブラリから削除</string>
+    <string name="detail_unknown">不明</string>
+    <string name="detail_entries_fmt">%1$d ファイル（TEX %2$d 件）</string>
+
+    <!-- Extract Screen -->
+    <string name="extract_title">手動抽出</string>
+    <string name="extract_pick_files">ファイル追加</string>
+    <string name="extract_pick_folder">フォルダ走査</string>
+    <string name="extract_clear_queue">クリア</string>
+    <string name="extract_start">抽出を開始</string>
+    <string name="extract_cancel">キャンセル</string>
+    <string name="extract_queue_empty_title">抽出キューは空です</string>
+    <string name="extract_queue_empty_desc">.pkg / .mpkg / .tex ファイルの選択、フォルダの再帰スキャン、または他アプリからの共有で追加できます。</string>
+    <string name="extract_queue_header_fmt">抽出キュー（%1$d）</string>
+    <string name="extract_output_dir">出力フォルダ</string>
+    <string name="extract_change_output">変更</string>
+    <string name="extract_in_progress_fmt">抽出中 %1$d/%2$d · %3$s</string>
+    <string name="extract_entry_progress_fmt">エントリ %1$d/%2$d：%3$s</string>
+    <string name="extract_done_title">抽出完了</string>
+    <string name="extract_done_summary_fmt">%1$d 件を処理し、%2$d ファイルを出力しました。</string>
+    <string name="extract_done_with_errors_fmt">%1$d 件処理（失敗 %2$d 件）、%3$d ファイルを出力しました。</string>
+    <string name="extract_cancelled_msg">抽出をキャンセルしました</string>
+    <string name="extract_open_folder">出力フォルダを開く</string>
+    <string name="extract_share_files">ファイルを共有</string>
+    <string name="extract_share_zip">ZIP で共有</string>
+    <string name="extract_share_zip_failed">ZIP 圧縮ファイルの作成に失敗しました</string>
+    <string name="extract_dismiss">閉じる</string>
+    <string name="extract_added_files_fmt">%1$d 件をキューに追加しました</string>
+    <string name="extract_no_supported_found">.pkg / .mpkg / .tex ファイルが見つかりません</string>
+    <string name="extract_no_app_for_folder">このフォルダを開けるファイルマネージャがありません</string>
+
+    <!-- Notification -->
+    <string name="notif_channel_name">壁紙抽出の進行状況</string>
+    <string name="notif_channel_desc">PKG / MPKG / TEX 抽出処理の進捗を表示します</string>
+    <string name="notif_title_running">壁紙リソースを抽出中</string>
+    <string name="notif_title_done">抽出が完了しました</string>
+    <string name="notif_title_cancelled">抽出をキャンセルしました</string>
+    <string name="notif_action_cancel">キャンセル</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">設定</string>
+    <string name="settings_sec_appearance">外観と言語</string>
+    <string name="settings_theme">テーマ</string>
+    <string name="settings_theme_system">システムに従う</string>
+    <string name="settings_theme_light">ライト</string>
+    <string name="settings_theme_dark">ダーク</string>
+    <string name="settings_accent_color">テーマカラー</string>
+    <string name="settings_accent_default_terracotta">ウォームテラコッタ（既定）</string>
+    <string name="settings_accent_custom_title">カスタムテーマカラー</string>
+    <string name="settings_accent_hue">色相</string>
+    <string name="settings_accent_saturation">彩度</string>
+    <string name="settings_accent_hex_label">HEX カラー（#RRGGBB）</string>
+    <string name="settings_accent_hex_invalid">6桁の16進カラーコードを入力してください（例: #2B6CB0）</string>
+    <string name="settings_accent_reset_default">既定に戻す</string>
+    <string name="settings_accent_apply">適用</string>
+    <string name="settings_language">表示言語</string>
+    <string name="settings_lang_system">システムに従う</string>
+    <string name="settings_lang_zh_cn">简体中文</string>
+    <string name="settings_lang_zh_tw">繁體中文</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_lang_ja">日本語</string>
+
+    <string name="settings_sec_directories">ライブラリとディレクトリ</string>
+    <string name="settings_scan_dirs">壁紙スキャンフォルダ</string>
+    <string name="settings_add_scan_dir">フォルダを追加</string>
+    <string name="settings_managed_dir">インポートストレージ</string>
+    <string name="settings_output_dir">既定の出力フォルダ</string>
+    <string name="settings_edit_path">編集</string>
+    <string name="settings_pick_folder">選択</string>
+
+    <string name="settings_sec_extraction">抽出オプション</string>
+    <string name="settings_filter_mode">ファイルフィルタ</string>
+    <string name="settings_filter_all">すべて</string>
+    <string name="settings_filter_media">メディアのみ</string>
+    <string name="settings_filter_only_exts">指定拡張子のみ</string>
+    <string name="settings_filter_ignore_exts">指定拡張子を除外</string>
+    <string name="settings_filter_exts_label">拡張子（カンマ区切り）</string>
+    <string name="settings_filter_exts_hint">png, jpg, mp4, gif</string>
+    <string name="settings_no_tex_convert">TEX を変換しない</string>
+    <string name="settings_no_tex_convert_desc">PNG/GIF/MP4 へ変換せず .tex のまま出力します</string>
+    <string name="settings_keep_raw_tex">元の TEX も保持</string>
+    <string name="settings_keep_raw_tex_desc">変換後メディアと元 .tex の両方を保存します</string>
+    <string name="settings_write_tex_json">.tex-json メタデータを出力</string>
+    <string name="settings_write_tex_json_desc">テクスチャヘッダ情報を JSON として保存します</string>
+    <string name="settings_copy_project">project.json とプレビューをコピー</string>
+    <string name="settings_copy_project_desc">内蔵または同階層の壁紙メタデータとサムネイルを含めます</string>
+    <string name="settings_create_folder">壁紙ごとにフォルダを作成</string>
+    <string name="settings_create_folder_desc">壁紙ごとに出力先サブフォルダを分けます</string>
+    <string name="settings_use_project_name">壁紙タイトルをフォルダ名に使用</string>
+    <string name="settings_use_project_name_desc">project.json のタイトルをサブフォルダ名として優先します</string>
+    <string name="settings_ignore_dir_structure">ディレクトリ構造を無視</string>
+    <string name="settings_ignore_dir_structure_desc">すべての抽出ファイルを出力先直下にフラット配置します</string>
+    <string name="settings_overwrite">既存ファイルを上書き</string>
+    <string name="settings_overwrite_desc">同名ファイルがある場合にスキップせず上書きします</string>
+
+    <string name="settings_sec_updates">アップデートと情報</string>
+    <string name="settings_auto_update">起動時に自動で更新を確認</string>
+    <string name="settings_check_update">GitHub で更新を確認</string>
+    <string name="settings_checking_update">確認中…</string>
+    <string name="settings_up_to_date_fmt">最新バージョンです（v%1$s）</string>
+    <string name="settings_update_available_fmt">新しいバージョン %1$s が利用可能です</string>
+    <string name="settings_update_failed_fmt">更新確認に失敗しました：%1$s</string>
+    <string name="settings_open_release">リリースページを開く</string>
+    <string name="settings_reset_defaults">設定を初期化</string>
+    <string name="settings_reset_confirm_title">設定を初期化しますか？</string>
+    <string name="settings_reset_confirm_desc">テーマ・ディレクトリ・抽出オプションを初期値に戻します。</string>
+    <string name="settings_about_version_fmt">RePKG-GUI Android v%1$s</string>
+    <string name="settings_about_licenses">repkg-core (Rust) · RePKG (MIT) · AndroidLiquidGlass (Apache-2.0)</string>
+    <string name="settings_open_repo">GitHub リポジトリ</string>
+
+    <!-- Common -->
+    <string name="action_confirm">確認</string>
+    <string name="action_cancel">キャンセル</string>
+    <string name="action_save">保存</string>
+    <string name="action_delete">削除</string>
+    <string name="action_close">閉じる</string>
+    <string name="action_back">戻る</string>
+
+    <!-- Redesigned layout labels -->
+    <string name="library_filter_sort_title">並び替えと絞り込み</string>
+    <string name="library_sort_section">並び順</string>
+    <string name="library_rating_section">レーティング</string>
+    <string name="library_filter_reset">リセット</string>
+    <string name="library_quick_extract_cd">クイック抽出</string>
+    <string name="extract_add_source">追加</string>
+    <string name="extract_add_sheet_title">抽出ソースを追加</string>
+    <string name="extract_add_files_desc">.pkg / .mpkg / .tex ファイルを複数選択</string>
+    <string name="extract_add_folder_desc">フォルダ内の壁紙パッケージを再帰スキャン</string>
+    <string name="extract_add_we_desc">Wallpaper Engine プライベート領域を走査（要 Root）</string>
+    <string name="extract_start_count_fmt">抽出 (%1$d)</string>
+    <string name="settings_manage_dirs_title">スキャンフォルダ管理</string>
+    <string name="settings_manage_dirs_count_fmt">%1$d 件のフォルダ</string>
+    <string name="settings_advanced_extraction">フィルタと詳細抽出オプション</string>
+    <string name="settings_about_title">アプリについて</string>
+    <string name="settings_about_description">Rust 製 repkg-core を搭載した Wallpaper Engine 用ローカル壁紙ブラウザ＆抽出ツール。.pkg / .mpkg / .tex を端末上で PNG・GIF・MP4 に変換します。</string>
+    <string name="settings_about_version_label">バージョン</string>
+    <string name="settings_about_repo_section">リポジトリ</string>
+    <string name="settings_about_oss_section">オープンソース</string>
+    <string name="settings_filter_group_title">ファイルフィルタ</string>
+    <string name="settings_tex_group_title">TEX 変換</string>
+    <string name="settings_folder_group_title">出力フォルダと上書き</string>
+    <string name="extract_timeout">展開がタイムアウトしました。</string>
+    <string name="extract_root_unreadable">アプリで一部の Root 展開ファイルを読み取れません。</string>
+    <string name="library_scan_failed">スキャンに失敗しました：%1$s</string>
+    <string name="library_delete_failed">%1$s を削除できません。</string>
+    <string name="wallpaper_description_expand">全文を表示</string>
+    <string name="wallpaper_description_collapse">折りたたむ</string>
+    <string name="managed_stats_loading">インポートストレージを確認中…</string>
+    <string name="managed_stats_empty">インポート済みの壁紙はありません</string>
+    <string name="managed_purpose">壁紙ライブラリ右上の「+」から追加したファイルはここに保存され、オフラインで使えます。不要になったらいつでも削除できます。</string>
+    <string name="managed_open">フォルダを開く</string>
+    <string name="managed_open_unavailable">利用できるファイル管理アプリがありません。</string>
+    <string name="managed_picker_unsupported">選択した場所は使用できません。</string>
+    <string name="managed_clear">インポート済みの壁紙を削除</string>
+    <string name="managed_clear_confirm">現在のインポート先にある壁紙パッケージを完全に削除しますか？</string>
+    <string name="managed_change">フォルダを変更</string>
+    <string name="managed_restore">既定のフォルダに戻す</string>
+    <string name="managed_migrate_confirm">インポート済みの壁紙を %1$s に移動しますか？ ファイルを残したままフォルダだけを切り替えることもできます。</string>
+    <string name="managed_migrate">移動して切り替え</string>
+    <string name="managed_switch_only">切り替えのみ</string>
+    <string name="managed_operation_failed">インポートストレージの操作に失敗しました：%1$s</string>
+    <string name="managed_clear_result">%1$d 件を削除 · %2$d 件を削除できませんでした</string>
+    <string name="managed_migrate_result">%1$d 件を移動 · 元のファイル %2$d 件を削除できませんでした</string>
+    <string name="library_import_skipped">%1$d 件をインポート · 非対応のファイル %2$d 件をスキップ</string>
+    <string name="library_import_duplicates_fmt">重複ファイル %1$d 件をスキップ</string>
+    <string name="library_import_unsupported_fmt">非対応ファイル %1$d 件をスキップ</string>
+    <string name="extract_output_dir_label">出力先フォルダ</string>
+    <string name="notice_dismiss_cd">通知を閉じる</string>
+    <plurals name="managed_wallpaper_count">
+        <item quantity="other">%1$d 件の壁紙 · %2$s</item>
+    </plurals>
+</resources>

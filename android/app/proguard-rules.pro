@@ -1,0 +1,5 @@
+-keep class com.naihe.repkggui.core.NativeRepkg { *; }
+-keep interface com.naihe.repkggui.core.NativeRepkg$ProgressCallback { *; }
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keep class com.naihe.repkggui.core.** { *; }
+-keep class com.naihe.repkggui.root.** { *; }

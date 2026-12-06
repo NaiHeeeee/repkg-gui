@@ -1,0 +1,643 @@
+package com.naihe.repkggui.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.naihe.repkggui.BuildConfig
+import com.naihe.repkggui.R
+import com.naihe.repkggui.core.AgeRatingFilter
+import com.naihe.repkggui.core.AppSettings
+import com.naihe.repkggui.core.LibrarySortMode
+import com.naihe.repkggui.core.ManagedLibraryStats
+import com.naihe.repkggui.core.SettingsStore
+import com.naihe.repkggui.core.SortDirection
+import com.naihe.repkggui.core.StorageAccess
+import com.naihe.repkggui.core.UpdateChecker
+import com.naihe.repkggui.core.WallpaperItem
+import com.naihe.repkggui.core.WallpaperRepository
+import com.naihe.repkggui.root.RootRepkgClient
+import com.naihe.repkggui.root.RootScannedFileDto
+import com.naihe.repkggui.root.RootStatus
+import com.naihe.repkggui.root.decodeRootResponse
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import com.naihe.repkggui.service.ExtractionCoordinator
+import com.naihe.repkggui.service.ExtractionJobItem
+import com.naihe.repkggui.service.ExtractionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+data class QueueFileItem(
+    val path: String,
+    val name: String,
+    val sizeBytes: Long,
+    val cached: Boolean = false
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val appContext = application.applicationContext
+    private val settingsStore = SettingsStore(appContext)
+    private val repository = WallpaperRepository(appContext)
+
+    val settings: StateFlow<AppSettings> = settingsStore.settingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = AppSettings()
+    )
+
+    val extractionState: StateFlow<ExtractionState> = ExtractionCoordinator.state
+    val rootStatus: StateFlow<RootStatus> = RootRepkgClient.status
+
+    private val _hasAllFilesAccess = MutableStateFlow(StorageAccess.hasAllFilesAccess())
+    val hasAllFilesAccess: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
+
+    private val _blockedRootPaths = MutableStateFlow<List<String>>(emptyList())
+    val blockedRootPaths: StateFlow<List<String>> = _blockedRootPaths.asStateFlow()
+
+    private val _rootAuthFailed = MutableStateFlow(false)
+    val rootAuthFailed: StateFlow<Boolean> = _rootAuthFailed.asStateFlow()
+
+    private val _selectedTab = MutableStateFlow(0)
+    val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
+
+    private val _allWallpapers = MutableStateFlow<List<WallpaperItem>>(emptyList())
+    data class ManagedDirectoryChange(val source: String, val target: String)
+
+    private val managedStorageMutex = Mutex()
+    private val _managedLibraryStats = MutableStateFlow<ManagedLibraryStats?>(null)
+    val managedLibraryStats = _managedLibraryStats.asStateFlow()
+    private val _managedDirectoryChange = MutableStateFlow<ManagedDirectoryChange?>(null)
+    val managedDirectoryChange = _managedDirectoryChange.asStateFlow()
+    private val _managedStorageBusy = MutableStateFlow(false)
+    val managedStorageBusy = _managedStorageBusy.asStateFlow()
+
+    private val _isScanningLibrary = MutableStateFlow(false)
+    val isScanningLibrary: StateFlow<Boolean> = _isScanningLibrary.asStateFlow()
+    private val _libraryScanError = MutableStateFlow<String?>(null)
+    val libraryScanError: StateFlow<String?> = _libraryScanError.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _sortMode = MutableStateFlow(LibrarySortMode.MODIFIED)
+    val sortMode: StateFlow<LibrarySortMode> = _sortMode.asStateFlow()
+
+    private val _sortDirection = MutableStateFlow(SortDirection.DESCENDING)
+    val sortDirection: StateFlow<SortDirection> = _sortDirection.asStateFlow()
+
+    private val _ageRatingFilter = MutableStateFlow(AgeRatingFilter.ALL)
+    val ageRatingFilter: StateFlow<AgeRatingFilter> = _ageRatingFilter.asStateFlow()
+
+    val filteredWallpapers: StateFlow<List<WallpaperItem>> = combine(
+        _allWallpapers,
+        _searchQuery,
+        _sortMode,
+        _sortDirection,
+        _ageRatingFilter
+    ) { items, query, sort, direction, rating ->
+        filterAndSortWallpapers(items, query, sort, direction, rating)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
+    private val _extractQueue = MutableStateFlow<List<QueueFileItem>>(emptyList())
+    val extractQueue: StateFlow<List<QueueFileItem>> = _extractQueue.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateChecker.CheckResult>(UpdateChecker.CheckResult.Idle)
+    val updateState: StateFlow<UpdateChecker.CheckResult> = _updateState.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private var autoUpdateChecked = false
+    private var scanGeneration = 0L
+    private var pendingScan: AppSettings? = null
+    private var queueGeneration = 0L
+
+    init {
+        viewModelScope.launch {
+            val initial = settingsStore.settingsFlow.first()
+            refreshLibraryInternal(initial)
+            if (initial.autoCheckUpdates && !autoUpdateChecked) {
+                autoUpdateChecked = true
+                checkForUpdates()
+            }
+        }
+    }
+
+    fun selectTab(index: Int) {
+        _selectedTab.value = index.coerceIn(0, 2)
+    }
+
+    fun refreshStoragePermission() {
+        val prev = _hasAllFilesAccess.value
+        val now = StorageAccess.hasAllFilesAccess()
+        _hasAllFilesAccess.value = now
+        if (!prev && now) {
+            refreshLibrary()
+        }
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun setSortMode(mode: LibrarySortMode) {
+        _sortMode.value = mode
+    }
+
+    fun setSortDirection(direction: SortDirection) {
+        _sortDirection.value = direction
+    }
+
+    fun setAgeRatingFilter(filter: AgeRatingFilter) {
+        _ageRatingFilter.value = filter
+    }
+
+    fun refreshLibrary() = viewModelScope.launch {
+        refreshLibraryInternal(settingsStore.settingsFlow.first())
+    }
+
+    private suspend fun refreshLibraryInternal(currentSettings: AppSettings) {
+        scanGeneration++
+        pendingScan = currentSettings
+        if (_isScanningLibrary.value) return
+        _isScanningLibrary.value = true
+        try {
+            while (true) {
+                val next = pendingScan ?: break
+                pendingScan = null
+                val generation = scanGeneration
+                try {
+                    val result = repository.scanLibrary(next.scanDirectories, next.managedLibraryDir, next.rootModeEnabled)
+                    if (generation != scanGeneration) continue
+                    _allWallpapers.value = result.items
+                    _blockedRootPaths.value = result.blockedRootPaths
+                    _rootAuthFailed.value = result.rootAuthFailed
+                    _libraryScanError.value = result.errors.firstOrNull()?.let {
+                        appContext.getString(R.string.library_scan_failed, it)
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (generation == scanGeneration) {
+                        _libraryScanError.value = appContext.getString(
+                            R.string.library_scan_failed, error.message ?: error.javaClass.simpleName
+                        )
+                    }
+                }
+            }
+        } finally {
+            _isScanningLibrary.value = false
+        }
+    }
+
+    private fun reportScanError(message: String) {
+        _messages.tryEmit(appContext.getString(R.string.library_scan_failed, message))
+    }
+
+    fun dismissRootHint() {
+        viewModelScope.launch {
+            _rootAuthFailed.value = false
+            settingsStore.update { it.copy(rootHintDismissed = true) }
+        }
+    }
+
+    fun setRootModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled) {
+                val rootService = RootRepkgClient.ensureConnected(appContext)
+                if (rootService == null) {
+                    _rootAuthFailed.value = true
+                    settingsStore.update { it.copy(rootModeEnabled = false, rootHintDismissed = false) }
+                    _messages.tryEmit(appContext.getString(R.string.root_auth_failed_error))
+                    return@launch
+                }
+                _rootAuthFailed.value = false
+                settingsStore.update { current ->
+                    val withWeDir = if (current.hasWallpaperEngineScanDir()) {
+                        current.scanDirectories
+                    } else {
+                        current.scanDirectories + AppSettings.WALLPAPER_ENGINE_DOWNLOADS_DIR
+                    }
+                    current.copy(
+                        rootModeEnabled = true,
+                        rootHintDismissed = false,
+                        scanDirectories = withWeDir.distinct()
+                    )
+                }
+                _messages.tryEmit(appContext.getString(R.string.root_enabled_toast))
+                refreshLibraryInternal(settingsStore.settingsFlow.first())
+            } else {
+                RootRepkgClient.disconnect(appContext)
+                _rootAuthFailed.value = false
+                settingsStore.update { it.copy(rootModeEnabled = false) }
+                _messages.tryEmit(appContext.getString(R.string.root_disabled_toast))
+                refreshLibraryInternal(settingsStore.settingsFlow.first())
+            }
+        }
+    }
+
+    fun toggleWallpaperEngineScanDir(include: Boolean) {
+        viewModelScope.launch {
+            if (include) {
+                if (!settings.value.rootModeEnabled) {
+                    setRootModeEnabled(true)
+                } else {
+                    settingsStore.update { current ->
+                        current.copy(
+                            scanDirectories = (current.scanDirectories + AppSettings.WALLPAPER_ENGINE_DOWNLOADS_DIR)
+                                .distinct()
+                        )
+                    }
+                    refreshLibraryInternal(settingsStore.settingsFlow.first())
+                }
+            } else {
+                settingsStore.update { current ->
+                    val remaining = current.scanDirectories.filterNot {
+                        it.trimEnd('/') == AppSettings.WALLPAPER_ENGINE_DOWNLOADS_DIR
+                    }
+                    current.copy(
+                        scanDirectories = remaining.ifEmpty { AppSettings.defaultScanDirectories() }
+                    )
+                }
+                refreshLibraryInternal(settingsStore.settingsFlow.first())
+            }
+        }
+    }
+
+    fun showMessage(message: String) {
+        if (message.isNotBlank()) {
+            _messages.tryEmit(message)
+        }
+    }
+
+    fun refreshManagedLibraryStats() {
+        viewModelScope.launch {
+            managedStorageMutex.withLock {
+                updateManagedLibraryStats(settingsStore.settingsFlow.first())
+            }
+        }
+    }
+
+    private suspend fun updateManagedLibraryStats(settings: AppSettings) {
+        _managedLibraryStats.value = repository.managedLibraryStats(settings.managedLibraryDir)
+    }
+
+    private fun changeManagedStorage(message: Int, operation: suspend (AppSettings) -> AppSettings?) {
+        viewModelScope.launch {
+            val rescan = managedStorageMutex.withLock {
+                _managedStorageBusy.value = true
+                try {
+                    operation(settingsStore.settingsFlow.first())
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    _messages.emit(appContext.getString(message, error.message ?: error.javaClass.simpleName))
+                    null
+                } finally {
+                    _managedStorageBusy.value = false
+                }
+            }
+            if (rescan != null) refreshLibraryInternal(rescan)
+        }
+    }
+
+    fun importWallpapers(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        changeManagedStorage(R.string.library_import_failed) { current ->
+            val result = repository.importWallpaperUris(uris, current.managedLibraryDir)
+            updateManagedLibraryStats(current)
+            val summaryParts = buildList {
+                if (result.imported > 0) {
+                    add(appContext.getString(R.string.library_import_success_fmt, result.imported))
+                }
+                if (result.duplicates > 0) {
+                    add(appContext.getString(R.string.library_import_duplicates_fmt, result.duplicates))
+                }
+                if (result.skippedUnsupported > 0) {
+                    add(appContext.getString(R.string.library_import_unsupported_fmt, result.skippedUnsupported))
+                }
+            }
+            val summary = summaryParts.joinToString(" · ").takeIf { it.isNotEmpty() }
+            val failure = result.firstError?.let { appContext.getString(R.string.library_import_failed, it) }
+            val message = listOfNotNull(summary, failure).joinToString("\n")
+            if (message.isNotEmpty()) {
+                _messages.emit(message)
+            }
+            current.takeIf { result.imported > 0 }
+        }
+    }
+
+    fun deleteManagedWallpaper(item: WallpaperItem) {
+        changeManagedStorage(R.string.library_delete_failed) { current ->
+            val deleted = repository.deleteManagedWallpaper(item, current.managedLibraryDir)
+            updateManagedLibraryStats(current)
+            if (deleted) {
+                _allWallpapers.value = _allWallpapers.value.filterNot { it.id == item.id }
+                current
+            } else {
+                _messages.emit(appContext.getString(R.string.library_delete_failed, item.title))
+                null
+            }
+        }
+    }
+
+    fun clearManagedLibrary() {
+        changeManagedStorage(R.string.managed_operation_failed) { current ->
+            val result = repository.clearManagedLibrary(current.managedLibraryDir)
+            updateManagedLibraryStats(current)
+            _messages.emit(appContext.getString(R.string.managed_clear_result, result.completed, result.failed))
+            current
+        }
+    }
+
+    fun requestManagedDirectoryChange(candidate: String) {
+        changeManagedStorage(R.string.managed_operation_failed) { current ->
+            val target = repository.managedDirectoryChange(current.managedLibraryDir, candidate.trim())
+                ?: return@changeManagedStorage null
+            val stats = repository.managedLibraryStats(current.managedLibraryDir)
+            _managedLibraryStats.value = stats
+            if (stats.count > 0) {
+                _managedDirectoryChange.value = ManagedDirectoryChange(current.managedLibraryDir, target)
+                null
+            } else {
+                switchManagedDirectory(target)
+            }
+        }
+    }
+
+    fun cancelManagedDirectoryChange() {
+        _managedDirectoryChange.value = null
+    }
+
+    fun confirmManagedDirectoryChange(migrate: Boolean) {
+        val change = _managedDirectoryChange.value ?: return
+        _managedDirectoryChange.value = null
+        changeManagedStorage(R.string.managed_operation_failed) { current ->
+            if (current.managedLibraryDir != change.source) return@changeManagedStorage null
+            val target = repository.managedDirectoryChange(change.source, change.target)
+                ?: return@changeManagedStorage null
+            if (migrate) {
+                val result = repository.migrateManagedLibrary(change.source, target) {
+                    settingsStore.update { it.copy(managedLibraryDir = target) }
+                }
+                _messages.emit(appContext.getString(R.string.managed_migrate_result, result.completed, result.failed))
+                settingsStore.settingsFlow.first().also { updateManagedLibraryStats(it) }
+            } else {
+                switchManagedDirectory(target)
+            }
+        }
+    }
+
+    private suspend fun switchManagedDirectory(target: String): AppSettings {
+        settingsStore.update { it.copy(managedLibraryDir = target) }
+        return settingsStore.settingsFlow.first().also { updateManagedLibraryStats(it) }
+    }
+
+    fun extractWallpaper(item: WallpaperItem) {
+        val job = ExtractionJobItem(
+            path = item.filePath,
+            displayName = item.title,
+            fallbackFolderName = File(item.filePath).nameWithoutExtension
+        )
+        ExtractionCoordinator.startExtraction(appContext, listOf(job), settings.value)
+    }
+
+    fun addUrisToQueue(uris: List<Uri>, switchToExtractTab: Boolean = false, fromPicker: Boolean = false) {
+        if (uris.isEmpty()) return
+        val generation = queueGeneration
+        viewModelScope.launch {
+            val resolved = mutableListOf<QueueFileItem>()
+            var merged = false
+            try {
+                withContext(Dispatchers.IO) {
+                    for (uri in uris.take(StorageAccess.MAX_INCOMING_BATCH).distinct()) {
+                        ensureActive()
+                        val incoming = StorageAccess.resolveIncomingFile(appContext, uri, fromPicker) ?: continue
+                        resolved.add(QueueFileItem(incoming.file.absolutePath, incoming.displayName,
+                            incoming.file.length(), incoming.cached))
+                    }
+                }
+                if (generation != queueGeneration) return@launch
+                val added = mergeIntoQueue(resolved)
+                merged = true
+                if (added > 0) {
+                    _messages.tryEmit(appContext.getString(R.string.extract_added_files_fmt, added))
+                    if (switchToExtractTab) _selectedTab.value = 1
+                } else {
+                    _messages.tryEmit(appContext.getString(R.string.extract_no_supported_found))
+                }
+            } finally {
+                if (!merged) withContext(NonCancellable + Dispatchers.IO) {
+                    resolved.filter { it.cached }.forEach { File(it.path).delete() }
+                }
+            }
+        }
+    }
+
+    fun scanFolderIntoQueue(dirPath: String) {
+        if (dirPath.isBlank()) return
+        viewModelScope.launch {
+            val ownDataDir = appContext.dataDir.absolutePath
+            val needsRoot = StorageAccess.isRootProtectedPath(dirPath, ownDataDir)
+            if (needsRoot) {
+                if (!settings.value.rootModeEnabled) {
+                    _messages.tryEmit(appContext.getString(R.string.root_required_error))
+                    return@launch
+                }
+                val found = try {
+                    val rootService = RootRepkgClient.ensureConnected(appContext)
+                    if (rootService == null) {
+                        _messages.tryEmit(appContext.getString(R.string.root_auth_failed_error))
+                        return@launch
+                    }
+                    withContext(Dispatchers.IO) {
+                        rootService.scanDirectory(dirPath, "pkg,mpkg,tex", 8)
+                            .decodeRootResponse<List<RootScannedFileDto>>()
+                            .map { QueueFileItem(it.path, it.name, it.size) }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    reportScanError(error.message ?: error.javaClass.simpleName)
+                    return@launch
+                }
+                val added = mergeIntoQueue(found)
+                if (added > 0) {
+                    _messages.tryEmit(appContext.getString(R.string.extract_added_files_fmt, added))
+                } else {
+                    _messages.tryEmit(appContext.getString(R.string.extract_no_supported_found))
+                }
+                return@launch
+            }
+
+            val found = withContext(Dispatchers.IO) {
+                StorageAccess.scanFilesRecursive(
+                    File(dirPath),
+                    StorageAccess.SUPPORTED_EXTRACT_EXTENSIONS
+                ).map { file ->
+                    QueueFileItem(
+                        path = file.absolutePath,
+                        name = file.name,
+                        sizeBytes = file.length()
+                    )
+                }
+            }
+            val added = mergeIntoQueue(found)
+            if (added > 0) {
+                _messages.tryEmit(appContext.getString(R.string.extract_added_files_fmt, added))
+            } else {
+                _messages.tryEmit(appContext.getString(R.string.extract_no_supported_found))
+            }
+        }
+    }
+
+    private fun mergeIntoQueue(items: List<QueueFileItem>): Int {
+        if (items.isEmpty()) return 0
+        val current = _extractQueue.value
+        val existingPaths = current.mapTo(HashSet()) { it.path }
+        val fresh = items.filter { existingPaths.add(it.path) }
+        if (fresh.isNotEmpty()) {
+            _extractQueue.value = current + fresh
+        }
+        return fresh.size
+    }
+
+    fun removeQueueItem(path: String) {
+        val removed = _extractQueue.value.filter { it.path == path }
+        _extractQueue.value = _extractQueue.value.filterNot { it.path == path }
+        removeCachedItems(removed)
+    }
+
+    fun clearQueue() {
+        queueGeneration++
+        val removed = _extractQueue.value
+        _extractQueue.value = emptyList()
+        removeCachedItems(removed)
+    }
+
+    private fun removeCachedItems(removed: List<QueueFileItem>) {
+        val paths = removed.filter { it.cached }.map { it.path }
+        if (paths.isEmpty()) return
+        CoroutineScope(Dispatchers.IO).launch {
+            extractionState.first { !it.isRunning }
+            paths.forEach { File(it).delete() }
+        }
+    }
+
+    override fun onCleared() {
+        removeCachedItems(_extractQueue.value)
+        super.onCleared()
+    }
+
+    fun startQueueExtraction() {
+        val queue = _extractQueue.value
+        if (queue.isEmpty()) return
+        val jobs = queue.map { item ->
+            ExtractionJobItem(
+                path = item.path,
+                displayName = item.name,
+                fallbackFolderName = File(item.name).nameWithoutExtension
+            )
+        }
+        ExtractionCoordinator.startExtraction(appContext, jobs, settings.value)
+    }
+
+    fun cancelExtraction() {
+        ExtractionCoordinator.requestCancel()
+    }
+
+    fun dismissExtractionResult() {
+        ExtractionCoordinator.dismissResult()
+    }
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        viewModelScope.launch {
+            val prev = settings.value
+            settingsStore.update(transform)
+            val updated = settingsStore.settingsFlow.first()
+            if (prev.scanDirectories != updated.scanDirectories ||
+                prev.managedLibraryDir != updated.managedLibraryDir ||
+                prev.rootModeEnabled != updated.rootModeEnabled
+            ) {
+                refreshLibraryInternal(updated)
+            }
+        }
+    }
+
+    fun resetSettings() {
+        viewModelScope.launch {
+            RootRepkgClient.disconnect(appContext)
+            _rootAuthFailed.value = false
+            val defaults = managedStorageMutex.withLock {
+                settingsStore.resetToDefaults()
+                settingsStore.settingsFlow.first().also { updateManagedLibraryStats(it) }
+            }
+            refreshLibraryInternal(defaults)
+        }
+    }
+
+    fun checkForUpdates() {
+        if (_updateState.value is UpdateChecker.CheckResult.Checking) return
+        viewModelScope.launch {
+            _updateState.value = UpdateChecker.CheckResult.Checking
+            _updateState.value = UpdateChecker.checkLatest(BuildConfig.VERSION_NAME)
+        }
+    }
+
+    companion object {
+        internal fun filterAndSortWallpapers(
+            items: List<WallpaperItem>,
+            query: String,
+            sortMode: LibrarySortMode,
+            sortDirection: SortDirection = SortDirection.DESCENDING,
+            ratingFilter: AgeRatingFilter
+        ): List<WallpaperItem> {
+            val trimmed = query.trim().lowercase(Locale.ROOT)
+            val filtered = items.filter { item ->
+                val ratingOk = ratingFilter == AgeRatingFilter.ALL || item.normalizedRating() == ratingFilter
+                if (!ratingOk) return@filter false
+                if (trimmed.isEmpty()) return@filter true
+                item.title.lowercase(Locale.ROOT).contains(trimmed) ||
+                    item.fileName.lowercase(Locale.ROOT).contains(trimmed) ||
+                    item.tags.any { it.lowercase(Locale.ROOT).contains(trimmed) }
+            }
+            val ascending = sortDirection == SortDirection.ASCENDING
+            return when (sortMode) {
+                LibrarySortMode.MODIFIED -> {
+                    if (ascending) filtered.sortedBy { it.lastModified }
+                    else filtered.sortedByDescending { it.lastModified }
+                }
+                LibrarySortMode.NAME -> {
+                    if (ascending) filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
+                    else filtered.sortedByDescending { it.title.lowercase(Locale.ROOT) }
+                }
+                LibrarySortMode.SIZE -> {
+                    if (ascending) filtered.sortedBy { it.fileSize }
+                    else filtered.sortedByDescending { it.fileSize }
+                }
+            }
+        }
+    }
+}

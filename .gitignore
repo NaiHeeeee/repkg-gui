@@ -11,6 +11,17 @@ build/
 /src-tauri/tauri.conf.json.backup
 !/src-tauri/bin/
 /installer/src-tauri/target/
+/android/rust-jni/target/
+/android/local.properties
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/keystore.properties
+/android/signing/
+*.jks
+*.keystore
+*.p12
 **/*.rs.bk
 *.pdb
 *.dll

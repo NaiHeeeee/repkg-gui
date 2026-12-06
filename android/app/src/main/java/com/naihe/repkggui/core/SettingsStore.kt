@@ -1,0 +1,228 @@
+package com.naihe.repkggui.core
+
+import android.content.Context
+import android.os.Environment
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "repkg_gui_settings"
+)
+
+enum class ThemeMode(val wireValue: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark");
+
+    companion object {
+        fun fromWire(value: String?): ThemeMode =
+            entries.firstOrNull { it.wireValue == value } ?: SYSTEM
+    }
+}
+
+enum class AppLanguage(val wireValue: String, val localeTag: String) {
+    SYSTEM("system", ""),
+    ZH_CN("zh-CN", "zh-CN"),
+    ZH_TW("zh-TW", "zh-TW"),
+    EN_US("en-US", "en"),
+    JA_JP("ja-JP", "ja");
+
+    companion object {
+        fun fromWire(value: String?): AppLanguage =
+            entries.firstOrNull { it.wireValue == value } ?: SYSTEM
+    }
+}
+
+enum class ExtractFilterMode(val wireValue: String) {
+    ALL("all"),
+    MEDIA("media"),
+    ONLY_EXTS("only_exts"),
+    IGNORE_EXTS("ignore_exts");
+
+    companion object {
+        fun fromWire(value: String?): ExtractFilterMode =
+            entries.firstOrNull { it.wireValue == value } ?: ALL
+    }
+}
+
+enum class LibrarySortMode {
+    MODIFIED,
+    NAME,
+    SIZE
+}
+
+enum class SortDirection {
+    DESCENDING,
+    ASCENDING
+}
+
+enum class AgeRatingFilter {
+    ALL,
+    EVERYONE,
+    QUESTIONABLE,
+    MATURE
+}
+
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val customAccentArgb: Int? = null,
+    val language: AppLanguage = AppLanguage.SYSTEM,
+    val rootModeEnabled: Boolean = false,
+    val rootHintDismissed: Boolean = false,
+    val scanDirectories: List<String> = defaultScanDirectories(),
+    val managedLibraryDir: String = defaultManagedLibraryDir(),
+    val outputDir: String = defaultOutputDir(),
+    val filterMode: ExtractFilterMode = ExtractFilterMode.ALL,
+    val filterExts: String = "",
+    val noTexConvert: Boolean = false,
+    val keepRawTex: Boolean = false,
+    val writeTexJson: Boolean = false,
+    val copyProjectFiles: Boolean = true,
+    val createFolderPerWallpaper: Boolean = true,
+    val useProjectName: Boolean = true,
+    val ignoreDirStructure: Boolean = false,
+    val overwriteFiles: Boolean = false,
+    val autoCheckUpdates: Boolean = true
+) {
+    fun parsedFilterExts(): List<String> =
+        filterExts.split(',', ';', ' ')
+            .map { it.trim().trimStart('.').lowercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    fun hasWallpaperEngineScanDir(): Boolean =
+        scanDirectories.any { it.trimEnd('/') == WALLPAPER_ENGINE_DOWNLOADS_DIR }
+
+    companion object {
+        const val WALLPAPER_ENGINE_DOWNLOADS_DIR =
+            "/data/user/0/io.wallpaperengine.weclient/files/downloads"
+
+        fun defaultDownloadRoot(): String =
+            runCatching {
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+            }.getOrDefault("/storage/emulated/0/Download")
+
+        fun defaultOutputDir(): String =
+            File(defaultDownloadRoot(), "RePKG-GUI").absolutePath
+
+        fun defaultManagedLibraryDir(): String =
+            File(defaultDownloadRoot(), "RePKG-GUI/Library").absolutePath
+
+        fun defaultScanDirectories(): List<String> =
+            listOf(defaultDownloadRoot())
+    }
+}
+
+class SettingsStore(private val context: Context) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val CUSTOM_ACCENT_ARGB = intPreferencesKey("custom_accent_argb")
+        val LANGUAGE = stringPreferencesKey("language")
+        val ROOT_MODE_ENABLED = booleanPreferencesKey("root_mode_enabled")
+        val ROOT_HINT_DISMISSED = booleanPreferencesKey("root_hint_dismissed")
+        val SCAN_DIRS = stringPreferencesKey("scan_directories_json")
+        val MANAGED_LIBRARY_DIR = stringPreferencesKey("managed_library_dir")
+        val OUTPUT_DIR = stringPreferencesKey("output_dir")
+        val FILTER_MODE = stringPreferencesKey("extract_filter_mode")
+        val FILTER_EXTS = stringPreferencesKey("extract_filter_exts")
+        val NO_TEX_CONVERT = booleanPreferencesKey("no_tex_convert")
+        val KEEP_RAW_TEX = booleanPreferencesKey("keep_raw_tex")
+        val WRITE_TEX_JSON = booleanPreferencesKey("write_tex_json")
+        val COPY_PROJECT_FILES = booleanPreferencesKey("copy_project_files")
+        val CREATE_FOLDER_PER_WALLPAPER = booleanPreferencesKey("create_folder_per_wallpaper")
+        val USE_PROJECT_NAME = booleanPreferencesKey("use_project_name")
+        val IGNORE_DIR_STRUCTURE = booleanPreferencesKey("ignore_dir_structure")
+        val OVERWRITE_FILES = booleanPreferencesKey("overwrite_files")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+    }
+
+    val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
+        decodeFromPrefs(prefs)
+    }
+
+    suspend fun update(transform: (AppSettings) -> AppSettings) {
+        context.settingsDataStore.edit { prefs ->
+            val current = decodeFromPrefs(prefs)
+            val updated = transform(current)
+            prefs[Keys.THEME_MODE] = updated.themeMode.wireValue
+            if (updated.customAccentArgb != null) {
+                prefs[Keys.CUSTOM_ACCENT_ARGB] = updated.customAccentArgb
+            } else {
+                prefs.remove(Keys.CUSTOM_ACCENT_ARGB)
+            }
+            prefs[Keys.LANGUAGE] = updated.language.wireValue
+            prefs[Keys.ROOT_MODE_ENABLED] = updated.rootModeEnabled
+            prefs[Keys.ROOT_HINT_DISMISSED] = updated.rootHintDismissed
+            prefs[Keys.SCAN_DIRS] = json.encodeToString(
+                normalizeScanDirectories(updated.scanDirectories)
+            )
+            prefs[Keys.MANAGED_LIBRARY_DIR] = updated.managedLibraryDir.trim()
+            prefs[Keys.OUTPUT_DIR] = updated.outputDir.trim()
+            prefs[Keys.FILTER_MODE] = updated.filterMode.wireValue
+            prefs[Keys.FILTER_EXTS] = updated.filterExts
+            prefs[Keys.NO_TEX_CONVERT] = updated.noTexConvert
+            prefs[Keys.KEEP_RAW_TEX] = updated.keepRawTex
+            prefs[Keys.WRITE_TEX_JSON] = updated.writeTexJson
+            prefs[Keys.COPY_PROJECT_FILES] = updated.copyProjectFiles
+            prefs[Keys.CREATE_FOLDER_PER_WALLPAPER] = updated.createFolderPerWallpaper
+            prefs[Keys.USE_PROJECT_NAME] = updated.useProjectName
+            prefs[Keys.IGNORE_DIR_STRUCTURE] = updated.ignoreDirStructure
+            prefs[Keys.OVERWRITE_FILES] = updated.overwriteFiles
+            prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
+        }
+    }
+
+    suspend fun resetToDefaults() {
+        context.settingsDataStore.edit { prefs ->
+            prefs.clear()
+        }
+    }
+
+    private fun decodeFromPrefs(prefs: Preferences): AppSettings {
+        val defaults = AppSettings()
+        val scanDirs = prefs[Keys.SCAN_DIRS]?.let { raw ->
+            runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+        }?.filter { it.isNotBlank() }?.distinct() ?: defaults.scanDirectories
+        return AppSettings(
+            themeMode = ThemeMode.fromWire(prefs[Keys.THEME_MODE]),
+            customAccentArgb = prefs[Keys.CUSTOM_ACCENT_ARGB],
+            language = AppLanguage.fromWire(prefs[Keys.LANGUAGE]),
+            rootModeEnabled = prefs[Keys.ROOT_MODE_ENABLED] ?: defaults.rootModeEnabled,
+            rootHintDismissed = prefs[Keys.ROOT_HINT_DISMISSED] ?: defaults.rootHintDismissed,
+            scanDirectories = scanDirs,
+            managedLibraryDir = prefs[Keys.MANAGED_LIBRARY_DIR]?.takeIf { it.isNotBlank() }
+                ?: defaults.managedLibraryDir,
+            outputDir = prefs[Keys.OUTPUT_DIR]?.takeIf { it.isNotBlank() }
+                ?: defaults.outputDir,
+            filterMode = ExtractFilterMode.fromWire(prefs[Keys.FILTER_MODE]),
+            filterExts = prefs[Keys.FILTER_EXTS] ?: defaults.filterExts,
+            noTexConvert = prefs[Keys.NO_TEX_CONVERT] ?: defaults.noTexConvert,
+            keepRawTex = prefs[Keys.KEEP_RAW_TEX] ?: defaults.keepRawTex,
+            writeTexJson = prefs[Keys.WRITE_TEX_JSON] ?: defaults.writeTexJson,
+            copyProjectFiles = prefs[Keys.COPY_PROJECT_FILES] ?: defaults.copyProjectFiles,
+            createFolderPerWallpaper = prefs[Keys.CREATE_FOLDER_PER_WALLPAPER]
+                ?: defaults.createFolderPerWallpaper,
+            useProjectName = prefs[Keys.USE_PROJECT_NAME] ?: defaults.useProjectName,
+            ignoreDirStructure = prefs[Keys.IGNORE_DIR_STRUCTURE] ?: defaults.ignoreDirStructure,
+            overwriteFiles = prefs[Keys.OVERWRITE_FILES] ?: defaults.overwriteFiles,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: defaults.autoCheckUpdates
+        )
+    }
+}
+
+
+internal fun normalizeScanDirectories(paths: List<String>): List<String> =
+    paths.map(String::trim).filter(String::isNotEmpty)
+        .map { it.trimEnd('/').ifEmpty { "/" } }.distinct()
