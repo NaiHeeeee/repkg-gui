@@ -216,8 +216,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          # The pushed tag already identifies the commit for this release.
           tag_name: ${{ github.ref_name }}
-          target_commitish: ${{ github.sha }}
           name: repkg-gui_${{ needs.prepare.outputs.version }}_x64
           body_path: ${{ runner.temp }}/release-notes.md
           fail_on_unmatched_files: true

@@ -272,11 +272,22 @@ jobs:
           RELEASE_TAG: ${{ needs.build-android-arm64.outputs.release_tag }}
         run: node scripts/build-release-notes.mjs --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release-notes.md"
 
+      - name: Resolve commit for a new release tag
+        id: release-target
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.build-android-arm64.outputs.release_tag }}
+        run: |
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish Android APK to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.build-android-arm64.outputs.release_tag }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ steps.release-target.outputs.commit }}
           body_path: ${{ runner.temp }}/release-notes.md
           fail_on_unmatched_files: true
           # Reruns or parallel desktop release fills missing assets without overwriting existing ones.
