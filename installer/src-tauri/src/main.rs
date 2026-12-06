@@ -5,12 +5,17 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
 use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6432KEY, RRF_SUBKEY_WOW6464KEY,
+};
+
+use processes::close_running_app;
 
 mod payload;
 mod payload_format;
+mod processes;
 
 const LICENSE_TEXT: &str = concat!(
     include_str!("../../../LICENSE"),
@@ -91,6 +96,10 @@ fn read_reg_sz(
     subkey: &str,
     value_name: &str,
 ) -> Option<String> {
+    read_reg_sz_in_view(hkey_root, subkey, value_name, 0)
+}
+
+fn read_reg_sz_in_view(hkey_root: HKEY, subkey: &str, value_name: &str, view: u32) -> Option<String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
 
@@ -102,7 +111,7 @@ fn read_reg_sz(
             hkey_root,
             subkey_w.as_ptr(),
             value_w.as_ptr(),
-            RRF_RT_REG_SZ,
+            RRF_RT_REG_SZ | view,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             &mut byte_len,
@@ -119,7 +128,7 @@ fn read_reg_sz(
             hkey_root,
             subkey_w.as_ptr(),
             value_w.as_ptr(),
-            RRF_RT_REG_SZ,
+            RRF_RT_REG_SZ | view,
             std::ptr::null_mut(),
             buf.as_mut_ptr() as *mut _,
             &mut actual_len,
@@ -192,11 +201,16 @@ fn create_reg_key(
     subkey: &str,
 ) -> Result<RegKeyGuard, String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{RegCreateKeyW, HKEY};
+    use windows_sys::Win32::System::Registry::{RegCreateKeyExW, KEY_WOW64_64KEY, KEY_WRITE};
 
     let subkey_w = to_wide_null(subkey);
-    let mut hkey: HKEY = std::ptr::null_mut();
-    let res = unsafe { RegCreateKeyW(root, subkey_w.as_ptr(), &mut hkey) };
+    let mut hkey = std::ptr::null_mut();
+    let res = unsafe {
+        RegCreateKeyExW(
+            root, subkey_w.as_ptr(), 0, std::ptr::null(), 0, KEY_WRITE | KEY_WOW64_64KEY,
+            std::ptr::null(), &mut hkey, std::ptr::null_mut(),
+        )
+    };
     if res != ERROR_SUCCESS {
         return Err(format!("创建注册表项失败 ({subkey}, 错误码: {res})"));
     }
@@ -276,28 +290,191 @@ fn all_users_default_dir() -> String {
         .to_string()
 }
 
-fn detect_existing_install() -> (Option<String>, String) {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-        let cu_ver = read_reg_sz(
-            HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\repkg-gui",
-            "DisplayVersion",
-        );
-        if cu_ver.is_some() {
-            return (cu_ver, "currentUser".to_string());
-        }
-        let lm_ver = read_reg_sz(
-            HKEY_LOCAL_MACHINE,
-            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\repkg-gui",
-            "DisplayVersion",
-        );
-        if lm_ver.is_some() {
-            return (lm_ver, "allUsers".to_string());
-        }
+fn normalized_path(path: &Path) -> PathBuf {
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let text = resolved.to_string_lossy().replace('/', "\\").to_lowercase();
+    if let Some(unc) = text.strip_prefix(r"\\?\unc\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else {
+        PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
     }
-    (None, "currentUser".to_string())
+}
+
+fn read_exe_file_version(exe_path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+    };
+
+    let path: Vec<u16> = exe_path.as_os_str().encode_wide().chain([0]).collect();
+    let size = unsafe { GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut()) };
+    if size == 0 {
+        return None;
+    }
+    let mut data = vec![0u32; (size as usize).div_ceil(4)];
+    if unsafe { GetFileVersionInfoW(path.as_ptr(), 0, size, data.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+
+    let mut info = std::ptr::null_mut();
+    let mut len = 0;
+    let root = [u16::from(b'\\'), 0];
+    if unsafe { VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut info, &mut len) } == 0
+        || info.is_null()
+        || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+    {
+        return None;
+    }
+    let info = unsafe { info.cast::<VS_FIXEDFILEINFO>().read_unaligned() };
+    if info.dwSignature != 0xFEEF_04BD {
+        return None;
+    }
+    let major = info.dwFileVersionMS >> 16;
+    let minor = info.dwFileVersionMS & 0xFFFF;
+    let patch = info.dwFileVersionLS >> 16;
+    let build = info.dwFileVersionLS & 0xFFFF;
+    if build == 0 {
+        Some(format!("{major}.{minor}.{patch}"))
+    } else {
+        Some(format!("{major}.{minor}.{patch}.{build}"))
+    }
+}
+
+fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    fn parse(version: &str) -> Option<([u64; 4], Option<&str>)> {
+        let version = version.trim().trim_start_matches(['v', 'V']);
+        let core = version.split('+').next()?;
+        let (numbers, prerelease) = core
+            .split_once('-')
+            .map_or((core, None), |(numbers, pre)| (numbers, Some(pre)));
+        let mut result = [0; 4];
+        for (index, number) in numbers.split('.').enumerate() {
+            *result.get_mut(index)? = number.parse().ok()?;
+        }
+        Some((result, prerelease))
+    }
+
+    let (Some((left_numbers, left_pre)), Some((right_numbers, right_pre))) =
+        (parse(left), parse(right))
+    else {
+        return parse(left).is_some().cmp(&parse(right).is_some());
+    };
+    left_numbers.cmp(&right_numbers).then_with(|| match (left_pre, right_pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(left), Some(right)) => {
+            let mut right_parts = right.split('.');
+            for left in left.split('.') {
+                let Some(right) = right_parts.next() else {
+                    return Ordering::Greater;
+                };
+                let numeric = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+                let order = match (numeric(left), numeric(right)) {
+                    (true, true) => left.len().cmp(&right.len()).then_with(|| left.cmp(right)),
+                    (true, false) => Ordering::Less,
+                    (false, true) => Ordering::Greater,
+                    (false, false) => left.cmp(right),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            if right_parts.next().is_some() { Ordering::Less } else { Ordering::Equal }
+        }
+    })
+}
+
+const APP_REGISTRY_KEY: &str = r"Software\NaiHe\repkg-gui";
+const UNINSTALL_REGISTRY_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\repkg-gui";
+const WOW_UNINSTALL_REGISTRY_KEY: &str =
+    r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\repkg-gui";
+const REGISTRY_VIEWS: [(&str, u32); 3] = [
+    (UNINSTALL_REGISTRY_KEY, RRF_SUBKEY_WOW6464KEY),
+    (UNINSTALL_REGISTRY_KEY, RRF_SUBKEY_WOW6432KEY),
+    (WOW_UNINSTALL_REGISTRY_KEY, RRF_SUBKEY_WOW6464KEY),
+];
+
+struct RegisteredInstall {
+    directory: PathBuf,
+    display_version: Option<String>,
+}
+
+fn registered_install(root: HKEY, key: &str, view: u32) -> Option<RegisteredInstall> {
+    let display_version = read_reg_sz_in_view(root, key, "DisplayVersion", view);
+    let location = read_reg_sz_in_view(root, key, "InstallLocation", view);
+    if location.is_none() && display_version.is_none() {
+        return None;
+    }
+    let directory = PathBuf::from(location.or_else(|| read_reg_sz_in_view(root, APP_REGISTRY_KEY, "", view))?);
+    directory.is_absolute().then_some(RegisteredInstall { directory, display_version })
+}
+
+fn version_in_directory(directory: &Path, registry_version: Option<&str>) -> Option<String> {
+    let exe = directory.join("repkg-gui.exe");
+    if !exe.is_file() {
+        return None;
+    }
+    read_exe_file_version(&exe).or_else(|| registry_version.map(str::to_owned))
+}
+
+fn detect_scope_install(root: HKEY, default_dir: &str) -> Option<(PathBuf, String)> {
+    REGISTRY_VIEWS
+        .into_iter()
+        .filter_map(|(key, view)| registered_install(root, key, view))
+        .filter_map(|entry| {
+            let version = version_in_directory(&entry.directory, entry.display_version.as_deref())?;
+            Some((entry.directory, version))
+        })
+        .max_by(|(_, left), (_, right)| compare_versions(left, right))
+        .or_else(|| {
+            let directory = PathBuf::from(default_dir);
+            let version = version_in_directory(&directory, None)?;
+            Some((directory, version))
+        })
+}
+
+fn detect_existing_install() -> (Option<String>, &'static str, [String; 2]) {
+    let mut directories = [current_user_default_dir(), all_users_default_dir()];
+    let current = detect_scope_install(HKEY_CURRENT_USER, &directories[0]).map(|(path, version)| {
+        directories[0] = path.to_string_lossy().into_owned();
+        version
+    });
+    let machine = detect_scope_install(HKEY_LOCAL_MACHINE, &directories[1]).map(|(path, version)| {
+        directories[1] = path.to_string_lossy().into_owned();
+        version
+    });
+    let use_machine = machine.as_ref().is_some_and(|machine| {
+        current.as_ref().is_none_or(|current| compare_versions(machine, current).is_gt())
+    });
+    if use_machine {
+        (machine, "allUsers", directories)
+    } else {
+        (current, "currentUser", directories)
+    }
+}
+
+#[tauri::command]
+fn detect_install_version(install_dir: String, install_scope: String) -> Option<String> {
+    if install_dir.trim().is_empty() {
+        return None;
+    }
+    let directory = PathBuf::from(normalize_install_dir(&install_dir));
+    let exe = directory.join("repkg-gui.exe");
+    if !directory.is_absolute() || !exe.is_file() {
+        return None;
+    }
+    read_exe_file_version(&exe).or_else(|| {
+        let root = if install_scope == "allUsers" { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER };
+        let directory = normalized_path(&directory);
+        REGISTRY_VIEWS
+            .into_iter()
+            .filter_map(|(key, view)| registered_install(root, key, view))
+            .filter(|entry| normalized_path(&entry.directory) == directory)
+            .find_map(|entry| entry.display_version)
+    })
 }
 
 #[cfg(windows)]
@@ -333,40 +510,6 @@ fn query_disk_free_bytes(path: &str) -> u64 {
     } else {
         0
     }
-}
-
-fn is_main_app_running() -> bool {
-    let mut cmd = Command::new("tasklist");
-    cmd.args(["/FI", "IMAGENAME eq repkg-gui.exe", "/NH"]);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    if let Ok(output) = cmd.output() {
-        let stdout = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-        return stdout.contains("repkg-gui.exe");
-    }
-    false
-}
-
-fn close_running_app() -> Result<(), String> {
-    if !is_main_app_running() {
-        return Ok(());
-    }
-
-    let mut kill_cmd = Command::new("taskkill");
-    kill_cmd.args(["/IM", "repkg-gui.exe"]);
-    #[cfg(windows)]
-    kill_cmd.creation_flags(CREATE_NO_WINDOW);
-    let _ = kill_cmd.status();
-
-    for _ in 0..10 {
-        std::thread::sleep(Duration::from_millis(500));
-        if !is_main_app_running() {
-            return Ok(());
-        }
-    }
-
-    Err("repkg-gui 正在运行且未能自动关闭，请手动退出程序后重试。".to_string())
 }
 
 fn shortcut_locations(is_all_users: bool) -> (PathBuf, PathBuf) {
@@ -443,8 +586,48 @@ fn create_shortcuts_via_powershell(
     Ok(())
 }
 
+fn clean_stale_install_registry(root: HKEY, directory: &Path) {
+    use windows_sys::Win32::System::Registry::{RegDeleteKeyExW, KEY_WOW64_32KEY, KEY_WOW64_64KEY};
+
+    let destination = normalized_path(directory);
+    let is_stale = |old: &Path| {
+        normalized_path(old) == destination
+            || match fs::metadata(old.join("repkg-gui.exe")) {
+                Ok(metadata) => !metadata.is_file(),
+                Err(error) => matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ),
+            }
+    };
+    let other = if root == HKEY_LOCAL_MACHINE { HKEY_CURRENT_USER } else { HKEY_LOCAL_MACHINE };
+    // Use the explicit WOW subkey for the current hive. In a shared registry view,
+    // opening the normal key with the 32-bit flag can return the key just written.
+    let candidates = [
+        (root, WOW_UNINSTALL_REGISTRY_KEY, RRF_SUBKEY_WOW6464KEY, KEY_WOW64_64KEY),
+        (other, UNINSTALL_REGISTRY_KEY, RRF_SUBKEY_WOW6464KEY, KEY_WOW64_64KEY),
+        (other, UNINSTALL_REGISTRY_KEY, RRF_SUBKEY_WOW6432KEY, KEY_WOW64_32KEY),
+        (other, WOW_UNINSTALL_REGISTRY_KEY, RRF_SUBKEY_WOW6464KEY, KEY_WOW64_64KEY),
+    ];
+    for (hive, key, read_view, write_view) in candidates {
+        if registered_install(hive, key, read_view).is_some_and(|entry| is_stale(&entry.directory)) {
+            unsafe { RegDeleteKeyExW(hive, to_wide_null(key).as_ptr(), write_view, 0) };
+        }
+    }
+    for (read_view, write_view) in [
+        (RRF_SUBKEY_WOW6464KEY, KEY_WOW64_64KEY),
+        (RRF_SUBKEY_WOW6432KEY, KEY_WOW64_32KEY),
+    ] {
+        if read_reg_sz_in_view(other, APP_REGISTRY_KEY, "", read_view)
+            .map(PathBuf::from)
+            .is_some_and(|path| path.is_absolute() && is_stale(&path))
+        {
+            unsafe { RegDeleteKeyExW(other, to_wide_null(APP_REGISTRY_KEY).as_ptr(), write_view, 0) };
+        }
+    }
+}
+
 fn write_install_registry(install_dir: &str, is_all_users: bool) -> Result<(), String> {
-    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
     let root = if is_all_users {
         HKEY_LOCAL_MACHINE
@@ -453,13 +636,10 @@ fn write_install_registry(install_dir: &str, is_all_users: bool) -> Result<(), S
     };
     let scope_arg = if is_all_users { "allUsers" } else { "currentUser" };
 
-    let app_key = create_reg_key(root, r"Software\NaiHe\repkg-gui")?;
+    let app_key = create_reg_key(root, APP_REGISTRY_KEY)?;
     write_reg_sz(app_key.0, "", install_dir)?;
 
-    let uninst_key = create_reg_key(
-        root,
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\repkg-gui",
-    )?;
+    let uninst_key = create_reg_key(root, UNINSTALL_REGISTRY_KEY)?;
 
     let main_exe = Path::new(install_dir).join("repkg-gui.exe");
     let uninst_exe = Path::new(install_dir).join("uninstall.exe");
@@ -478,6 +658,7 @@ fn write_install_registry(install_dir: &str, is_all_users: bool) -> Result<(), S
     write_reg_dword(uninst_key.0, "NoModify", 1)?;
     write_reg_dword(uninst_key.0, "NoRepair", 1)?;
     write_reg_dword(uninst_key.0, "EstimatedSize", estimated_kb)?;
+    clean_stale_install_registry(root, Path::new(install_dir));
     Ok(())
 }
 
@@ -491,9 +672,8 @@ where
     F: Fn(u8, &str),
 {
     emit_progress(10, "preparing");
-    close_running_app()?;
-
     let dir_path = Path::new(install_dir);
+    close_running_app(dir_path)?;
     fs::create_dir_all(dir_path)
         .map_err(|e| format!("创建安装目录失败 ({install_dir}): {e}"))?;
 
@@ -635,7 +815,7 @@ fn remove_component(install_dir: &Path, name: &str, filename: &str) -> Result<()
 }
 
 fn remove_file_if_exists(path: &Path) -> Result<(), String> {
-    match fs::remove_file(path) {
+    match payload::retry_file_operation(|| fs::remove_file(path)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("无法删除 {}: {e}", path.display())),
@@ -683,24 +863,27 @@ fn run_uninstall_cli(args: &[String]) {
         return;
     }
 
-    if let Err(err) = close_running_app() {
-        show_message_box("卸载失败", &err, MB_OK | MB_ICONERROR);
-        return;
-    }
-
     let root = if is_all_users {
         HKEY_LOCAL_MACHINE
     } else {
         HKEY_CURRENT_USER
     };
 
-    let install_dir = read_reg_sz(root, r"Software\NaiHe\repkg-gui", "")
-        .or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(|d| d.to_string_lossy().to_string()))
-        })
+    let current_exe = std::env::current_exe().ok();
+    let uninstaller_dir = current_exe.as_deref().filter(|exe| {
+        exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case("uninstall.exe"))
+    }).and_then(Path::parent);
+    let install_dir = uninstaller_dir.map(|directory| directory.to_string_lossy().into_owned())
+        .or_else(|| read_reg_sz(root, APP_REGISTRY_KEY, ""))
+        .or_else(|| current_exe.as_deref()?.parent().map(|path| path.to_string_lossy().into_owned()))
         .unwrap_or_default();
+
+    if !install_dir.is_empty() {
+        if let Err(err) = close_running_app(Path::new(&install_dir)) {
+            show_message_box("卸载失败", &err, MB_OK | MB_ICONERROR);
+            return;
+        }
+    }
 
     let mut warnings = Vec::new();
 
@@ -767,9 +950,7 @@ fn uninstall_cleanup_command(directory: &Path) -> Command {
 
 #[tauri::command]
 fn get_installer_info() -> InstallerInfo {
-    let current_user_dir = current_user_default_dir();
-    let all_users_dir = all_users_default_dir();
-    let (existing_version, default_scope) = detect_existing_install();
+    let (existing_version, default_scope, [current_user_dir, all_users_dir]) = detect_existing_install();
     let default_dir = if default_scope == "allUsers" {
         all_users_dir.clone()
     } else {
@@ -782,7 +963,7 @@ fn get_installer_info() -> InstallerInfo {
         default_dir,
         current_user_dir,
         all_users_dir,
-        default_scope,
+        default_scope: default_scope.to_owned(),
         existing_version,
         license_text: LICENSE_TEXT.to_string(),
         required_bytes: required_bytes(),
@@ -944,6 +1125,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_installer_info,
+            detect_install_version,
             get_disk_free_space,
             pick_install_dir,
             start_install,
@@ -956,6 +1138,111 @@ fn main() {
 #[cfg(test)]
 mod component_tests {
     use super::*;
+
+    #[test]
+    fn compares_numeric_versions_and_semver_prereleases() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+
+        for (left, right, order) in [
+            ("0.9.2", "1.0.0", Less),
+            ("0.10.0", "0.9.2", Greater),
+            ("1.0.0", "1.0.0", Equal),
+            ("1.2.0", "1.0.0", Greater),
+            ("1.0.0.7", "1.0.0.6", Greater),
+            ("1.0.0.0", "1.0.0", Equal),
+            ("1.0.0-rc.2", "1.0.0-rc.10", Less),
+            ("1.0.0-rc.10", "1.0.0", Less),
+            ("1.0.0+build1", "1.0.0+build2", Equal),
+        ] {
+            assert_eq!(compare_versions(left, right), order, "{left} vs {right}");
+        }
+    }
+
+    #[test]
+    fn process_paths_match_exact_install_directory_boundaries() {
+        let directory = normalized_path(Path::new(r"C:\App\"));
+        for image in [r"c:\app\repkg-gui.exe", r"C:\APP\bin\RePKG.exe", r"\\?\C:\App\repkg-gui.exe"] {
+            assert!(processes::path_is_inside(Path::new(image), &directory), "{image}");
+        }
+        for image in [r"C:\app-2\repkg-gui.exe", r"D:\app\repkg-gui.exe", r"C:\app"] {
+            assert!(!processes::path_is_inside(Path::new(image), &directory), "{image}");
+        }
+    }
+
+    #[test]
+    fn shutdown_terminates_target_processes_without_stopping_portable_app() {
+        let temporary = tempfile::tempdir().unwrap();
+        let installed = temporary.path().join("app");
+        let legacy_bin = installed.join("bin");
+        let portable = temporary.path().join("app-2");
+        fs::create_dir_all(&legacy_bin).unwrap();
+        fs::create_dir(&portable).unwrap();
+
+        let ping = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32").join("PING.EXE");
+        let start = |directory: &Path, name| {
+            let executable = directory.join(name);
+            fs::copy(&ping, &executable).unwrap();
+            Command::new(executable)
+                .args(["-n", "30", "127.0.0.1"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .unwrap()
+        };
+        let mut main = start(&installed, "repkg-gui.exe");
+        let mut legacy = start(&legacy_bin, "RePKG.exe");
+        let mut other = start(&portable, "repkg-gui.exe");
+
+        let result = close_running_app(&installed);
+        let main_status = main.try_wait().unwrap();
+        let legacy_status = legacy.try_wait().unwrap();
+        let other_status = other.try_wait().unwrap();
+        // Clean up the test processes even if a shutdown assertion fails.
+        for child in [&mut main, &mut legacy, &mut other] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        result.unwrap();
+        assert!(main_status.is_some());
+        assert!(legacy_status.is_some());
+        assert!(other_status.is_none());
+    }
+
+    #[test]
+    fn reads_version_from_system_pe_and_rejects_non_pe() {
+        let system_exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32").join("cmd.exe");
+        let version = read_exe_file_version(&system_exe).expect("cmd.exe should have fixed PE version info");
+        let components: Vec<_> = version.split('.').collect();
+        assert!((3..=4).contains(&components.len()));
+        assert!(components.iter().all(|component| component.parse::<u16>().is_ok()));
+        assert_ne!(components[0], "0");
+
+        let temporary = tempfile::tempdir().unwrap();
+        let invalid = temporary.path().join("not-a-pe.exe");
+        fs::write(&invalid, b"not a PE file").unwrap();
+        assert_eq!(read_exe_file_version(&invalid), None);
+    }
+
+    #[test]
+    fn registry_version_requires_a_real_executable_and_yields_to_pe() {
+        let temporary = tempfile::tempdir().unwrap();
+        let directory = temporary.path();
+        let exe = directory.join("repkg-gui.exe");
+        assert_eq!(version_in_directory(directory, Some("0.8.0")), None);
+        fs::create_dir(&exe).unwrap();
+        assert_eq!(version_in_directory(directory, Some("0.8.0")), None);
+        fs::remove_dir(&exe).unwrap();
+        fs::write(&exe, b"no version resource").unwrap();
+        assert_eq!(version_in_directory(directory, Some("0.8.0")).as_deref(), Some("0.8.0"));
+        assert_eq!(version_in_directory(directory, None), None);
+
+        let system_exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32").join("cmd.exe");
+        fs::copy(system_exe, &exe).unwrap();
+        let pe_version = read_exe_file_version(&exe).unwrap();
+        assert_eq!(version_in_directory(directory, Some("0.8.0")), Some(pe_version));
+    }
 
     #[test]
     fn self_removal_handles_spaces_and_shell_metacharacters_in_install_path() {

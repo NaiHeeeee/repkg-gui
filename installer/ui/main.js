@@ -39,6 +39,8 @@ const i18n = {
     errInvalidPath: '路径格式无效，请检查是否包含非法字符（如 * ? " < > |）。',
     errLowSpace: (req, free) => `目标磁盘可用空间不足（需要 ${req}，当前可用 ${free}）。`,
     upgradeHint: (oldVer, newVer) => `检测到已安装版本 v${oldVer}，本次安装将升级至 v${newVer}。`,
+    repairHint: (version) => `检测到已安装相同版本 v${version}，本次安装将覆盖修复现有文件。`,
+    downgradeHint: (oldVer, newVer) => `检测到已安装更新版本 v${oldVer}，继续安装将降级至 v${newVer}。`,
     spaceText: (req, free) => `所需 ${req} · 可用 ${free}`,
   },
   en: {
@@ -81,6 +83,8 @@ const i18n = {
     errInvalidPath: 'Invalid path characters detected (* ? " < > |).',
     errLowSpace: (req, free) => `Insufficient disk space (requires ${req}, available ${free}).`,
     upgradeHint: (oldVer, newVer) => `Existing v${oldVer} detected. This setup will upgrade to v${newVer}.`,
+    repairHint: (version) => `v${version} is already installed. This setup will replace the existing files to repair it.`,
+    downgradeHint: (oldVer, newVer) => `Newer version v${oldVer} detected. Continuing will downgrade to v${newVer}.`,
     spaceText: (req, free) => `Req ~${req} · Free ${free}`,
   },
 };
@@ -100,7 +104,8 @@ const state = {
   currentPercent: 0,
   lastFocusBeforeModal: null,
   diskSpaceSeq: 0,
-  diskSpaceTimer: null,
+  targetTimer: null,
+  versionSeq: 0,
 };
 
 const tauriApi = window.__TAURI__;
@@ -140,6 +145,48 @@ function updateFinishButtonLabel() {
   document.getElementById('btn-finish').textContent = shouldLaunch ? dict.finishAndLaunch : dict.finishOnly;
 }
 
+function compareVersions(left, right) {
+  const parse = (version) => {
+    const [core] = version.trim().replace(/^[vV]/, '').split('+', 1);
+    const match = /^(\d+(?:\.\d+){0,3})(?:-(.+))?$/.exec(core);
+    return match ? { numbers: match[1].split('.').map(Number), pre: match[2]?.split('.') } : null;
+  };
+  const a = parse(left);
+  const b = parse(right);
+  if (!a || !b) return Number(Boolean(a)) - Number(Boolean(b));
+  for (let index = 0; index < 4; index++) {
+    const difference = (a.numbers[index] ?? 0) - (b.numbers[index] ?? 0);
+    if (difference) return Math.sign(difference);
+  }
+  if (!a.pre || !b.pre) return Number(!a.pre) - Number(!b.pre);
+  for (let index = 0; index < Math.min(a.pre.length, b.pre.length); index++) {
+    const x = a.pre[index];
+    const y = b.pre[index];
+    if (x === y) continue;
+    const xNumeric = /^\d+$/.test(x);
+    const yNumeric = /^\d+$/.test(y);
+    if (xNumeric !== yNumeric) return xNumeric ? -1 : 1;
+    if (xNumeric && x.length !== y.length) return Math.sign(x.length - y.length);
+    return x < y ? -1 : 1;
+  }
+  return Math.sign(a.pre.length - b.pre.length);
+}
+
+function updateUpgradeBanner() {
+  const banner = document.getElementById('upgrade-banner');
+  const text = document.getElementById('upgrade-banner-text');
+  const existing = state.existingVersion;
+  banner.hidden = !existing;
+  if (!existing) {
+    text.textContent = '';
+    return;
+  }
+  const dict = i18n[state.lang];
+  const order = compareVersions(existing, state.version);
+  const message = order < 0 ? dict.upgradeHint : order > 0 ? dict.downgradeHint : dict.repairHint;
+  text.textContent = message(existing, state.version);
+}
+
 function applyTranslations() {
   const dict = i18n[state.lang];
   document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
@@ -171,12 +218,7 @@ function applyTranslations() {
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   });
 
-  if (state.existingVersion) {
-    const banner = document.getElementById('upgrade-banner');
-    const text = document.getElementById('upgrade-banner-text');
-    banner.hidden = false;
-    text.textContent = dict.upgradeHint(state.existingVersion, state.version);
-  }
+  updateUpgradeBanner();
 
   updateSpaceMeta();
   updateStageLabel(state.currentStage);
@@ -278,6 +320,34 @@ async function refreshDiskFreeSpace(path) {
   }
 }
 
+async function refreshInstallVersion(path, scope, seq) {
+  const installDir = path.trim();
+  if (!invoke || !installDir) return;
+  try {
+    const version = await invoke('detect_install_version', { installDir, installScope: scope });
+    if (seq !== state.versionSeq) return;
+    state.existingVersion = version ?? null;
+    updateUpgradeBanner();
+  } catch {
+    // The banner stays hidden if the current destination cannot be probed.
+  }
+}
+
+function refreshInstallTarget(path, delay = 0) {
+  clearTimeout(state.targetTimer);
+  state.diskSpaceSeq++;
+  const seq = ++state.versionSeq;
+  const scope = state.installScope;
+  state.existingVersion = null;
+  updateUpgradeBanner();
+  const refresh = () => {
+    void refreshDiskFreeSpace(path);
+    void refreshInstallVersion(path, scope, seq);
+  };
+  if (delay) state.targetTimer = setTimeout(refresh, delay);
+  else refresh();
+}
+
 function openLicenseModal() {
   const modal = document.getElementById('license-modal');
   state.lastFocusBeforeModal = document.activeElement;
@@ -310,20 +380,23 @@ async function init() {
 
   if (invoke) {
     try {
+      const seq = state.versionSeq;
       const info = await invoke('get_installer_info');
       state.version = info.version || state.version;
-      state.existingVersion = info.existingVersion || null;
       state.currentUserDir = info.currentUserDir || info.defaultDir || '';
       state.allUsersDir = info.allUsersDir || 'C:\\Program Files\\repkg-gui';
-      state.installScope = info.defaultScope === 'allUsers' ? 'allUsers' : 'currentUser';
+      if (seq === state.versionSeq) {
+        state.existingVersion = info.existingVersion || null;
+        state.installScope = info.defaultScope === 'allUsers' ? 'allUsers' : 'currentUser';
+        state.freeBytes = info.freeBytes || 0;
+        document.getElementById('install-dir-input').value = info.defaultDir || state.currentUserDir;
+      }
       state.requiredBytes = info.requiredBytes || state.requiredBytes;
-      state.freeBytes = info.freeBytes || 0;
 
       document.getElementById('app-version').textContent = `v${state.version}`;
       document.getElementById('scope-current-user').checked = state.installScope === 'currentUser';
       document.getElementById('scope-all-users').checked = state.installScope === 'allUsers';
       document.getElementById('install-uac-icon').hidden = state.installScope !== 'allUsers';
-      document.getElementById('install-dir-input').value = info.defaultDir || state.currentUserDir;
       document.getElementById('license-content').textContent = info.licenseText || '';
       applyTranslations();
     } catch (err) {
@@ -363,26 +436,21 @@ document.getElementById('chk-license').addEventListener('change', syncInstallBut
 document.getElementById('chk-launch').addEventListener('change', updateFinishButtonLabel);
 
 document.querySelectorAll('input[name="install-scope"]').forEach((radio) => {
-  radio.addEventListener('change', async (e) => {
+  radio.addEventListener('change', (e) => {
     const nextScope = e.target.value === 'allUsers' ? 'allUsers' : 'currentUser';
     state.installScope = nextScope;
     document.getElementById('install-uac-icon').hidden = nextScope !== 'allUsers';
     const nextDir = nextScope === 'allUsers' ? state.allUsersDir : state.currentUserDir;
-    if (nextDir) {
-      document.getElementById('install-dir-input').value = nextDir;
-      syncInstallButtonState();
-      await refreshDiskFreeSpace(nextDir);
-    }
+    const input = document.getElementById('install-dir-input');
+    if (nextDir) input.value = nextDir;
+    syncInstallButtonState();
+    refreshInstallTarget(input.value);
   });
 });
 
 document.getElementById('install-dir-input').addEventListener('input', (e) => {
   syncInstallButtonState();
-  clearTimeout(state.diskSpaceTimer);
-  const value = e.target.value;
-  state.diskSpaceTimer = setTimeout(() => {
-    refreshDiskFreeSpace(value);
-  }, 150);
+  refreshInstallTarget(e.target.value, 150);
 });
 
 document.getElementById('btn-browse').addEventListener('click', async () => {
@@ -393,7 +461,7 @@ document.getElementById('btn-browse').addEventListener('click', async () => {
     if (picked) {
       input.value = picked;
       syncInstallButtonState();
-      await refreshDiskFreeSpace(picked);
+      refreshInstallTarget(picked);
     }
   } catch (err) {
     document.getElementById('error-message-box').textContent = String(err);

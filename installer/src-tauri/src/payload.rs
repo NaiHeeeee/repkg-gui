@@ -103,7 +103,7 @@ fn install_payload(
                 fs::remove_file(&record.target)?;
             }
             if let Some(backup) = record.backup {
-                fs::rename(backup, record.target)?;
+                retry_file_operation(|| fs::rename(&backup, &record.target))?;
             }
             Ok::<_, io::Error>(())
         })();
@@ -130,6 +130,21 @@ struct Publication {
     installed: bool,
 }
 
+pub(crate) fn retry_file_operation<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+
+    for _ in 0..10 {
+        match operation() {
+            Err(error) if matches!(error.raw_os_error().map(|code| code as u32),
+                Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)) => {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+            result => return result,
+        }
+    }
+    operation()
+}
+
 fn publish(
     installation: &Path,
     staging: &Path,
@@ -147,7 +162,7 @@ fn publish(
             }
             Ok(_) => {
                 let backup = staging.join(format!("backup-{index}"));
-                fs::rename(&target, &backup)?;
+                retry_file_operation(|| fs::rename(&target, &backup))?;
                 Some(backup)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -159,7 +174,8 @@ fn publish(
             installed: false,
         });
         let record = records.last_mut().expect("publication record");
-        fs::rename(staging.join(filename), &record.target)?;
+        let source = staging.join(filename);
+        retry_file_operation(|| fs::rename(&source, &record.target))?;
         record.installed = true;
     }
     Ok(())

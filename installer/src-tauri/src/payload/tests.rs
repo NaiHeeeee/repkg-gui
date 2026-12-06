@@ -63,6 +63,43 @@ fn corrupt_truncated_or_trailing_payload_keeps_installed_files() {
 }
 
 #[test]
+fn publish_retries_when_windows_releases_a_rename_lock() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+
+    for lock_existing in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let installation = root.path().join("installed");
+        let staging = root.path().join("staging");
+        fs::create_dir(&installation).unwrap();
+        fs::create_dir(&staging).unwrap();
+        let filename = "repkg-gui.exe";
+        let target = installation.join(filename);
+        let source = staging.join(filename);
+        fs::write(&target, b"old app").unwrap();
+        fs::write(&source, b"new app").unwrap();
+        let locked_path = if lock_existing { &target } else { &source };
+        let handle = fs::OpenOptions::new().read(true).share_mode(0).open(locked_path).unwrap();
+        let blocked = fs::rename(locked_path, root.path().join("blocked.exe")).unwrap_err();
+        assert!(matches!(blocked.raw_os_error().map(|code| code as u32),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)));
+
+        let releasing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(350));
+            drop(handle);
+        });
+        let mut records = Vec::new();
+        let result = publish(&installation, &staging, vec![filename], &mut records);
+        releasing.join().unwrap();
+        result.unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new app");
+        assert_eq!(fs::read(staging.join("backup-0")).unwrap(), b"old app");
+        assert!(!source.exists());
+    }
+}
+
+#[test]
 fn publish_failure_rolls_back_all_preceding_files() {
     let root = tempfile::tempdir().unwrap();
     let setup = root.path().join("setup.exe");
