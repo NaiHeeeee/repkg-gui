@@ -1,55 +1,171 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340"
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360"
      role="img" aria-labelledby="title description">
-  <title id="title">RePKG-GUI · Scene Wallpaper Extraction</title>
-  <desc id="description">A Wallpaper Engine .pkg archive unfolds into a stack of scene assets.</desc>
+  <title id="title">RePKG-GUI · Wallpaper Engine Scene Library &amp; Asset Extraction</title>
+  <desc id="description">Animated Hero showing a Wallpaper Engine .pkg, .mpkg, and .tex archive unpacking into RePKG-GUI's fanned terracotta liquid-glass scene cards and PNG, GIF, or MP4 media.</desc>
 
   <defs>
-    <clipPath id="scene-frame">
-      <rect x="867" y="112" width="239" height="132" rx="11"/>
-    </clipPath>
+    <!-- Exact v1.2.0 Fanned Liquid-Glass Brand Motif from src/assets/icon.svg -->
+    <clipPath id="sb-left-clip"><path d="M 165.6 138 L 288.4 138 C 311.787 138 318.643 138 326.344 141.924 A 36 36 0 0 1 342.076 157.656 C 346 165.357 346 172.213 346 195.6 L 346 290.4 C 346 313.787 346 320.643 342.076 328.344 A 36 36 0 0 1 326.344 344.076 C 318.643 348 311.787 348 288.4 348 L 165.6 348 C 142.213 348 135.357 348 127.656 344.076 A 36 36 0 0 1 111.924 328.344 C 108 320.643 108 313.787 108 290.4 L 108 195.6 C 108 172.213 108 165.357 111.924 157.656 A 36 36 0 0 1 127.656 141.924 C 135.357 138 142.213 138 165.6 138 Z"/></clipPath>
+    <clipPath id="sb-right-clip"><path d="M 223.6 138 L 346.4 138 C 369.787 138 376.643 138 384.344 141.924 A 36 36 0 0 1 400.076 157.656 C 404 165.357 404 172.213 404 195.6 L 404 290.4 C 404 313.787 404 320.643 400.076 328.344 A 36 36 0 0 1 384.344 344.076 C 376.643 348 369.787 348 346.4 348 L 223.6 348 C 200.213 348 193.357 348 185.656 344.076 A 36 36 0 0 1 169.924 328.344 C 166 320.643 166 313.787 166 290.4 L 166 195.6 C 166 172.213 166 165.357 169.924 157.656 A 36 36 0 0 1 185.656 141.924 C 193.357 138 200.213 138 223.6 138 Z"/></clipPath>
+    <clipPath id="sb-hero-clip"><path d="M 190 164 L 322 164 C 347.986 164 355.603 164 364.16 168.36 A 40 40 0 0 1 381.64 185.84 C 386 194.397 386 202.014 386 228 L 386 320 C 386 345.986 386 353.603 381.64 362.16 A 40 40 0 0 1 364.16 379.64 C 355.603 384 347.986 384 322 384 L 190 384 C 164.014 384 156.397 384 147.84 379.64 A 40 40 0 0 1 130.36 362.16 C 126 353.603 126 345.986 126 320 L 126 228 C 126 202.014 126 194.397 130.36 185.84 A 40 40 0 0 1 147.84 168.36 C 156.397 164 164.014 164 190 164 Z"/></clipPath>
+
+    <linearGradient id="sb-left-fill" x1="108" y1="138" x2="346" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F0A27D" stop-opacity="0.54"/>
+      <stop offset="100%" stop-color="#DE8059" stop-opacity="0.38"/>
+    </linearGradient>
+    <linearGradient id="sb-left-gloss" x1="227" y1="138" x2="227" y2="243" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sb-left-rim" x1="227" y1="138" x2="227" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.82"/>
+      <stop offset="55%" stop-color="#FFF4EC" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#E5A284" stop-opacity="0.44"/>
+    </linearGradient>
+
+    <linearGradient id="sb-right-fill" x1="166" y1="138" x2="404" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E37E58" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#C95B37" stop-opacity="0.56"/>
+    </linearGradient>
+    <linearGradient id="sb-right-gloss" x1="285" y1="138" x2="285" y2="243" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sb-right-rim" x1="285" y1="138" x2="285" y2="348" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.82"/>
+      <stop offset="55%" stop-color="#FFF4EC" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#E5A284" stop-opacity="0.44"/>
+    </linearGradient>
+
+    <linearGradient id="sb-hero-fill" x1="126" y1="164" x2="347" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EC916D" stop-opacity="0.96"/>
+      <stop offset="50%" stop-color="#CF5D37" stop-opacity="0.97"/>
+      <stop offset="100%" stop-color="#A94120" stop-opacity="0.99"/>
+    </linearGradient>
+    <radialGradient id="sb-hero-glow" cx="300.2" cy="238.8" r="123.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFEAD8" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#FFEAD8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sb-hero-sun" x1="300.2" y1="205.8" x2="300.2" y2="271.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDFB"/>
+      <stop offset="100%" stop-color="#FFE1CA"/>
+    </linearGradient>
+    <linearGradient id="sb-hero-ridge1" x1="126" y1="263" x2="126" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B44322" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#8B2E14" stop-opacity="0.74"/>
+    </linearGradient>
+    <linearGradient id="sb-hero-ridge2" x1="126" y1="291.6" x2="126" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8F2E14" stop-opacity="0.80"/>
+      <stop offset="100%" stop-color="#651F0C" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="sb-hero-gloss" x1="256" y1="164" x2="256" y2="300.4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sb-hero-bounce" x1="256" y1="384" x2="256" y2="354" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD4BA" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#FFD4BA" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sb-hero-rim" x1="256" y1="164" x2="256" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDFB" stop-opacity="0.92"/>
+      <stop offset="45%" stop-color="#FFF5EC" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFD6BE" stop-opacity="0.56"/>
+    </linearGradient>
   </defs>
 
-  <rect x="1" y="1" width="1198" height="338" rx="20" fill="#191817" stroke="#3a3733" stroke-width="2"/>
+  <!-- Solid Warm Charcoal rounded container (clean palette, zero banding) -->
+  <rect x="1" y="1" width="1198" height="358" rx="24" fill="#191817" stroke="#3A3733" stroke-width="2"/>
 
-  <g font-family="'Segoe UI', system-ui, sans-serif">
-    <text x="62" y="102" fill="#e38b6d" font-size="28" font-weight="600">Wallpaper Engine</text>
-    <text x="56" y="197" fill="#ece9e2" font-size="96" font-weight="700" letter-spacing="-4">RePKG-GUI</text>
-    <text x="62" y="257" fill="#a8a39a" font-size="34">Scene Wallpaper Extraction</text>
-  </g>
+  <!-- Left Title Block -->
+  <g id="title-block" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+    <text x="60" y="90" fill="#E38B6D" font-size="20" font-weight="600" letter-spacing="1.4">WALLPAPER ENGINE · WINDOWS &amp; ANDROID</text>
+    <text x="55" y="182" fill="#ECE9E2" font-size="88" font-weight="700" letter-spacing="-3.2">RePKG-GUI</text>
+    <text x="60" y="232" fill="#A8A39A" font-size="26" font-weight="400">Scene wallpaper library &amp; asset extraction</text>
 
-  <g id="archive" stroke-width="2">
-    <path d="M670 101h77l37 37v95a11 11 0 0 1-11 11H670a11 11 0 0 1-11-11V112a11 11 0 0 1 11-11Z"
-          fill="#22211f" stroke="#4d4841"/>
-    <path d="M747 101v29a8 8 0 0 0 8 8h29" fill="none" stroke="#706b62"/>
-    <path d="m691 156 26-14 26 14v22l-26 14-26-14Zm0 0 26 14 26-14m-26 14v22"
-          fill="none" stroke="#e38b6d" stroke-linejoin="round"/>
-    <text x="721" y="223" text-anchor="middle" fill="#ece9e2"
-          font-family="Consolas, 'SFMono-Regular', monospace" font-size="29" font-weight="700">.pkg</text>
-  </g>
+    <g id="capability-pills" transform="translate(60 264)">
+      <rect x="0" y="0" width="184" height="40" rx="10" fill="#2A1F1A" stroke="#5A392B" stroke-width="1.5"/>
+      <text x="92" y="27" text-anchor="middle" fill="#F0B199" font-size="20" font-weight="600">Pure Rust Core</text>
 
-  <g id="output-slot" stroke="#4d4841" stroke-width="2">
-    <rect x="867" y="112" width="239" height="132" rx="11" fill="#22211f"/>
-    <path d="m953 196 24-28 15 16 12-12 19 24Z" fill="none" stroke-linejoin="round"/>
-    <circle cx="999" cy="158" r="5" fill="none"/>
-  </g>
-
-  <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M801 179h49m-10-10 10 10-10 10" stroke="#5c5750"/>
-    <path id="extraction-flow" d="M801 179h49m-10-10 10 10-10 10" stroke="#d97757"/>
-  </g>
-
-  <g id="scene-layers">
-    <rect id="scene-back" x="901" y="71" width="239" height="132" rx="11" fill="#232220" stroke="#4d4841" stroke-width="2"/>
-    <rect id="scene-middle" x="884" y="91" width="239" height="132" rx="11" fill="#2d2b28" stroke="#6b655c" stroke-width="2"/>
-    <g id="scene-front">
-      <g clip-path="url(#scene-frame)">
-        <rect x="867" y="112" width="239" height="132" fill="#2c2420"/>
-        <circle cx="1027" cy="154" r="22" fill="#e89274"/>
-        <path d="m863 211 65-63 46 44 21-17 71 69H863Z" fill="#6d564a"/>
-        <path d="m863 236 69-31 43 12 55-33 81 38v27H863Z" fill="#4a3e38"/>
-        <path d="M863 243q76-24 139-12 57 12 109-9v27H863Z" fill="#2c2926"/>
-      </g>
-      <rect x="867" y="112" width="239" height="132" rx="11" fill="none" stroke="#d97757" stroke-width="2"/>
+      <rect x="198" y="0" width="262" height="40" rx="10" fill="#22211F" stroke="#3E3A35" stroke-width="1.5"/>
+      <text x="329" y="27" text-anchor="middle" fill="#E5E1D8"
+            font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace"
+            font-size="20" font-weight="600">.pkg · .mpkg · .tex</text>
     </g>
   </g>
+
+  <!-- Source Archive Manifest Card -->
+  <g id="archive-source">
+    <path d="M660 92h90l32 32v124a14 14 0 0 1-14 14H660a14 14 0 0 1-14-14V106a14 14 0 0 1 14-14Z"
+          fill="#22211F" stroke="#4D4841" stroke-width="2"/>
+    <path d="M750 92v24a8 8 0 0 0 8 8h24" fill="none" stroke="#6B655C" stroke-width="2" stroke-linejoin="round"/>
+    <line x1="666" y1="164" x2="762" y2="164" stroke="#32302C" stroke-width="1.5"/>
+    <line x1="666" y1="204" x2="762" y2="204" stroke="#32302C" stroke-width="1.5"/>
+    <g font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" text-anchor="middle">
+      <text x="714" y="149" fill="#ECE9E2" font-size="24" font-weight="700">.pkg</text>
+      <text x="714" y="192" fill="#C9C3B8" font-size="21" font-weight="600">.mpkg</text>
+      <text x="714" y="232" fill="#E38B6D" font-size="21" font-weight="600">.tex</text>
+    </g>
+  </g>
+
+  <!-- Recessed Target Slot visible on Frame 0 (exact hero card squircle) -->
+  <g id="output-slot" transform="translate(848 16) scale(0.60)">
+    <path d="M 190 164 L 322 164 C 347.986 164 355.603 164 364.16 168.36 A 40 40 0 0 1 381.64 185.84 C 386 194.397 386 202.014 386 228 L 386 320 C 386 345.986 386 353.603 381.64 362.16 A 40 40 0 0 1 364.16 379.64 C 355.603 384 347.986 384 322 384 L 190 384 C 164.014 384 156.397 384 147.84 379.64 A 40 40 0 0 1 130.36 362.16 C 126 353.603 126 345.986 126 320 L 126 228 C 126 202.014 126 194.397 130.36 185.84 A 40 40 0 0 1 147.84 168.36 C 156.397 164 164.014 164 190 164 Z"
+          fill="#21201E" stroke="#48433C" stroke-width="3.2" stroke-dasharray="11 9"/>
+    <circle cx="300.2" cy="238.8" r="24" fill="none" stroke="#575148" stroke-width="3.2"/>
+    <path d="M 164 340 L 222 282 L 260 316 L 292 288 L 344 340 Z" fill="none" stroke="#575148" stroke-width="3.2" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Extraction Flow Arrow (base track + animated terracotta highlight) -->
+  <g fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M802 177h50m-11-11 11 11-11 11" stroke="#4D4841"/>
+    <path id="extraction-flow" d="M802 177h50m-11-11 11 11-11 11" stroke="#D97757"/>
+  </g>
+
+  <!-- Animated Fanned Liquid-Glass Scene Stack (exact v1.2.0 icon geometry) -->
+  <g id="scene-stack" transform="translate(848 16) scale(0.60)">
+    <!-- Left Fanned Liquid Glass Wing -->
+    <g id="wing-left">
+      <g transform="rotate(-16 256 360)">
+        <path d="M 165.6 138 L 288.4 138 C 311.787 138 318.643 138 326.344 141.924 A 36 36 0 0 1 342.076 157.656 C 346 165.357 346 172.213 346 195.6 L 346 290.4 C 346 313.787 346 320.643 342.076 328.344 A 36 36 0 0 1 326.344 344.076 C 318.643 348 311.787 348 288.4 348 L 165.6 348 C 142.213 348 135.357 348 127.656 344.076 A 36 36 0 0 1 111.924 328.344 C 108 320.643 108 313.787 108 290.4 L 108 195.6 C 108 172.213 108 165.357 111.924 157.656 A 36 36 0 0 1 127.656 141.924 C 135.357 138 142.213 138 165.6 138 Z" fill="url(#sb-left-fill)"/>
+        <g clip-path="url(#sb-left-clip)">
+          <rect x="108" y="138" width="238" height="105" fill="url(#sb-left-gloss)"/>
+        </g>
+        <path d="M 164.7 139.5 L 289.3 139.5 C 311.713 139.5 318.283 139.5 325.663 143.26 A 34.5 34.5 0 0 1 340.74 158.337 C 344.5 165.717 344.5 172.287 344.5 194.7 L 344.5 291.3 C 344.5 313.713 344.5 320.283 340.74 327.663 A 34.5 34.5 0 0 1 325.663 342.74 C 318.283 346.5 311.713 346.5 289.3 346.5 L 164.7 346.5 C 142.287 346.5 135.717 346.5 128.337 342.74 A 34.5 34.5 0 0 1 113.26 327.663 C 109.5 320.283 109.5 313.713 109.5 291.3 L 109.5 194.7 C 109.5 172.287 109.5 165.717 113.26 158.337 A 34.5 34.5 0 0 1 128.337 143.26 C 135.717 139.5 142.287 139.5 164.7 139.5 Z" fill="none" stroke="url(#sb-left-rim)" stroke-width="3.2"/>
+      </g>
+    </g>
+
+    <!-- Right Fanned Liquid Glass Wing -->
+    <g id="wing-right">
+      <g transform="rotate(16 256 360)">
+        <path d="M 223.6 138 L 346.4 138 C 369.787 138 376.643 138 384.344 141.924 A 36 36 0 0 1 400.076 157.656 C 404 165.357 404 172.213 404 195.6 L 404 290.4 C 404 313.787 404 320.643 400.076 328.344 A 36 36 0 0 1 384.344 344.076 C 376.643 348 369.787 348 346.4 348 L 223.6 348 C 200.213 348 193.357 348 185.656 344.076 A 36 36 0 0 1 169.924 328.344 C 166 320.643 166 313.787 166 290.4 L 166 195.6 C 166 172.213 166 165.357 169.924 157.656 A 36 36 0 0 1 185.656 141.924 C 193.357 138 200.213 138 223.6 138 Z" fill="url(#sb-right-fill)"/>
+        <g clip-path="url(#sb-right-clip)">
+          <rect x="166" y="138" width="238" height="105" fill="url(#sb-right-gloss)"/>
+        </g>
+        <path d="M 222.7 139.5 L 347.3 139.5 C 369.713 139.5 376.283 139.5 383.663 143.26 A 34.5 34.5 0 0 1 398.74 158.337 C 402.5 165.717 402.5 172.287 402.5 194.7 L 402.5 291.3 C 402.5 313.713 402.5 320.283 398.74 327.663 A 34.5 34.5 0 0 1 383.663 342.74 C 376.283 346.5 369.713 346.5 347.3 346.5 L 222.7 346.5 C 200.287 346.5 193.717 346.5 186.337 342.74 A 34.5 34.5 0 0 1 171.26 327.663 C 167.5 320.283 167.5 313.713 167.5 291.3 L 167.5 194.7 C 167.5 172.287 167.5 165.717 171.26 158.337 A 34.5 34.5 0 0 1 186.337 143.26 C 193.717 139.5 200.287 139.5 222.7 139.5 Z" fill="none" stroke="url(#sb-right-rim)" stroke-width="3.2"/>
+      </g>
+    </g>
+
+    <!-- Central Hero Terracotta Landscape Card -->
+    <g id="scene-hero">
+      <path d="M 190 164 L 322 164 C 347.986 164 355.603 164 364.16 168.36 A 40 40 0 0 1 381.64 185.84 C 386 194.397 386 202.014 386 228 L 386 320 C 386 345.986 386 353.603 381.64 362.16 A 40 40 0 0 1 364.16 379.64 C 355.603 384 347.986 384 322 384 L 190 384 C 164.014 384 156.397 384 147.84 379.64 A 40 40 0 0 1 130.36 362.16 C 126 353.603 126 345.986 126 320 L 126 228 C 126 202.014 126 194.397 130.36 185.84 A 40 40 0 0 1 147.84 168.36 C 156.397 164 164.014 164 190 164 Z" fill="url(#sb-hero-fill)"/>
+      <g clip-path="url(#sb-hero-clip)">
+        <rect x="126" y="164" width="260" height="220" fill="url(#sb-hero-glow)"/>
+        <circle cx="300.2" cy="238.8" r="33" fill="url(#sb-hero-sun)"/>
+        <path d="M 118 392 V 304.8 C 183.2 265.2, 245.6 265.2, 297.6 320.2 C 334 333.4, 360 311.4, 394 302.6 V 392 Z" fill="url(#sb-hero-ridge1)"/>
+        <path d="M 118 392 V 335.6 C 188.4 348.8, 240.4 291.6, 313.2 291.6 C 349.6 291.6, 370.4 309.2, 394 318 V 392 Z" fill="url(#sb-hero-ridge2)"/>
+        <rect x="126" y="164" width="260" height="136.4" fill="url(#sb-hero-gloss)"/>
+        <rect x="126" y="354" width="260" height="30" fill="url(#sb-hero-bounce)"/>
+      </g>
+      <path d="M 189.1 165.5 L 322.9 165.5 C 347.911 165.5 355.243 165.5 363.479 169.696 A 38.5 38.5 0 0 1 380.304 186.521 C 384.5 194.757 384.5 202.089 384.5 227.1 L 384.5 320.9 C 384.5 345.911 384.5 353.243 380.304 361.479 A 38.5 38.5 0 0 1 363.479 378.304 C 355.243 382.5 347.911 382.5 322.9 382.5 L 189.1 382.5 C 164.089 382.5 156.757 382.5 148.521 378.304 A 38.5 38.5 0 0 1 131.696 361.479 C 127.5 353.243 127.5 345.911 127.5 320.9 L 127.5 227.1 C 127.5 202.089 127.5 194.757 131.696 186.521 A 38.5 38.5 0 0 1 148.521 169.696 C 156.757 165.5 164.089 165.5 189.1 165.5 Z" fill="none" stroke="url(#sb-hero-rim)" stroke-width="3.4"/>
+    </g>
+  </g>
+
+  <!-- Subtle Output Formats Readout (smooth fade-rise layer, no mid-character clip) -->
+  <text x="1002" y="294" text-anchor="middle"
+        font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace"
+        font-size="20" font-weight="600" fill="#46423C">PNG · GIF · MP4</text>
+  <text id="output-formats" x="1002" y="294" text-anchor="middle"
+        font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace"
+        font-size="20" font-weight="600" fill="#B5AFA5">PNG <tspan fill="#D97757">·</tspan> GIF <tspan fill="#D97757">·</tspan> MP4</text>
 </svg>

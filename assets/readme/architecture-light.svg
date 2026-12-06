@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="270" viewBox="0 0 1200 270"
+     role="img" aria-labelledby="title description">
+  <title id="title">RePKG-GUI Shared Rust Architecture</title>
+  <desc id="description">Diagram showing Wallpaper Engine .pkg, .mpkg, and .tex inputs decoded by the shared pure-Rust repkg-core engine for both Windows (Tauri + Vue 3) and Android (Kotlin + Jetpack Compose via JNI).</desc>
+
+  <rect x="1" y="1" width="1198" height="268" rx="20" fill="#F5F3EC" stroke="#DCD6C8" stroke-width="2"/>
+
+  <!-- Stage 1: Inputs -->
+  <g id="stage-inputs">
+    <rect x="36" y="42" width="256" height="186" rx="14" fill="#FCFBF7" stroke="#DCD6C8" stroke-width="1.8"/>
+    <text x="58" y="80" fill="#5C5850" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600" letter-spacing="1">INPUTS</text>
+    <g font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="21" font-weight="600">
+      <rect x="58" y="98" width="100" height="36" rx="8" fill="#EFECE2" stroke="#D7D0C0" stroke-width="1.2"/>
+      <text x="108" y="123" text-anchor="middle" fill="#1F1E1B">.pkg</text>
+
+      <rect x="168" y="98" width="102" height="36" rx="8" fill="#EFECE2" stroke="#D7D0C0" stroke-width="1.2"/>
+      <text x="219" y="123" text-anchor="middle" fill="#1F1E1B">.mpkg</text>
+
+      <rect x="58" y="146" width="100" height="36" rx="8" fill="#F6DFD5" stroke="#E4B8A5" stroke-width="1.2"/>
+      <text x="108" y="171" text-anchor="middle" fill="#A84524">.tex</text>
+
+      <rect x="168" y="146" width="102" height="36" rx="8" fill="#EFECE2" stroke="#D7D0C0" stroke-width="1.2"/>
+      <text x="219" y="171" text-anchor="middle" fill="#5C5850">json</text>
+    </g>
+    <text x="58" y="210" fill="#6F6A61" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18">Workshop · Local · Root</text>
+  </g>
+
+  <!-- Connector 1 -> 2 -->
+  <path d="M304 135h44m-10-9 10 9-10 9" fill="none" stroke="#B8502E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Stage 2: Shared Pure-Rust Core -->
+  <g id="stage-core">
+    <rect x="360" y="34" width="320" height="202" rx="16" fill="#FCF4EF" stroke="#B8502E" stroke-width="2"/>
+    <text x="386" y="74" fill="#A84524" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600" letter-spacing="1">SHARED RUST ENGINE</text>
+    <text x="386" y="116" fill="#1F1E1B" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="30" font-weight="700">repkg-core</text>
+    <text x="386" y="154" fill="#47423B" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="20">LZ4 · DXT1/3/5 · ETC2</text>
+    <text x="386" y="186" fill="#47423B" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="20">TEX → PNG · GIF · MP4</text>
+    <text x="386" y="218" fill="#A84524" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600">Zero external RePKG.exe</text>
+  </g>
+
+  <!-- Connector 2 -> 3 (branching to Windows & Android) -->
+  <path d="M680 135h32M712 88v94M712 88h34m-9-8 9 8-9 8M712 182h34m-9-8 9 8-9 8"
+        fill="none" stroke="#B8502E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Stage 3: Native Clients & Outputs -->
+  <g id="stage-clients" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <!-- Windows Desktop -->
+    <rect x="758" y="34" width="406" height="92" rx="14" fill="#FCFBF7" stroke="#DCD6C8" stroke-width="1.8"/>
+    <text x="782" y="72" fill="#1F1E1B" font-size="23" font-weight="700">Windows</text>
+    <text x="1140" y="72" text-anchor="end" fill="#A84524" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="18" font-weight="600">Tauri · Vue 3</text>
+    <text x="782" y="106" fill="#5C5850" font-size="19">Library · Batch Extract · Editor Import</text>
+
+    <!-- Android App -->
+    <rect x="758" y="144" width="406" height="92" rx="14" fill="#FCFBF7" stroke="#DCD6C8" stroke-width="1.8"/>
+    <text x="782" y="182" fill="#1F1E1B" font-size="23" font-weight="700">Android</text>
+    <text x="1140" y="182" text-anchor="end" fill="#A84524" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="18" font-weight="600">Compose · JNI</text>
+    <text x="782" y="216" fill="#5C5850" font-size="19">Liquid Glass · Root Read · ZIP Share</text>
+  </g>
+</svg>

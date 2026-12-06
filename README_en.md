@@ -1,56 +1,76 @@
-<h1><img src="./assets/readme/hero-motion.gif" width="100%" alt="RePKG-GUI · Wallpaper Engine scene wallpaper extraction"></h1>
+<h1><img src="./assets/readme/hero-motion.gif" width="100%" alt="RePKG-GUI · Wallpaper Engine scene wallpaper library and cross-platform asset extractor"></h1>
 
-Browse Wallpaper Engine scene wallpapers and batch-extract `.pkg`, `.mpkg`, and `.tex` assets on Windows and Android; on Windows, you can also import scenes directly into the Wallpaper Engine editor.
+Browse Wallpaper Engine scene wallpapers and batch-extract `.pkg`, `.mpkg`, and `.tex` assets on Windows and Android. Powered by one shared pure-Rust core with zero external `RePKG.exe` dependency; on Windows, you can also import scenes directly into the Wallpaper Engine editor.
 
-**[Download Installer / APK](https://github.com/NaiHeeeee/repkg-gui/releases)** · [Quick start](#quick-start) · [Android App](#android-app) · [Features](#features) · [Changelog](./CHANGELOG_en.md) · [简体中文](./README.md)
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/library-dark-en.webp">
-  <img src="./assets/readme/library-light-en.webp" width="100%" alt="The RePKG-GUI local wallpaper library with Workshop thumbnails and controls for search, content rating, and sorting">
-</picture>
-
-## Quick start
-
-1. Download the Windows x64 installer (`.exe`) from [GitHub Releases](https://github.com/NaiHeeeee/repkg-gui/releases) and launch the app.
-2. Pick a downloaded scene under **Local wallpapers**. If the list is empty, open **Settings → Steam Workshop** and enter your Steam library folder or the full path to `steamapps/workshop/content/431960`.
-3. Click a card to open its details (or right-click for quick actions), then choose **Start extraction** to export assets or **Import to Wallpaper Editor** to continue editing.
-
-If you already have `.pkg`, `.mpkg`, or `.tex` files on disk, switch to **Manual extraction**, drop files or folders to batch-scan, or click to select multiple files, confirm the output folder, and click **Start extraction**. Click **Open output folder** once finished to inspect the extracted files.
-
-## Android App
+**[Download Installer / Portable / APK](https://github.com/NaiHeeeee/repkg-gui/releases)** · [Quick start](#quick-start) · [Platforms](#platforms) · [Architecture](#architecture) · [Settings & data](#settings--data) · [Changelog](./CHANGELOG_en.md) · [简体中文](./README.md)
 
 <p align="center">
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/library-dark-en.webp">
+    <img src="./assets/readme/library-light-en.webp" width="600" alt="RePKG-GUI Windows desktop library showing Steam Workshop thumbnails, search input, content-rating filter, and sort controls">
+  </picture>&nbsp;&nbsp;<picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/android-dark-en.webp">
-    <img src="./assets/readme/android-light-en.webp" width="320" alt="RePKG-GUI Android wallpaper library showing the 1:1 scene cover grid, search bar, and floating Liquid Glass navigation dock">
+    <img src="./assets/readme/android-light-en.webp" width="195" alt="RePKG-GUI Android wallpaper library showing the 1:1 scene cover grid, search bar, and floating Liquid Glass dock">
   </picture>
 </p>
 
-- **Requirements & installation**: Supports Android 12+ (`API 31`, `arm64-v8a`). Download the signed APK (`repkg-gui_*_android-arm64-v8a.apk`) from [GitHub Releases](https://github.com/NaiHeeeee/repkg-gui/releases).
-- **Library & optional Root access**: Scan custom folders with pull-to-refresh and cross-directory SHA-256 content deduplication. On rooted devices (Magisk / KernelSU / APatch), enable Root mode in Settings to read Wallpaper Engine's private directory `/data/user/0/io.wallpaperengine.weclient/files/downloads` directly via an isolated Root service without manually copying `.mpkg` files.
-- **Manual extraction & sharing**: Import local `.pkg`, `.mpkg`, or `.tex` files in bulk (zero-copy path resolution for standard storage locations) with foreground-service progress, one-tap ZIP archive sharing, and managed import storage controls (usage stats, duplicate detection, migration, and one-tap cleanup).
-- **Custom appearance**: Ships with Warm Terracotta plus 6 curated presets and a custom Hue / Saturation / HEX accent picker, floating Liquid Glass dock and top notification pill, light / dark / system themes, and 4 UI languages.
+## Quick start
 
-## Features
+### Windows (`x64`)
 
-- **Shared Rust extraction engine**: Both Windows and Android run the native `repkg-core` Rust engine to unpack `.pkg` / `.mpkg` archives and convert `.tex` textures into standard image or video files with zero external binaries.
-- **Browse & filter your library**: On Windows, automatically scans your Steam Workshop directory with search by title or Workshop ID, content-rating filters, sorting by name or date, pagination, and one-click Workshop ID copy; on Android, offers a 1:1 cover grid, Hero detail view, and multi-facet filtering.
-- **Fine-grained extraction options**: Toggle **Extract images and videos only**, **Keep `.tex` files**, **Remove subfolders from output**, **Create a folder for each wallpaper**, **Overwrite files with the same name**, and automatic folder reveal after extraction or import.
-- **Adaptive appearance & localization**: Includes warm light, dark, and system-following themes; detects your system language automatically with support for English, 简体中文, 繁體中文, and 日本語; Windows also adds custom image/video backgrounds, opacity slider, and frosted glass effects, with built-in update checks on both platforms.
+1. Download the standalone installer (`repkg-gui_*_x64-installer.exe`, supporting per-user or all-users install with built-in uninstaller) or the portable ZIP (`repkg-gui_*_x64.zip`) from [GitHub Releases](https://github.com/NaiHeeeee/repkg-gui/releases) and launch the app.
+2. Pick a downloaded scene under **Local wallpapers**. If the list is empty, open **Settings → Steam Workshop** and click **Auto-scan**, or add one or more Steam library folders / `steamapps/workshop/content/431960` paths manually.
+3. Click a card to open details (or right-click for quick actions), then choose **Start extraction** to export assets or **Import to Wallpaper Editor** to create an editable project.
 
-## Settings & data location
+### Android (`Android 12+` / `arm64-v8a`)
 
-- **Windows settings file**: `%APPDATA%\repkg-gui\settings.json` (`C:\Users\<Username>\AppData\Roaming\repkg-gui\settings.json`)
-- **Windows custom backgrounds**: `%APPDATA%\repkg-gui\backgrounds\`
-- **Windows migration & reset**: A legacy `settings.json` next to `repkg-gui.exe` is migrated automatically on first launch; you can also use **Import legacy settings** or **Restore default settings** at the top of the **Settings** page.
-- **Android default directories**: Extraction output defaults to `Download/RePKG-GUI` and managed imported wallpapers default to `Download/RePKG-GUI/Library` (both configurable in Settings).
+1. Download and install the signed APK (`repkg-gui_*_android-arm64-v8a.apk`) from [GitHub Releases](https://github.com/NaiHeeeee/repkg-gui/releases).
+2. Add folders containing `.pkg` / `.mpkg` files in Settings, or tap `+` in the library to import in bulk. On rooted devices (Magisk / KernelSU / APatch), enable **Root mode** in Settings to read Wallpaper Engine's private directory `/data/user/0/io.wallpaperengine.weclient/files/downloads` directly via an isolated Root service without copying files.
+3. Tap a scene card to inspect details and extract assets, then share the extracted results as a single ZIP archive in one tap.
+
+> **Manual extraction (both platforms)**: Switch to **Manual extraction**, select or drop local `.pkg`, `.mpkg`, or `.tex` files or folders (with recursive batch scanning), confirm the output directory, and click **Start extraction**.
+
+## Platforms
+
+| Capability | Windows Desktop | Android App |
+| --- | --- | --- |
+| **Wallpaper sources** | Multi-library Steam Workshop auto-scan, local file & folder drag-and-drop | Custom scan folders, managed import library, optional zero-copy Root access |
+| **Browse & filter** | Search by title / ID, content-rating filter, sort by name / date, pagination, one-click ID copy | 1:1 cover grid, search by title / tags / filename, sort by date / name / size, cross-folder SHA-256 deduplication |
+| **Platform workflows** | One-click import to Wallpaper Engine editor, context menu, auto-open output folder | Foreground-service extraction with progress notification, one-tap ZIP share, external share Intent support |
+| **Appearance & themes** | Warm light / dark themes, custom image or video backgrounds, opacity & frosted glass | Warm Terracotta default + 6 curated presets & Hue / Saturation / HEX picker, Liquid Glass dock & notification pill |
+| **Distribution** | Standalone installer (`.exe`) and single-file portable archive (`.zip`) | Signed APK (`API 31+` / `arm64-v8a`) |
+
+### Shared extraction & localization options
+
+- **Four-mode file filtering**: Switch between **All**, **Media only**, **Include only**, and **Exclude**; custom extension rules match `.tex` entries against their final converted output format.
+- **Texture & project preservation**: Independently toggle **Skip TEX conversion**, **Keep original `.tex` files**, **Generate `.tex-json` metadata**, and **Copy project files** (`project.json` and preview image).
+- **Output layout & localization**: Organize per wallpaper (optionally named after the wallpaper title), flatten subfolders, or overwrite existing files; both platforms support Light / Dark / System themes, 4 UI languages (English, 简体中文, 繁體中文, 日本語), and built-in update checks.
+
+## Architecture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/architecture-dark.svg">
+  <img src="./assets/readme/architecture-light.svg" width="100%" alt="RePKG-GUI architecture diagram: .pkg, .mpkg, .tex, and json inputs decoded by the shared pure-Rust repkg-core engine for both Windows (Tauri + Vue 3) and Android (Jetpack Compose + JNI)">
+</picture>
+
+Both Windows and Android link the same native Rust engine (`repkg-core`) directly—as a workspace crate on desktop and via JNI on Android—handling `.pkg` / `.mpkg` unpacking, LZ4 decompression, and DXT1 / DXT1a / DXT3 / DXT5 / ETC2 / RGB888 texture conversion to PNG, GIF, or MP4 with no external `RePKG.exe` or runtime dependencies.
+
+## Settings & data
+
+| Platform | Item | Location / Notes |
+| --- | --- | --- |
+| Windows | Settings file | `%APPDATA%\repkg-gui\settings.json` (auto-migrates a legacy `settings.json` next to the `.exe` on first launch) |
+| Windows | Custom background cache | `%APPDATA%\repkg-gui\backgrounds\` |
+| Windows | Import & reset | **Import legacy settings** and **Restore default settings** at the top of **Settings** |
+| Android | Default output folder | `Download/RePKG-GUI` (configurable in Settings) |
+| Android | Managed import library | `Download/RePKG-GUI/Library` (usage stats, duplicate check, safe migration, one-tap cleanup) |
 
 <details>
-<summary>Run from source</summary>
+<summary>Build from source (Windows &amp; Android)</summary>
 
 ### Windows (Desktop)
 
-On Windows, install Rust stable, Node.js 22.12+, pnpm, and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows).
+Install Rust stable, Node.js 22.12+, pnpm, and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows):
 
 ```sh
 git clone https://github.com/NaiHeeeee/repkg-gui.git
@@ -59,9 +79,12 @@ pnpm install
 pnpm tauri dev --config src-tauri/tauri-dev.conf.json
 ```
 
-The frontend is built with Vue 3, TypeScript, Tailwind CSS, and Vite. Run `pnpm dev` for a browser preview, or `pnpm run build:frontend` to run typechecking and generate `dist`.
+The frontend uses Vue 3, TypeScript, Tailwind CSS, and Vite. Common commands:
 
-Use `pnpm run tauri:build` to build the app, or `pnpm run build:installer` to build the standalone installer.
+- `pnpm dev` — preview the UI in a browser
+- `pnpm run build:frontend` — run typechecking and build `dist`
+- `pnpm run tauri:build` — build the desktop application
+- `pnpm run build:installer` — build the standalone installer
 
 ### Android (`arm64-v8a`)
 
@@ -75,6 +98,15 @@ To build a signed release APK, configure `android/keystore.properties` (or `REPK
 
 </details>
 
-## License and credits
+## License & credits
 
-Released under the [MIT license](./LICENSE). The built-in Rust extraction engine is based on the MIT-licensed [notscuffed/repkg](https://github.com/notscuffed/repkg) source code; the desktop app is built with [Tauri](https://tauri.app/); and the Android client incorporates or adapts [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) (Apache-2.0) and [topjohnwu/libsu](https://github.com/topjohnwu/libsu) (Apache-2.0) — see [android/THIRD_PARTY_NOTICES.md](./android/THIRD_PARTY_NOTICES.md) for full third-party notices.
+Released under the [MIT license](./LICENSE).
+
+| Project | Role | License |
+| --- | --- | --- |
+| [notscuffed/repkg](https://github.com/notscuffed/repkg) | Upstream source reference for the built-in pure-Rust `repkg-core` engine | MIT |
+| [Tauri](https://tauri.app/) | Windows desktop application and standalone installer framework | MIT / Apache-2.0 |
+| [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) | Android Liquid Glass components and interaction physics | Apache-2.0 |
+| [topjohnwu/libsu](https://github.com/topjohnwu/libsu) | Isolated Root service access on Android | Apache-2.0 |
+
+Full third-party notices: [Core engine notices](./src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt) · [Android notices](./android/THIRD_PARTY_NOTICES.md).

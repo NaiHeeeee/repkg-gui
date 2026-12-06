@@ -1,7 +1,7 @@
 {
   "width": 1200,
   "fps": 25,
-  "duration": 4.8,
+  "duration": 5.0,
   "colors": 256,
   "dither": "none",
   "clip_to_base_alpha": true,
@@ -11,25 +11,30 @@
       "id": "extraction-flow",
       "axis": "x",
       "start": 0.16,
-      "end": 0.68,
-      "exit": { "start": 3.84, "end": 4.56 }
+      "end": 0.72,
+      "exit": { "start": 3.96, "end": 4.64 }
     }
   ],
   "layers": [
     {
-      "id": "scene-back",
-      "enter": { "start": 0.6, "end": 1.56, "from": [-58, 39] },
-      "exit": { "start": 3.84, "end": 4.48, "to": [-54, 39] }
+      "id": "wing-left",
+      "enter": { "start": 0.56, "end": 1.48, "from": [-44, 14] },
+      "exit": { "start": 3.92, "end": 4.56, "to": [-40, 12] }
     },
     {
-      "id": "scene-middle",
-      "enter": { "start": 0.48, "end": 1.48, "from": [-50, 21] },
-      "exit": { "start": 3.88, "end": 4.52, "to": [-45, 21] }
+      "id": "wing-right",
+      "enter": { "start": 0.64, "end": 1.56, "from": [-54, 10] },
+      "exit": { "start": 3.96, "end": 4.60, "to": [-48, 10] }
     },
     {
-      "id": "scene-front",
-      "enter": { "start": 0.32, "end": 1.4, "from": [-50, 10] },
-      "exit": { "start": 3.92, "end": 4.56, "to": [-33, 10] }
+      "id": "scene-hero",
+      "enter": { "start": 0.36, "end": 1.32, "from": [-48, 6] },
+      "exit": { "start": 4.00, "end": 4.64, "to": [-42, 6] }
+    },
+    {
+      "id": "output-formats",
+      "enter": { "start": 0.88, "end": 1.48, "from": [0, 6] },
+      "exit": { "start": 3.92, "end": 4.52, "to": [0, 4] }
     }
   ]
 }
