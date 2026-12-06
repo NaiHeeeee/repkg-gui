@@ -4,7 +4,7 @@
 
 本文件记录 **RePKG-GUI** 的主要版本变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.2.0] - 2026-12-06
 
 ### 新增 · Android 原生客户端 (`arm64-v8a`)
 - **原生客户端与 Rust 共享引擎**：新增基于 Kotlin + Jetpack Compose 的 Android 原生应用（`com.naihe.repkggui`，支持 Android 12+ / `arm64-v8a`），通过独立 JNI crate `android/rust-jni` 静态复用桌面端 `repkg-core` Rust 解包与 TEX 转码引擎。

@@ -5,7 +5,7 @@
 All notable changes to **RePKG-GUI** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-06
 
 ### Added · Android Native Client (`arm64-v8a`)
 - **Native Android App & Shared Rust Engine**: Added a native Kotlin + Jetpack Compose Android client (`com.naihe.repkggui`, Android 12+ / `arm64-v8a`) that statically reuses the desktop `repkg-core` Rust extraction and TEX conversion engine through a standalone JNI crate (`android/rust-jni`).
