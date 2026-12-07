@@ -29,15 +29,19 @@ data class ThemeColorPreset(
 ) {
     fun tokens(isDark: Boolean): AccentTokens = if (isDark) dark else light
 
-    internal fun applyTo(base: ColorScheme, isDark: Boolean): ColorScheme {
+    internal fun applyTo(
+        base: ColorScheme,
+        isDark: Boolean,
+        darkContainerBase: Color
+    ): ColorScheme {
         val accent = tokens(isDark)
         val secondaryContainer = if (isDark) {
-            lerp(base.surfaceContainerHigh, lightSecondaryContainer, 0.07f)
+            lerp(darkContainerBase, lightSecondaryContainer, 0.07f)
         } else {
             lightSecondaryContainer
         }
         val tertiaryContainer = if (isDark) {
-            lerp(base.surfaceContainerHigh, lightTertiaryContainer, 0.12f)
+            lerp(darkContainerBase, lightTertiaryContainer, 0.12f)
         } else {
             lightTertiaryContainer
         }

@@ -22,19 +22,29 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-internal fun resolveThemeColorScheme(customAccentArgb: Int?, isDark: Boolean): ColorScheme {
+internal fun resolveThemeColorScheme(
+    customAccentArgb: Int?,
+    isDark: Boolean,
+    amoledDark: Boolean = false
+): ColorScheme {
+    val useAmoled = isDark && amoledDark
     val preset = findThemeColorPreset(customAccentArgb)
     if (preset != null) {
-        val base = when {
+        val standardBase = when {
             !isDark -> LightScheme
             preset.argb == null -> ClaudeDarkBase
             else -> DarkScheme
         }
-        return preset.applyTo(base, isDark)
+        return preset.applyTo(
+            base = if (useAmoled) AmoledDarkScheme else standardBase,
+            isDark = isDark,
+            darkContainerBase = standardBase.surfaceContainerHigh
+        )
     }
     return deriveSeedColorScheme(
         seed = Color(requireNotNull(customAccentArgb) or 0xFF000000.toInt()),
-        isDark = isDark
+        isDark = isDark,
+        fallback = if (useAmoled) AmoledDarkScheme else resolveThemeColorScheme(null, isDark)
     )
 }
 
@@ -96,6 +106,19 @@ private val DarkScheme = with(DarkPalette) {
         onErrorContainer = red10
     )
 }
+
+private val AmoledDarkScheme = DarkScheme.copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceTint = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF111113),
+    surfaceContainer = Color(0xFF111113),
+    surfaceContainerHigh = Color(0xFF1A1A1D),
+    surfaceContainerHighest = Color(0xFF222226),
+    surfaceVariant = Color(0xFF1A1A1D),
+    outlineVariant = Color(0xFF2E2E32)
+)
 
 private val ClaudeDarkBase = with(DarkPalette) {
     val warmth = Color(0xFF4D271A)
@@ -175,13 +198,14 @@ val LocalIsDarkTheme = staticCompositionLocalOf { false }
 fun RePkgTheme(
     themeMode: ThemeMode,
     customAccentArgb: Int?,
+    amoledDark: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isDark = themeMode.isDark(isSystemInDarkTheme())
     val extendColors = if (isDark) DarkPalette else LightPalette
 
-    val colorScheme = remember(isDark, customAccentArgb) {
-        resolveThemeColorScheme(customAccentArgb = customAccentArgb, isDark = isDark)
+    val colorScheme = remember(isDark, customAccentArgb, amoledDark) {
+        resolveThemeColorScheme(customAccentArgb, isDark, amoledDark)
     }
 
     CompositionLocalProvider(

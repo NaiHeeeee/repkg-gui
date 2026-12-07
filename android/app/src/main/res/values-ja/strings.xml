@@ -121,7 +121,10 @@
     <string name="settings_theme_system">システム</string>
     <string name="settings_theme_light">ライト</string>
     <string name="settings_theme_dark">ダーク</string>
-    <string name="settings_accent_color">アクセントカラー</string>
+    <string name="settings_accent_color">テーマカラー</string>
+    <string name="settings_amoled_dark">AMOLED ピュアブラック</string>
+    <string name="settings_amoled_dark_desc">ダークモードで完全な黒背景を使用（OLED 向け）</string>
+    <string name="settings_amoled_badge">純黒</string>
     <string name="settings_accent_sakura_pink">桜ピンク</string>
     <string name="settings_accent_bay_blue">湾のブルー</string>
     <string name="settings_accent_meadow_green">草原グリーン</string>

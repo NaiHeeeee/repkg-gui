@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,14 +50,58 @@ import androidx.compose.ui.unit.dp
 import com.naihe.repkggui.R
 import com.naihe.repkggui.core.AppLanguage
 import com.naihe.repkggui.core.AppSettings
+import com.naihe.repkggui.core.ThemeMode
 import com.naihe.repkggui.ui.components.IosSheet
+import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
+import com.naihe.repkggui.ui.components.SettingsSwitchRow
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
-import com.naihe.repkggui.ui.theme.resolveThemeColorScheme
+import com.naihe.repkggui.ui.theme.findThemeColorPreset
 import com.naihe.repkggui.ui.theme.formatHexRgb
 import com.naihe.repkggui.ui.theme.hslToColor
 import com.naihe.repkggui.ui.theme.parseHexColorOrNull
+import com.naihe.repkggui.ui.theme.resolveThemeColorScheme
 import com.naihe.repkggui.ui.theme.rgbToHsl
+
+@Composable
+internal fun ThemeAppearanceSheet(
+    settings: AppSettings,
+    onUpdate: ((AppSettings) -> AppSettings) -> Unit,
+    onCustomClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    IosSheet(
+        title = stringResource(R.string.settings_accent_color),
+        onDismissRequest = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            ThemePresetGrid(
+                activePreset = findThemeColorPreset(settings.customAccentArgb),
+                onSelectPreset = { argb -> onUpdate { it.copy(customAccentArgb = argb) } },
+                onCustomClick = onCustomClick
+            )
+            if (settings.themeMode != ThemeMode.LIGHT) {
+                SettingsGroupCard {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.DarkMode,
+                        title = stringResource(R.string.settings_amoled_dark),
+                        subtitle = stringResource(R.string.settings_amoled_dark_desc),
+                        checked = settings.amoledDark,
+                        onCheckedChange = { checked -> onUpdate { it.copy(amoledDark = checked) } }
+                    )
+                }
+            }
+        }
+    }
+}
 
 internal fun resolveAccentSelection(initialAccentArgb: Int?, hasEdited: Boolean, seed: Color): Int? =
     if (hasEdited) seed.toArgb() else initialAccentArgb
@@ -78,8 +123,12 @@ internal fun AccentColorSheet(settings: AppSettings, onUpdate: ((AppSettings) ->
         parseHexColorOrNull(hexInput)?.let(::Color) ?: hslToColor(hue, saturation, 0.48f)
     }
     val selectedAccent = resolveAccentSelection(settings.customAccentArgb, hasEdited, seedColor)
-    val previewScheme = remember(selectedAccent, isDark) {
-        resolveThemeColorScheme(customAccentArgb = selectedAccent, isDark = isDark)
+    val previewScheme = remember(selectedAccent, isDark, settings.amoledDark) {
+        resolveThemeColorScheme(
+            customAccentArgb = selectedAccent,
+            isDark = isDark,
+            amoledDark = settings.amoledDark
+        )
     }
     val previewColor = previewScheme.primary
 

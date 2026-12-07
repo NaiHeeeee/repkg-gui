@@ -18,6 +18,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -619,11 +620,13 @@ private fun ImmersiveWallpaperCard(
                     )
                 }
                 if (isExtracted) {
+                    val badgeColors = MaterialTheme.colorScheme
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
-                            .background(Color.Black.copy(alpha = 0.56f), CircleShape)
+                            .background(badgeColors.primaryContainer.copy(alpha = 0.90f), CircleShape)
+                            .border(0.5.dp, badgeColors.primary.copy(alpha = 0.28f), CircleShape)
                             .padding(horizontal = 7.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -631,7 +634,7 @@ private fun ImmersiveWallpaperCard(
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = Color(0xFF9BE7B8),
+                            tint = badgeColors.primary,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
@@ -639,7 +642,7 @@ private fun ImmersiveWallpaperCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = Color.White,
+                            color = badgeColors.onPrimaryContainer,
                             maxLines = 1
                         )
                     }

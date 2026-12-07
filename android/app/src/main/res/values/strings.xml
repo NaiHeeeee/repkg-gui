@@ -121,7 +121,10 @@
     <string name="settings_theme_system">System</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
-    <string name="settings_accent_color">Accent Color</string>
+    <string name="settings_accent_color">Theme Color</string>
+    <string name="settings_amoled_dark">AMOLED Pure Black</string>
+    <string name="settings_amoled_dark_desc">Use pure black backgrounds in dark mode for OLED displays</string>
+    <string name="settings_amoled_badge">AMOLED</string>
     <string name="settings_accent_sakura_pink">Sakura Pink</string>
     <string name="settings_accent_bay_blue">Bay Blue</string>
     <string name="settings_accent_meadow_green">Meadow Green</string>

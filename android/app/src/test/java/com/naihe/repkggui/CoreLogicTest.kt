@@ -454,6 +454,69 @@ class CoreLogicTest {
     }
 
     @Test
+    fun amoledDarkDefaultsToOff() {
+        assertFalse(AppSettings().amoledDark)
+    }
+
+    @Test
+    fun amoledDarkPreservesPresetAccents() {
+        for (preset in ThemeColorPresets) {
+            val standard = resolveThemeColorScheme(preset.argb, isDark = true)
+            val amoled = resolveThemeColorScheme(preset.argb, isDark = true, amoledDark = true)
+            assertEquals(preset.id, standard.primary, amoled.primary)
+            assertEquals(preset.id, standard.onPrimary, amoled.onPrimary)
+            assertEquals(preset.id, standard.primaryContainer, amoled.primaryContainer)
+            assertEquals(preset.id, standard.onPrimaryContainer, amoled.onPrimaryContainer)
+            assertEquals(preset.id, standard.secondaryContainer, amoled.secondaryContainer)
+            assertEquals(preset.id, standard.tertiaryContainer, amoled.tertiaryContainer)
+        }
+    }
+
+    @Test
+    fun amoledDarkSurfacesAndContrastHoldForPresetsAndCustomSeeds() {
+        val card = Color(0xFF111113)
+        for (argb in amoledTestAccents()) {
+            val label = argb?.let(::formatHexRgb) ?: "Claude"
+            val scheme = resolveThemeColorScheme(argb, isDark = true, amoledDark = true)
+            assertEquals(label, Color.Black, scheme.background)
+            assertEquals(label, Color.Black, scheme.surface)
+            assertEquals(label, Color.Black, scheme.surfaceTint)
+            assertEquals(label, Color.Black, scheme.surfaceContainerLowest)
+            assertEquals(label, card, scheme.surfaceContainerLow)
+            assertEquals(label, card, scheme.surfaceContainer)
+            assertEquals(label, Color(0xFF1A1A1D), scheme.surfaceContainerHigh)
+            assertEquals(label, Color(0xFF222226), scheme.surfaceContainerHighest)
+            assertEquals(label, Color(0xFF1A1A1D), scheme.surfaceVariant)
+            assertEquals(label, Color(0xFF2E2E32), scheme.outlineVariant)
+
+            val pairs = mapOf(
+                "primary ink" to contrastRatio(scheme.primary, scheme.onPrimary),
+                "primary on card" to contrastRatio(scheme.primary, card),
+                "surface text on black" to contrastRatio(scheme.onSurface, Color.Black),
+                "surface text on card" to contrastRatio(scheme.onSurface, card),
+                "variant text on black" to contrastRatio(scheme.onSurfaceVariant, Color.Black),
+                "variant text on card" to contrastRatio(scheme.onSurfaceVariant, card)
+            )
+            for ((role, ratio) in pairs) {
+                assertTrue("$label $role contrast was $ratio", ratio >= 4.5f)
+            }
+        }
+    }
+
+    @Test
+    fun amoledDarkHasNoEffectOnLightSchemes() {
+        for (argb in amoledTestAccents()) {
+            val standard = resolveThemeColorScheme(argb, isDark = false)
+            val amoled = resolveThemeColorScheme(argb, isDark = false, amoledDark = true)
+            assertEquals(standard.toString(), amoled.toString())
+        }
+    }
+
+    private fun amoledTestAccents(): List<Int?> = ThemeColorPresets.map { it.argb } +
+        listOf(0xFF000000, 0xFFFFFFFF, 0xFF808080, 0xFF0000FF, 0xFFFF0000, 0xFF2F7D57)
+            .map(Long::toInt)
+
+    @Test
     fun directExternalFileValidationAllowsDownloadsAndBlocksRestrictedSubtrees() {
         val fakeExternal = createTempDirectory("repkg-ext").toFile()
         try {

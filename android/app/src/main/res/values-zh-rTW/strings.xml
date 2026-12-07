@@ -121,7 +121,10 @@
     <string name="settings_theme_system">跟隨系統</string>
     <string name="settings_theme_light">淺色</string>
     <string name="settings_theme_dark">深色</string>
-    <string name="settings_accent_color">強調色</string>
+    <string name="settings_accent_color">主題配色</string>
+    <string name="settings_amoled_dark">AMOLED 純黑</string>
+    <string name="settings_amoled_dark_desc">深色模式下使用純黑背景，更適合 OLED 螢幕</string>
+    <string name="settings_amoled_badge">純黑</string>
     <string name="settings_accent_sakura_pink">櫻花粉</string>
     <string name="settings_accent_bay_blue">海灣藍</string>
     <string name="settings_accent_meadow_green">原野綠</string>

@@ -115,7 +115,8 @@ class MainActivity : AppCompatActivity() {
 
             RePkgTheme(
                 themeMode = settings.themeMode,
-                customAccentArgb = settings.customAccentArgb
+                customAccentArgb = settings.customAccentArgb,
+                amoledDark = settings.amoledDark
             ) {
                 val isDark = LocalIsDarkTheme.current
                 LaunchedEffect(isDark) {

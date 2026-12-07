@@ -42,9 +42,9 @@ internal fun ThemePresetGrid(
     onSelectPreset: (Int?) -> Unit,
     onCustomClick: () -> Unit
 ) {
-    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         (ThemeColorPresets + listOf(null)).chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { preset ->
                     val isSelected = preset == activePreset
                     Column(
@@ -56,7 +56,7 @@ internal fun ThemePresetGrid(
                                 role = if (preset == null) Role.Button else Role.RadioButton,
                                 onClick = { if (preset == null) onCustomClick() else onSelectPreset(preset.argb) }
                             )
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {

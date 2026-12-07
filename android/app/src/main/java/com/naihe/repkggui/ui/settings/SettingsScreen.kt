@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FolderSpecial
@@ -57,7 +57,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -89,6 +88,7 @@ import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
 import com.naihe.repkggui.ui.components.SettingsSwitchRow
+import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
 import com.naihe.repkggui.ui.theme.findThemeColorPreset
 import com.naihe.repkggui.ui.theme.formatHexRgb
 
@@ -125,6 +125,7 @@ fun SettingsScreen(
 
     var showLanguageSheet by rememberSaveable { mutableStateOf(false) }
     var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
+    var showThemeSheet by rememberSaveable { mutableStateOf(false) }
     var showColorPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     var showClearManagedDialog by rememberSaveable { mutableStateOf(false) }
@@ -268,34 +269,20 @@ fun SettingsScreen(
                             }
                             SettingsGroupDivider()
                             val activePreset = findThemeColorPreset(settings.customAccentArgb)
-                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_accent_color),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = activePreset?.let { stringResource(it.labelRes) }
-                                            ?: settings.customAccentArgb?.let(::formatHexRgb)
-                                            ?: stringResource(R.string.settings_accent_claude),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                ThemePresetGrid(
-                                    activePreset = activePreset,
-                                    onSelectPreset = { argb ->
-                                        viewModel.updateSettings { it.copy(customAccentArgb = argb) }
-                                    },
-                                    onCustomClick = { showColorPickerSheet = true }
-                                )
+                            val accentLabel = activePreset?.let { stringResource(it.labelRes) }
+                                ?: settings.customAccentArgb?.let(::formatHexRgb)
+                                ?: stringResource(R.string.settings_accent_claude)
+                            val themeColorLabel = if (LocalIsDarkTheme.current && settings.amoledDark) {
+                                "$accentLabel · ${stringResource(R.string.settings_amoled_badge)}"
+                            } else {
+                                accentLabel
                             }
+                            SettingsNavRow(
+                                icon = Icons.Rounded.ColorLens,
+                                title = stringResource(R.string.settings_accent_color),
+                                trailingText = themeColorLabel,
+                                onClick = { showThemeSheet = true }
+                            )
                             SettingsGroupDivider()
                             SettingsNavRow(
                                 icon = Icons.Rounded.Language,
@@ -504,6 +491,17 @@ fun SettingsScreen(
         }
     }
 
+    if (showThemeSheet) {
+        ThemeAppearanceSheet(
+            settings = settings,
+            onUpdate = viewModel::updateSettings,
+            onCustomClick = {
+                showThemeSheet = false
+                showColorPickerSheet = true
+            },
+            onDismiss = { showThemeSheet = false }
+        )
+    }
     if (showColorPickerSheet) {
         AccentColorSheet(settings, { viewModel.updateSettings(it) }) { showColorPickerSheet = false }
     }
