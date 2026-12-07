@@ -4,6 +4,25 @@
 
 本文件记录 **RePKG-GUI** 的主要版本变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.0] - 2026-12-07
+
+### 新增 · 双端应用内更新与提取进度体验
+- **双端应用内更新与安全安装（Windows + Android）**：
+  - 重构多平台检查更新引擎，统一支持 `vX.Y.Z` 与 `<platform>-vX.Y.Z` 分端标签解析、平台与架构产物严格校验、GitHub Releases ETag 缓存复用与限流时的安全 HEAD 回退。
+  - 新增应用内下载更新包、实时进度显示、可取消下载、`SHA256SUMS.txt` SHA-256 完整性校验与一键安全安装（Windows 同时支持安装版与便携版更新，Android 支持 FileProvider 调起系统安装器）。
+- **Windows 实时提取进度与任务栏联动**：为桌面端新增实时提取进度卡片，支持单/多文件平滑百分比计算、可中断取消提取，并与 Windows 任务栏进度条联动。
+- **Android 16 原生 Live Updates 上岛与 AMOLED 纯黑模式**：
+  - 升级至 Android SDK 37，接入 Android 16 原生 Live Updates 实时进度通知上岛与平滑提取进度动画。
+  - 优化主题设置抽屉布局与预设色盘，新增 AMOLED 纯黑暗色模式并统一壁纸库已解包角标主题色。
+- **Android 解包记录追踪与 iOS 风格组件重构**：新增 `ExtractedWallpaperStore` 原子持久化索引（支持源包指纹追踪、损坏快照自愈与目录状态区分）及加固的外部存储目录直达；重构设置页与子页 iOS 风格分组组件并优化浅色对比度与交互细节。
+
+### 变更与优化 · 排序体验、发布工程与文档
+- **双端壁纸库自然排序与偏好持久化**：桌面端与 Android 端统一接入本地化 `Collator` 自然数字排序、稳定多级兜底与排序偏好持久化，刷新不再重置排序与分级筛选。
+- **多平台 CI 与版本发布链路升级**：整合统一多平台发布工作流（`release.yml`），自动生成 `SHA256SUMS.txt` 与按平台过滤的下载表格；新增按变更路径触发的日常 `ci.yml`；移除安装器 UI 静态版本号硬编码，升级本地版本发布向导与 CI 统一校验门禁（覆盖 `Cargo.lock` 一致性、Android `versionCode` 严格递增与更新日志存在性）。
+- **双语 README 视觉升级**：重塑中英文 README 排版，升级深/浅双主题 Hero 动图、双端架构图与新版无状态栏手机截图。
+
+---
+
 ## [1.2.0] - 2026-12-06
 
 ### 新增 · Android 原生客户端 (`arm64-v8a`)

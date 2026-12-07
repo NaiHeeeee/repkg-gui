@@ -5,6 +5,25 @@
 All notable changes to **RePKG-GUI** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-07
+
+### Added · In-App Updates & Live Extraction Progress
+- **Cross-Platform In-App Updates & Verified Install (Windows + Android)**:
+  - Rebuilt the multi-platform update checker with unified `vX.Y.Z` and `<platform>-vX.Y.Z` tag parsing, strict platform/architecture asset matching, GitHub Releases ETag caching, and safe rate-limit HEAD fallbacks.
+  - Added in-app package downloading with live progress, cancellation, `SHA256SUMS.txt` SHA-256 verification, and guided installation (supporting both installed and portable Windows builds, plus FileProvider-based APK handoff on Android).
+- **Windows Live Extraction Progress & Taskbar Sync**: Added a live extraction progress card on desktop with smooth single/multi-file percentage tracking, cancellable extraction, and Windows taskbar progress integration.
+- **Android 16 Native Live Updates & AMOLED Black Mode**:
+  - Upgraded to Android SDK 37 with native Android 16 Live Updates progress notifications and smoother extraction progress animations.
+  - Refined the theme settings sheet and preset palette, added an AMOLED pure-black dark mode, and unified the extracted badge accent color in the library.
+- **Android Extraction History & iOS-Style Settings Refactor**: Added an atomic `ExtractedWallpaperStore` index (source package fingerprinting, corrupt-snapshot self-healing, and per-directory status tracking) with hardened direct-folder opening; refactored Settings and subpages with iOS-style grouped controls and improved light-theme contrast.
+
+### Changed & Improved · Sorting, Release Pipeline & Docs
+- **Natural Library Sorting & Persistence**: Unified locale-aware `Collator` natural numeric sorting, stable multi-level tie-breaking, and persisted sort preferences across desktop and Android without resetting filters on refresh.
+- **Unified Release CI & Version Workflow**: Consolidated desktop and Android publishing into a single `release.yml` with automatic `SHA256SUMS.txt` generation and platform-scoped download tables; added path-filtered daily `ci.yml`; removed hardcoded version strings from installer UI and upgraded the version release wizard and CI gates (`Cargo.lock` parity, monotonic Android `versionCode`, and release notes enforcement).
+- **Bilingual README Refresh**: Redesigned both English and Chinese READMEs with dual-theme Hero animations, updated architecture diagrams, and clean status-bar-free mobile screenshots.
+
+---
+
 ## [1.2.0] - 2026-12-06
 
 ### Added · Android Native Client (`arm64-v8a`)
