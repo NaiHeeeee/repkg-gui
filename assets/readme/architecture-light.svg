@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="270" viewBox="0 0 1200 270"
      role="img" aria-labelledby="title description">
   <title id="title">RePKG-GUI Shared Rust Architecture</title>
-  <desc id="description">Diagram showing Wallpaper Engine .pkg, .mpkg, and .tex inputs decoded by the shared pure-Rust repkg-core engine for both Windows (Tauri + Vue 3) and Android (Kotlin + Jetpack Compose via JNI).</desc>
+  <desc id="description">Diagram showing Wallpaper Engine .pkg, .mpkg, and .tex inputs decoded by the shared pure-Rust repkg-core engine for both Windows (Tauri + Vue 3 with live extraction progress and editor import) and Android (Kotlin + Jetpack Compose via JNI with Android 16 Live Updates, Root zero-copy read, and ZIP share).</desc>
 
   <rect x="1" y="1" width="1198" height="268" rx="20" fill="#F5F3EC" stroke="#DCD6C8" stroke-width="2"/>
 
@@ -48,12 +48,12 @@
     <rect x="758" y="34" width="406" height="92" rx="14" fill="#FCFBF7" stroke="#DCD6C8" stroke-width="1.8"/>
     <text x="782" y="72" fill="#1F1E1B" font-size="23" font-weight="700">Windows</text>
     <text x="1140" y="72" text-anchor="end" fill="#A84524" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="18" font-weight="600">Tauri · Vue 3</text>
-    <text x="782" y="106" fill="#5C5850" font-size="19">Library · Batch Extract · Editor Import</text>
+    <text x="782" y="106" fill="#5C5850" font-size="19">Library · Live Progress · Editor Import</text>
 
     <!-- Android App -->
     <rect x="758" y="144" width="406" height="92" rx="14" fill="#FCFBF7" stroke="#DCD6C8" stroke-width="1.8"/>
     <text x="782" y="182" fill="#1F1E1B" font-size="23" font-weight="700">Android</text>
     <text x="1140" y="182" text-anchor="end" fill="#A84524" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="18" font-weight="600">Compose · JNI</text>
-    <text x="782" y="216" fill="#5C5850" font-size="19">Liquid Glass · Root Read · ZIP Share</text>
+    <text x="782" y="216" fill="#5C5850" font-size="19">Live Updates · Root Read · ZIP Share</text>
   </g>
 </svg>

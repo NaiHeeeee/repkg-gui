@@ -38,9 +38,9 @@
     </linearGradient>
 
     <linearGradient id="sb-hero-fill" x1="126" y1="164" x2="347" y2="384" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#EC916D" stop-opacity="0.96"/>
-      <stop offset="50%" stop-color="#CF5D37" stop-opacity="0.97"/>
-      <stop offset="100%" stop-color="#A94120" stop-opacity="0.99"/>
+      <stop offset="0%" stop-color="#EC916D" stop-opacity="1"/>
+      <stop offset="50%" stop-color="#CF5D37" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#A94120" stop-opacity="1"/>
     </linearGradient>
     <radialGradient id="sb-hero-glow" cx="300.2" cy="238.8" r="123.2" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFEAD8" stop-opacity="0.36"/>
@@ -108,12 +108,14 @@
     </g>
   </g>
 
-  <!-- Recessed Target Slot visible on Frame 0 (exact hero card squircle) -->
+  <!-- Recessed Target Slot visible on Frame 0 (inset slightly so dashed stroke never peeks under scene-hero) -->
   <g id="output-slot" transform="translate(848 16) scale(0.60)">
-    <path d="M 190 164 L 322 164 C 347.986 164 355.603 164 364.16 168.36 A 40 40 0 0 1 381.64 185.84 C 386 194.397 386 202.014 386 228 L 386 320 C 386 345.986 386 353.603 381.64 362.16 A 40 40 0 0 1 364.16 379.64 C 355.603 384 347.986 384 322 384 L 190 384 C 164.014 384 156.397 384 147.84 379.64 A 40 40 0 0 1 130.36 362.16 C 126 353.603 126 345.986 126 320 L 126 228 C 126 202.014 126 194.397 130.36 185.84 A 40 40 0 0 1 147.84 168.36 C 156.397 164 164.014 164 190 164 Z"
-          fill="#21201E" stroke="#48433C" stroke-width="3.2" stroke-dasharray="11 9"/>
-    <circle cx="300.2" cy="238.8" r="24" fill="none" stroke="#575148" stroke-width="3.2"/>
-    <path d="M 164 340 L 222 282 L 260 316 L 292 288 L 344 340 Z" fill="none" stroke="#575148" stroke-width="3.2" stroke-linejoin="round"/>
+    <g transform="translate(256 274) scale(0.972) translate(-256 -274)">
+      <path d="M 190 164 L 322 164 C 347.986 164 355.603 164 364.16 168.36 A 40 40 0 0 1 381.64 185.84 C 386 194.397 386 202.014 386 228 L 386 320 C 386 345.986 386 353.603 381.64 362.16 A 40 40 0 0 1 364.16 379.64 C 355.603 384 347.986 384 322 384 L 190 384 C 164.014 384 156.397 384 147.84 379.64 A 40 40 0 0 1 130.36 362.16 C 126 353.603 126 345.986 126 320 L 126 228 C 126 202.014 126 194.397 130.36 185.84 A 40 40 0 0 1 147.84 168.36 C 156.397 164 164.014 164 190 164 Z"
+            fill="#21201E" stroke="#48433C" stroke-width="3.2" stroke-dasharray="11 9"/>
+      <circle cx="300.2" cy="238.8" r="24" fill="none" stroke="#575148" stroke-width="3.2"/>
+      <path d="M 164 340 L 222 282 L 260 316 L 292 288 L 344 340 Z" fill="none" stroke="#575148" stroke-width="3.2" stroke-linejoin="round"/>
+    </g>
   </g>
 
   <!-- Extraction Flow Arrow (base track + animated terracotta highlight) -->
