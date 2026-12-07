@@ -15,7 +15,13 @@
     "drag_drop": "ここに .pkg、.mpkg、.tex ファイルやフォルダーをドロップするか、クリックして選択",
     "load_failed": "読み込み失敗",
     "no_wallpapers": "壁紙が見つかりません",
-    "ensure_path": "Steam ワークショップのパスが存在し、壁紙ファイルが含まれているか確認してください。"
+    "ensure_path": "Steam ワークショップのパスが存在し、壁紙ファイルが含まれているか確認してください。",
+    "progress_label": "抽出の進行状況",
+    "progress_batch": "抽出中 ({current}/{total})",
+    "progress_entry": "{current}/{total} · {entry}",
+    "progress_preparing": "抽出を準備しています…",
+    "progress_publishing": "出力フォルダーに書き込んでいます…",
+    "cancelling": "キャンセル中…"
   },
   "wallpapers": {
     "first": "最初のページ",
@@ -143,6 +149,8 @@
     "no_wallpaper_selected": "壁紙が選択されていません。",
     "empty_path": "壁紙のパスまたは出力先パスが空です。",
     "extract_complete": "抽出が完了しました。成功：{success} 件、失敗：{error} 件",
+    "extract_cancelled": "抽出をキャンセルしました。",
+    "extract_cancelled_partial": "抽出をキャンセルしました（{success} 件完了）。",
     "import_success": "インポートが完了しました",
     "reset_settings_title": "既定の設定に戻しますか？",
     "reset_settings_confirm": "テーマ、言語、背景、抽出オプション、ワークショップのパスが既定値に戻ります。壁紙と抽出済みのファイルは保持されます。",

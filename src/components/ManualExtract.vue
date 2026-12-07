@@ -46,7 +46,7 @@
           </div>
 
           <!-- 手动提取按钮 -->
-          <button id="manual-extract-btn" @click="extractPackages([...files])" :disabled="manualExtracting" class="mt-4 w-full py-3 rounded-lg btn-blue">{{ t(manualExtracting ? 'messages.extracting' : 'buttons.extract_start') }}</button>
+          <button id="manual-extract-btn" @click="extractPackages([...files])" :disabled="extractionBusy" class="mt-4 w-full py-3 rounded-lg btn-blue">{{ t(manualExtracting ? 'messages.extracting' : 'buttons.extract_start') }}</button>
           <button id="open-manual-extract-folder-btn" @click="openExtractPath(settings['extract-path-manual'])" class="mt-2 w-full py-3 rounded-lg btn-green"
               >{{ t('buttons.open_extract_folder') }}</button>
       </div>
@@ -58,7 +58,7 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { t } from '../i18n';
 import { call, isDesktop, selectFiles } from '../lib/desktop';
-import { chooseExtractPath, extractPackages, manualExtracting, openExtractPath, restoreExtractPaths } from '../lib/extraction';
+import { chooseExtractPath, extractionBusy, extractPackages, manualExtracting, openExtractPath, restoreExtractPaths } from '../lib/extraction';
 import type { PackageFile } from '../lib/extraction';
 import { notify } from '../lib/notifications';
 import { saveSetting, settings } from '../lib/settings';

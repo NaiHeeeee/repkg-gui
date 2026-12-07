@@ -241,6 +241,7 @@ test('committed extraction shows recovery warnings and can retry without re-extr
   globalThis.isTauri = true;
   globalThis.document = { documentElement: {}, createElement: () => ({}) };
   globalThis.window = { __TAURI_INTERNALS__: { invoke(command, args) {
+    if (command === 'set_extraction_taskbar_progress' || command.startsWith('plugin:event|')) return null;
     calls.push([command, args]);
     if (command === 'extract_pkg') {
       if (unknownScope) {
@@ -263,19 +264,18 @@ test('committed extraction shows recovery warnings and can retry without re-extr
     const { setLanguage } = await server.ssrLoadModule('/i18n/index.ts');
     const { settings } = await server.ssrLoadModule('/lib/settings.ts');
     const { notification } = await server.ssrLoadModule('/lib/notifications.ts');
-    const { extractWallpaper } = await server.ssrLoadModule('/lib/extraction.ts');
+    const { extractionCard, extractWallpaper, retryExtractionCardRecovery } = await server.ssrLoadModule('/lib/extraction.ts');
     setLanguage('en-US');
     settings['extract-path'] = output;
-    const extract = extractWallpaper({ id: '42', path: 'C:\\workshop\\42' });
-    await new Promise(setImmediate);
-    const shown = notification.value;
-    assert.match(shown.message, /^Extraction completed/);
-    assert.ok(shown.message.includes(backup));
-    assert.ok(shown.message.includes('backup is in use'));
-    assert.equal(shown.duration, 0);
-    shown.action.run();
-    shown.finish();
-    await extract;
+    await extractWallpaper({ id: '42', path: 'C:\\workshop\\42' });
+    const card = extractionCard.value;
+    assert.equal(card.kind, 'done');
+    assert.equal(card.tone, 'warning');
+    assert.match(card.summary, /^Extraction completed/);
+    assert.ok(card.details.includes(backup));
+    assert.ok(card.details.includes('backup is in use'));
+    assert.equal(card.recoveryPath, output);
+    retryExtractionCardRecovery();
     await new Promise(setImmediate);
     assert.equal(notification.value.message, 'Recovery check complete.');
     notification.value.finish();
@@ -283,13 +283,14 @@ test('committed extraction shows recovery warnings and can retry without re-extr
     assert.deepEqual(calls[1][1], { path: output });
 
     unknownScope = true;
-    const blocked = extractWallpaper({ id: '42', path: 'C:\\workshop\\42' });
-    await new Promise(setImmediate);
-    assert.match(notification.value.message, /no files were written/);
-    assert.ok(notification.value.message.includes(log));
-    assert.equal(notification.value.action.labelKey, 'buttons.retry_extract_recovery');
-    notification.value.finish();
-    await blocked;
+    await extractWallpaper({ id: '42', path: 'C:\\workshop\\42' });
+    const blockedCard = extractionCard.value;
+    assert.equal(blockedCard.kind, 'done');
+    assert.equal(blockedCard.tone, 'warning');
+    assert.match(blockedCard.summary, /prevented any files from being written/);
+    assert.match(blockedCard.details, /no files were written/);
+    assert.ok(blockedCard.details.includes(log));
+    assert.equal(blockedCard.recoveryPath, output);
   } finally {
     delete globalThis.window;
     delete globalThis.document;
@@ -308,6 +309,7 @@ test('batch extraction keeps skipped files and shows only the latest returned re
   globalThis.isTauri = true;
   globalThis.document = { documentElement: {}, createElement: () => ({}) };
   globalThis.window = { __TAURI_INTERNALS__: { invoke(command, args) {
+    if (command === 'set_extraction_taskbar_progress' || command.startsWith('plugin:event|')) return null;
     assert.equal(command, 'extract_pkg');
     assert.equal(args.options.output, output);
     extracts++;
@@ -327,23 +329,21 @@ test('batch extraction keeps skipped files and shows only the latest returned re
   try {
     const { setLanguage } = await server.ssrLoadModule('/i18n/index.ts');
     const { settings } = await server.ssrLoadModule('/lib/settings.ts');
-    const { notification } = await server.ssrLoadModule('/lib/notifications.ts');
-    const { extractPackages } = await server.ssrLoadModule('/lib/extraction.ts');
+    const { extractionCard, extractPackages } = await server.ssrLoadModule('/lib/extraction.ts');
     setLanguage('en-US');
     settings['extract-path-manual'] = output;
-    const batch = extractPackages(['first.pkg', 'second.pkg', 'third.pkg']
+    await extractPackages(['first.pkg', 'second.pkg', 'third.pkg']
       .map(name => ({ name, path: name, size: 1 })));
-    await new Promise(setImmediate);
     assert.equal(extracts, 3);
-    const notice = notification.value;
-    assert.ok(notice.message.includes(skipped));
-    assert.ok(notice.message.includes('third package failed'));
-    assert.ok(!notice.message.includes(oldBackup));
-    assert.ok(!notice.message.includes(oldLog));
-    assert.ok(!notice.message.includes('old cleanup warning'));
-    assert.equal(notice.action, undefined);
-    notice.finish();
-    await batch;
+    const card = extractionCard.value;
+    assert.equal(card.kind, 'done');
+    assert.equal(card.tone, 'error');
+    assert.ok(card.details.includes(skipped));
+    assert.ok(card.details.includes('third package failed'));
+    assert.ok(!card.details.includes(oldBackup));
+    assert.ok(!card.details.includes(oldLog));
+    assert.ok(!card.details.includes('old cleanup warning'));
+    assert.equal(card.recoveryPath, undefined);
   } finally {
     delete globalThis.window;
     delete globalThis.document;
@@ -359,26 +359,25 @@ test('batch extraction strips .mpkg extension and deduplicates colliding folder 
   globalThis.isTauri = true;
   globalThis.document = { documentElement: {}, createElement: () => ({}) };
   globalThis.window = { __TAURI_INTERNALS__: { invoke(command, args) {
+    if (command === 'set_extraction_taskbar_progress' || command.startsWith('plugin:event|')) return null;
     assert.equal(command, 'extract_pkg');
     calls.push({ input: args.input, folderName: args.options.folder_name });
     return { output: output + '\\' + args.options.folder_name, publishedFiles: 1, skippedPaths: [], recoveryConflicts: [], cleanupWarnings: [], unreadableLogs: [] };
   } } };
   try {
     const { settings } = await server.ssrLoadModule('/lib/settings.ts');
-    const { notification } = await server.ssrLoadModule('/lib/notifications.ts');
-    const { extractPackages } = await server.ssrLoadModule('/lib/extraction.ts');
+    const { extractionCard, extractPackages } = await server.ssrLoadModule('/lib/extraction.ts');
     settings['extract-path-manual'] = output;
     settings['create-folder-per-wallpaper'] = true;
     settings['overwrite-files'] = true;
-    const batch = extractPackages([
+    await extractPackages([
       { name: 'mobile.mpkg', path: 'D:\\a\\mobile.mpkg', size: 10 },
       { name: 'scene.pkg', path: 'D:\\b\\scene.pkg', size: 20 },
       { name: 'scene.MPKG', path: 'D:\\c\\scene.MPKG', size: 30 },
       { name: 'icon.tex', path: 'D:\\d\\icon.tex', size: 40 },
     ]);
-    await new Promise(setImmediate);
-    notification.value.finish();
-    await batch;
+    assert.equal(extractionCard.value.kind, 'done');
+    assert.equal(extractionCard.value.tone, 'success');
     assert.deepEqual(calls, [
       { input: 'D:\\a\\mobile.mpkg', folderName: 'mobile' },
       { input: 'D:\\b\\scene.pkg', folderName: 'scene' },

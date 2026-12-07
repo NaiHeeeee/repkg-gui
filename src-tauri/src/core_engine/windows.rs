@@ -1,9 +1,12 @@
-use super::ExtractRequest;
+use super::{ExtractProgress, ExtractRequest};
+use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::panic::catch_unwind;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -17,7 +20,17 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 
 const DLL_NAME: &str = "repkg_core.dll";
-type Extract = unsafe extern "C" fn(*const u8, usize, *mut u8, usize) -> u32;
+type ExtractV1 = unsafe extern "C" fn(*const u8, usize, *mut u8, usize) -> u32;
+type ProgressCallback = unsafe extern "C" fn(usize, usize, *const u8, usize, *mut c_void);
+type ExtractV2 = unsafe extern "C" fn(
+    *const u8,
+    usize,
+    *const AtomicBool,
+    Option<ProgressCallback>,
+    *mut c_void,
+    *mut u8,
+    usize,
+) -> u32;
 
 struct Module(HMODULE);
 
@@ -27,7 +40,14 @@ impl Drop for Module {
     }
 }
 
-pub(crate) fn extract_file(request: &ExtractRequest) -> io::Result<()> {
+pub(crate) fn extract_file_with_hooks(
+    request: &ExtractRequest,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(ExtractProgress<'_>),
+) -> io::Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Extraction cancelled"));
+    }
     #[cfg(not(test))]
     let installation = std::env::current_exe()?.canonicalize()?;
     #[cfg(not(test))]
@@ -36,10 +56,40 @@ pub(crate) fn extract_file(request: &ExtractRequest) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("无法获取安装目录"))?;
     #[cfg(test)]
     let installation = test_installation();
-    extract_from(installation, request)
+    extract_from(installation, request, cancel, on_progress)
 }
 
-fn extract_from(installation: &Path, request: &ExtractRequest) -> io::Result<()> {
+unsafe extern "C" fn progress_trampoline(
+    current: usize,
+    total: usize,
+    entry: *const u8,
+    entry_len: usize,
+    user_data: *mut c_void,
+) {
+    let _ = catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if user_data.is_null() {
+            return;
+        }
+        let callback = unsafe { &mut *(user_data as *mut &mut dyn FnMut(ExtractProgress<'_>)) };
+        let entry_path = if entry.is_null() || entry_len == 0 {
+            std::borrow::Cow::Borrowed("")
+        } else {
+            String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(entry, entry_len) })
+        };
+        callback(ExtractProgress {
+            current,
+            total,
+            entry_path: &entry_path,
+        });
+    }));
+}
+
+fn extract_from(
+    installation: &Path,
+    request: &ExtractRequest,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(ExtractProgress<'_>),
+) -> io::Result<()> {
     let library = installation.join("lib");
     let path = library.join(DLL_NAME);
     // Open the paths themselves and deny replacement until the system loader has
@@ -48,22 +98,44 @@ fn extract_from(installation: &Path, request: &ExtractRequest) -> io::Result<()>
     let _file = pin_unredirected(&path, false).map_err(core_load_error)?;
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let module = load_without_dialogs(&wide).map_err(core_load_error)?;
-    let symbol = unsafe { GetProcAddress(module.0, c"repkg_extract_v1".as_ptr().cast()) }
-        .ok_or_else(|| core_load_error(io::Error::other("解包引擎接口版本不兼容")))?;
-    // The versioned symbol has the signature shared with repkg-core.
-    let extract: Extract = unsafe { std::mem::transmute(symbol) };
     let json = serde_json::to_vec(request).map_err(io::Error::other)?;
     let mut message = [0u8; 4096];
-    let status = unsafe {
-        extract(
-            json.as_ptr(),
-            json.len(),
-            message.as_mut_ptr(),
-            message.len(),
-        )
+    let status = if let Some(symbol) =
+        unsafe { GetProcAddress(module.0, c"repkg_extract_v2".as_ptr().cast()) }
+    {
+        let extract: ExtractV2 = unsafe { std::mem::transmute(symbol) };
+        let cancel_ptr = cancel.map_or(std::ptr::null(), |flag| flag as *const AtomicBool);
+        let mut cb_ref: &mut dyn FnMut(ExtractProgress<'_>) = on_progress;
+        unsafe {
+            extract(
+                json.as_ptr(),
+                json.len(),
+                cancel_ptr,
+                Some(progress_trampoline),
+                (&mut cb_ref as *mut &mut dyn FnMut(ExtractProgress<'_>)).cast(),
+                message.as_mut_ptr(),
+                message.len(),
+            )
+        }
+    } else {
+        let symbol = unsafe { GetProcAddress(module.0, c"repkg_extract_v1".as_ptr().cast()) }
+            .ok_or_else(|| core_load_error(io::Error::other("解包引擎接口版本不兼容")))?;
+        // The versioned symbol has the signature shared with repkg-core.
+        let extract: ExtractV1 = unsafe { std::mem::transmute(symbol) };
+        unsafe {
+            extract(
+                json.as_ptr(),
+                json.len(),
+                message.as_mut_ptr(),
+                message.len(),
+            )
+        }
     };
     if status == 0 {
         return Ok(());
+    }
+    if status == 3 {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Extraction cancelled"));
     }
     let end = message
         .iter()
@@ -165,13 +237,13 @@ mod tests {
             write_tex_json: false,
             overwrite: false,
         };
-        let missing = extract_from(temporary.path(), &request)
+        let missing = extract_from(temporary.path(), &request, None, &mut |_| {})
             .unwrap_err()
             .to_string();
         assert!(missing.contains("缺少解包引擎 lib/repkg_core.dll"));
         assert!(missing.contains("请重新安装"));
         std::fs::write(library.join(DLL_NAME), b"not a DLL").unwrap();
-        let corrupt = extract_from(temporary.path(), &request)
+        let corrupt = extract_from(temporary.path(), &request, None, &mut |_| {})
             .unwrap_err()
             .to_string();
         assert!(corrupt.contains("文件可能损坏"));

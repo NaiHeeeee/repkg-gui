@@ -15,7 +15,13 @@
     "drag_drop": "将 .pkg、.mpkg、.tex 文件或文件夹拖到这里，或点击选择",
     "load_failed": "加载失败",
     "no_wallpapers": "未找到壁纸",
-    "ensure_path": "请确保 Steam 创意工坊路径存在且包含壁纸文件。"
+    "ensure_path": "请确保 Steam 创意工坊路径存在且包含壁纸文件。",
+    "progress_label": "提取进度",
+    "progress_batch": "正在提取 ({current}/{total})",
+    "progress_entry": "{current}/{total} · {entry}",
+    "progress_preparing": "正在准备提取…",
+    "progress_publishing": "正在写入输出目录…",
+    "cancelling": "正在取消…"
   },
   "wallpapers": {
     "first": "首页",
@@ -143,6 +149,8 @@
     "no_wallpaper_selected": "未选择壁纸。",
     "empty_path": "壁纸路径或输出路径为空。",
     "extract_complete": "提取完成：成功 {success} 个，失败 {error} 个。",
+    "extract_cancelled": "已取消提取。",
+    "extract_cancelled_partial": "已取消提取（已完成 {success} 个）。",
     "import_success": "导入成功",
     "reset_settings_title": "恢复默认设置？",
     "reset_settings_confirm": "主题、语言、背景、提取选项和创意工坊路径将恢复默认值。壁纸和已提取的文件会保留。",

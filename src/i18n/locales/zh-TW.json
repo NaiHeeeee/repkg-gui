@@ -15,7 +15,13 @@
     "drag_drop": "將 .pkg、.mpkg、.tex 檔案或資料夾拖曳到這裡，或點擊選擇",
     "load_failed": "載入失敗",
     "no_wallpapers": "找不到桌布",
-    "ensure_path": "請確認 Steam 工作坊路徑存在且包含桌布檔案。"
+    "ensure_path": "請確認 Steam 工作坊路徑存在且包含桌布檔案。",
+    "progress_label": "提取進度",
+    "progress_batch": "正在提取 ({current}/{total})",
+    "progress_entry": "{current}/{total} · {entry}",
+    "progress_preparing": "正在準備提取…",
+    "progress_publishing": "正在寫入輸出目錄…",
+    "cancelling": "正在取消…"
   },
   "wallpapers": {
     "first": "首頁",
@@ -143,6 +149,8 @@
     "no_wallpaper_selected": "尚未選擇桌布。",
     "empty_path": "桌布路徑或輸出路徑為空。",
     "extract_complete": "提取完成：成功 {success} 個，失敗 {error} 個。",
+    "extract_cancelled": "已取消提取。",
+    "extract_cancelled_partial": "已取消提取（已完成 {success} 個）。",
     "import_success": "匯入成功",
     "reset_settings_title": "恢復預設設定？",
     "reset_settings_confirm": "主題、語言、背景、提取選項與工作坊路徑將恢復預設值。桌布與已提取的檔案會保留。",

@@ -2,10 +2,123 @@ use crate::core_engine::{self, path_safety, ExtractRequest, FilterMode, MAX_PACK
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::Emitter;
+
+pub const EXTRACT_PROGRESS_EVENT: &str = "extract-progress";
+pub const EXTRACT_CANCELLED_ERROR: &str = "extract_cancelled";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractProgressEvent {
+    pub job_id: String,
+    pub current: usize,
+    pub total: usize,
+    pub entry_path: String,
+    pub stage: &'static str,
+}
+
+#[derive(Default)]
+struct ExtractionCancellationState {
+    active: HashMap<String, Arc<AtomicBool>>,
+    early: VecDeque<String>,
+}
+
+fn cancellation_state() -> &'static Mutex<ExtractionCancellationState> {
+    static STATE: OnceLock<Mutex<ExtractionCancellationState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(ExtractionCancellationState::default()))
+}
+
+struct ExtractionJobGuard {
+    job_id: Option<String>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl ExtractionJobGuard {
+    fn register(job_id: Option<String>) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let valid_id = job_id.filter(|id| !id.trim().is_empty() && id.len() <= 64);
+        if let Some(ref id) = valid_id {
+            if let Ok(mut state) = cancellation_state().lock() {
+                if let Some(pos) = state.early.iter().position(|queued| queued == id) {
+                    state.early.remove(pos);
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                state.active.insert(id.clone(), Arc::clone(&cancel));
+            }
+        }
+        Self {
+            job_id: valid_id,
+            cancel,
+        }
+    }
+}
+
+impl Drop for ExtractionJobGuard {
+    fn drop(&mut self) {
+        if let Some(id) = self.job_id.take() {
+            if let Ok(mut state) = cancellation_state().lock() {
+                state.active.remove(&id);
+            }
+        }
+    }
+}
+
+fn request_job_cancellation(job_id: &str) {
+    if job_id.trim().is_empty() || job_id.len() > 64 {
+        return;
+    }
+    if let Ok(mut state) = cancellation_state().lock() {
+        if let Some(flag) = state.active.get(job_id) {
+            flag.store(true, Ordering::Relaxed);
+            return;
+        }
+        if !state.early.iter().any(|queued| queued == job_id) {
+            if state.early.len() == 64 {
+                state.early.pop_front();
+            }
+            state.early.push_back(job_id.to_owned());
+        }
+    }
+}
+
+#[tauri::command]
+pub fn cancel_extraction(job_id: String) {
+    request_job_cancellation(&job_id);
+}
+
+#[tauri::command]
+pub fn set_extraction_taskbar_progress(
+    window: tauri::WebviewWindow,
+    status: String,
+    progress: Option<u64>,
+) -> Result<(), String> {
+    let bar_status = match status.as_str() {
+        "indeterminate" => ProgressBarStatus::Indeterminate,
+        "normal" => ProgressBarStatus::Normal,
+        "error" => ProgressBarStatus::Error,
+        "paused" => ProgressBarStatus::Paused,
+        _ => ProgressBarStatus::None,
+    };
+    let value = match bar_status {
+        ProgressBarStatus::Normal | ProgressBarStatus::Error | ProgressBarStatus::Paused => {
+            progress.map(|p| p.min(100))
+        }
+        _ => None,
+    };
+    let _ = window.set_progress_bar(ProgressBarState {
+        status: Some(bar_status),
+        progress: value,
+    });
+    Ok(())
+}
 
 #[derive(Deserialize)]
 pub struct ExtractOptions {
@@ -32,14 +145,51 @@ pub struct ExtractOptions {
 
 #[tauri::command]
 pub async fn extract_pkg(
+    app: tauri::AppHandle,
     tasks: tauri::State<'_, crate::ActiveTasks>,
     input: String,
     options: ExtractOptions,
+    job_id: Option<String>,
 ) -> Result<ExtractionResult, String> {
     let guard = tasks.start()?;
+    let job_guard = ExtractionJobGuard::register(job_id);
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        extract_package(&input, &options, &recovery_store()?)
+        let job_id = job_guard.job_id.clone();
+        let cancel = Arc::clone(&job_guard.cancel);
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+        let mut last_stage = "";
+        let result = extract_package_with_hooks(
+            &input,
+            &options,
+            &recovery_store()?,
+            Some(&cancel),
+            &mut |progress| {
+                let Some(ref id) = job_id else {
+                    return;
+                };
+                let is_boundary = progress.current <= 1
+                    || (progress.total > 0 && progress.current >= progress.total)
+                    || progress.stage != last_stage;
+                if !is_boundary && last_emit.elapsed() < Duration::from_millis(80) {
+                    return;
+                }
+                last_emit = Instant::now();
+                last_stage = progress.stage;
+                let _ = app.emit(
+                    EXTRACT_PROGRESS_EVENT,
+                    ExtractProgressEvent {
+                        job_id: id.clone(),
+                        current: progress.current,
+                        total: progress.total,
+                        entry_path: progress.entry_path.to_owned(),
+                        stage: progress.stage,
+                    },
+                );
+            },
+        );
+        drop(job_guard);
+        result
     })
     .await
     .map_err(|error| error.to_string())?
@@ -904,11 +1054,37 @@ fn copy_project_files(
     Ok(files)
 }
 
+struct StageProgress<'a> {
+    current: usize,
+    total: usize,
+    entry_path: &'a str,
+    stage: &'static str,
+}
+
+#[cfg(test)]
 fn extract_package(
     input: &str,
     options: &ExtractOptions,
     store: &Path,
 ) -> Result<ExtractionResult, String> {
+    extract_package_with_hooks(input, options, store, None, &mut |_| {})
+}
+
+fn check_extract_cancelled(cancel: Option<&AtomicBool>) -> Result<(), String> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(EXTRACT_CANCELLED_ERROR.into());
+    }
+    Ok(())
+}
+
+fn extract_package_with_hooks(
+    input: &str,
+    options: &ExtractOptions,
+    store: &Path,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(StageProgress<'_>),
+) -> Result<ExtractionResult, String> {
+    check_extract_cancelled(cancel)?;
     let input_path = Path::new(input);
     if !input_path.is_file() {
         return Err(format!("无法读取待提取文件: {input}"));
@@ -934,15 +1110,45 @@ fn extract_package(
         .tempdir_in(&output)
         .map_err(|error| output_error(&output, error))?;
 
-    core_engine::extract_file(&ExtractRequest {
-        input: input_path.to_owned(),
-        output: staging.path().to_owned(),
-        filter: filter_mode(options)?,
-        no_tex_convert: options.no_tex_convert,
-        keep_raw_tex: options.keep_raw_tex,
-        write_tex_json: options.write_tex_json,
-        overwrite: options.overwrite,
-    }).map_err(|error| format!("提取失败: {error}"))?;
+    let mut last_total = 0usize;
+    let mut last_current = 0usize;
+    core_engine::extract_file_with_hooks(
+        &ExtractRequest {
+            input: input_path.to_owned(),
+            output: staging.path().to_owned(),
+            filter: filter_mode(options)?,
+            no_tex_convert: options.no_tex_convert,
+            keep_raw_tex: options.keep_raw_tex,
+            write_tex_json: options.write_tex_json,
+            overwrite: options.overwrite,
+        },
+        cancel,
+        &mut |progress| {
+            last_current = progress.current;
+            last_total = progress.total;
+            on_progress(StageProgress {
+                current: progress.current,
+                total: progress.total,
+                entry_path: progress.entry_path,
+                stage: "extracting",
+            });
+        },
+    )
+    .map_err(|error| {
+        if error.kind() == io::ErrorKind::Interrupted {
+            EXTRACT_CANCELLED_ERROR.to_owned()
+        } else {
+            format!("提取失败: {error}")
+        }
+    })?;
+
+    check_extract_cancelled(cancel)?;
+    on_progress(StageProgress {
+        current: last_total.max(last_current),
+        total: last_total,
+        entry_path: "",
+        stage: "publishing",
+    });
 
     let source = input_path.parent().unwrap_or_else(|| Path::new("."));
     let is_mpkg = input_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mpkg"));
@@ -998,6 +1204,7 @@ fn extract_package(
         Vec::new()
     };
 
+    check_extract_cancelled(cancel)?;
     let _publish_lock = OutputPublishLock::acquire(store)?;
     let mut recovery = recover_pending_publications(&output, store)?;
     if recovery.unreadable.iter().any(|issue| issue.blocked_paths.is_none()) {
@@ -2351,5 +2558,90 @@ mod tests {
         assert_eq!(entries[0].size, 3);
         assert_eq!(entries[1].size, 4);
         assert_eq!(entries[2].size, 9);
+    }
+
+    #[test]
+    fn early_cancellation_sets_job_flag_and_leaves_output_clean() {
+        let id = "job-early-cancel-test-001";
+        request_job_cancellation(id);
+        let guard = ExtractionJobGuard::register(Some(id.to_owned()));
+        assert!(guard.cancel.load(Ordering::Relaxed));
+
+        let temp = tempfile::tempdir().unwrap();
+        let tex = temp.path().join("scene.tex");
+        fs::write(&tex, b"dummy").unwrap();
+        let output = temp.path().join("out");
+        let store = temp.path().join("store");
+        fs::create_dir_all(&store).unwrap();
+        let opts = ExtractOptions {
+            output: output.to_string_lossy().into_owned(),
+            folder_name: None,
+            only_images: false,
+            filter_mode: None,
+            filter_exts: None,
+            keep_raw_tex: true,
+            write_tex_json: false,
+            copy_project: false,
+            use_project_name: false,
+            single_dir: false,
+            no_tex_convert: true,
+            overwrite: true,
+        };
+        let err = match extract_package_with_hooks(
+            tex.to_str().unwrap(),
+            &opts,
+            &store,
+            Some(&guard.cancel),
+            &mut |_| {},
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("expected cancelled error"),
+        };
+        assert_eq!(err, EXTRACT_CANCELLED_ERROR);
+        assert!(!output.exists());
+    }
+
+    #[test]
+    fn extract_package_emits_extracting_and_publishing_stages() {
+        use repkg_core::package::{write_package, Package, PackageEntry};
+
+        let temp = tempfile::tempdir().unwrap();
+        let pkg = temp.path().join("scene.pkg");
+        let mut package = Package {
+            magic: "PKGV0001".to_owned(),
+            data_start: 0,
+            entries: vec![PackageEntry::new("notes/hero.txt".into(), b"hello".to_vec())],
+        };
+        write_package(&mut fs::File::create(&pkg).unwrap(), &mut package).unwrap();
+        let output = temp.path().join("out");
+        let store = temp.path().join("store");
+        fs::create_dir_all(&store).unwrap();
+        let opts = ExtractOptions {
+            output: output.to_string_lossy().into_owned(),
+            folder_name: None,
+            only_images: false,
+            filter_mode: None,
+            filter_exts: None,
+            keep_raw_tex: true,
+            write_tex_json: false,
+            copy_project: false,
+            use_project_name: false,
+            single_dir: false,
+            no_tex_convert: true,
+            overwrite: true,
+        };
+        let mut stages: Vec<(usize, usize, String, &'static str)> = Vec::new();
+        let res = extract_package_with_hooks(
+            pkg.to_str().unwrap(),
+            &opts,
+            &store,
+            None,
+            &mut |p| stages.push((p.current, p.total, p.entry_path.to_owned(), p.stage)),
+        )
+        .unwrap();
+        assert_eq!(res.published_files, 1);
+        assert_eq!(stages.len(), 2);
+        assert_eq!(stages[0], (1, 1, "notes/hero.txt".to_owned(), "extracting"));
+        assert_eq!(stages[1], (1, 1, String::new(), "publishing"));
     }
 }

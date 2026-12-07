@@ -1,7 +1,10 @@
-import { ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
+import { listen } from '@tauri-apps/api/event';
 import { t } from '../i18n';
 import { call, isDesktop } from './desktop';
-import type { ExtractionRecovery, ExtractionResult } from './desktop';
+import type { ExtractProgressEvent, ExtractionRecovery, ExtractionResult } from './desktop';
+import { computeOverallExtractionPercent, isExtractionCancelledError } from './extraction-progress';
+import type { ExtractionCardState } from './extraction-progress';
 import { notify } from './notifications';
 import { defaultExtractPath, saveSetting, settings } from './settings';
 import type { Wallpaper } from './workshop';
@@ -16,9 +19,71 @@ export interface PackageFile {
 type ExtractPathKey = 'extract-path' | 'extract-path-manual';
 export const extracting = ref(false);
 export const manualExtracting = ref(false);
+export const extractionBusy = computed(() => extracting.value || manualExtracting.value);
 export const importing = ref(false);
+export const extractionCard = shallowRef<ExtractionCardState>(null);
 type ConflictChoice = 'copy' | 'replace' | 'cancel';
 export const importConflict = shallowRef<{ path: string; canReplace: boolean; choose: (choice: ConflictChoice) => void }>();
+
+let activeJobId: string | null = null;
+let batchCancelled = false;
+let lastTaskbarKey = '';
+
+function syncTaskbar(status: 'none' | 'indeterminate' | 'normal' | 'error', progress?: number) {
+  if (!isDesktop()) return;
+  const rounded = progress === undefined ? undefined : Math.min(100, Math.max(0, Math.round(progress)));
+  const key = `${status}:${rounded ?? ''}`;
+  if (key === lastTaskbarKey) return;
+  lastTaskbarKey = key;
+  void call('set_extraction_taskbar_progress', { status, progress: rounded }).catch(() => undefined);
+}
+
+export function dismissExtractionCard() {
+  if (extractionCard.value?.kind === 'done') {
+    extractionCard.value = null;
+  }
+}
+
+export function cancelExtraction() {
+  const current = extractionCard.value;
+  if (current?.kind !== 'running' || current.cancelling) return;
+  batchCancelled = true;
+  const jobId = activeJobId ?? current.jobId;
+  extractionCard.value = { ...current, cancelling: true };
+  if (isDesktop() && jobId) {
+    void call('cancel_extraction', { jobId }).catch(() => undefined);
+  }
+}
+
+export function openExtractionDetails() {
+  const current = extractionCard.value;
+  if (current?.kind !== 'done') return;
+  const body = current.details ? `${current.summary}\n\n${current.details}` : current.summary;
+  void result(body, [], current.recoveryPath);
+}
+
+export function retryExtractionCardRecovery() {
+  const current = extractionCard.value;
+  if (current?.kind !== 'done' || !current.recoveryPath) return;
+  void retryRecovery(current.recoveryPath);
+}
+
+function nextJobId() {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `extract-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+async function listenExtractProgress(onProgress: (event: ExtractProgressEvent) => void): Promise<() => void> {
+  if (!isDesktop()) return () => undefined;
+  try {
+    return await listen<ExtractProgressEvent>('extract-progress', event => {
+      onProgress(event.payload);
+    });
+  } catch {
+    return () => undefined;
+  }
+}
 const result = (message: string, warnings: readonly string[] = [], recoveryPath?: string) => notify(
   [message, ...warnings].join('\n\n'),
   {
@@ -124,39 +189,118 @@ async function openAfterExtraction(path: string | undefined) {
 }
 
 export async function extractWallpaper(wallpaper: Wallpaper) {
-  if (extracting.value) return;
+  if (extractionBusy.value) return;
   if (!isDesktop()) return notify(t('messages.desktop_only'));
   if (!wallpaper.path) return notify(t('messages.no_wallpaper_selected'));
   const path = settings['extract-path'].trim();
   if (!path) return notify(t('messages.set_extract_path_first'));
   extracting.value = true;
+  batchCancelled = false;
+  const jobId = nextJobId();
+  activeJobId = jobId;
+  const fileName = wallpaper.name || wallpaper.id || 'scene.pkg';
+  extractionCard.value = {
+    kind: 'running',
+    jobId,
+    fileIndex: 1,
+    totalFiles: 1,
+    fileName,
+    currentEntry: 0,
+    totalEntries: 0,
+    entryPath: '',
+    stage: 'extracting',
+    percent: null,
+    cancelling: false,
+  };
+  syncTaskbar('indeterminate');
+  const unlisten = await listenExtractProgress(event => {
+    if (event.jobId !== jobId) return;
+    const current = extractionCard.value;
+    if (current?.kind !== 'running' || current.jobId !== jobId) return;
+    const percent = computeOverallExtractionPercent(1, 1, event.current, event.total);
+    extractionCard.value = {
+      ...current,
+      currentEntry: event.current,
+      totalEntries: event.total,
+      entryPath: event.entryPath,
+      stage: event.stage,
+      percent,
+    };
+    if (percent !== null) syncTaskbar('normal', percent);
+  });
   try {
     const extraction = await call('extract_pkg', {
       input: joinPath(wallpaper.path, 'scene.pkg'),
       options: {
         ...extractOptions(), output: normalizePath(path),
         folder_name: settings['create-folder-per-wallpaper'] ? wallpaper.id : null
-      }
+      },
+      jobId,
     });
     const blocked = blockedByRecovery(extraction);
+    const warnings = extractionWarnings(extraction, extraction.skippedPaths);
     const retryPath = needsRecovery(extraction) ? path : undefined;
-    await result(t(blocked ? 'messages.recovery_no_output' : 'messages.extract_success'), extractionWarnings(extraction, extraction.skippedPaths), retryPath);
+    const summary = t(blocked ? 'messages.recovery_no_output' : 'messages.extract_success');
+    extractionCard.value = {
+      kind: 'done',
+      tone: blocked || warnings.length || retryPath ? 'warning' : 'success',
+      summary,
+      details: warnings.join('\n\n'),
+      outputPath: blocked ? undefined : extraction.output,
+      recoveryPath: retryPath,
+    };
     if (!blocked) await openAfterExtraction(extraction.output);
   } catch (error) {
-    await result(t('messages.extract_failed', { error: String(error) }));
+    if (batchCancelled || isExtractionCancelledError(error)) {
+      extractionCard.value = {
+        kind: 'done',
+        tone: 'cancelled',
+        summary: t('messages.extract_cancelled'),
+        details: '',
+      };
+    } else {
+      extractionCard.value = {
+        kind: 'done',
+        tone: 'error',
+        summary: t('messages.extract_failed', { error: String(error) }),
+        details: String(error),
+      };
+    }
   } finally {
+    unlisten();
+    activeJobId = null;
+    batchCancelled = false;
+    syncTaskbar('none');
     extracting.value = false;
   }
 }
 
 export async function extractPackages(files: readonly PackageFile[]) {
-  if (manualExtracting.value) return;
+  if (extractionBusy.value) return;
   if (!files.length) return notify(t('messages.select_pkg_files'));
   const path = settings['extract-path-manual'].trim();
   if (!path) return notify(t('messages.set_extract_path_first'));
   if (!isDesktop()) return notify(t('messages.desktop_only'));
 
   manualExtracting.value = true;
+  batchCancelled = false;
+  let currentFileIndex = 1;
+  syncTaskbar('indeterminate');
+  const unlisten = await listenExtractProgress(event => {
+    if (!activeJobId || event.jobId !== activeJobId) return;
+    const current = extractionCard.value;
+    if (current?.kind !== 'running' || current.jobId !== activeJobId) return;
+    const percent = computeOverallExtractionPercent(currentFileIndex, files.length, event.current, event.total);
+    extractionCard.value = {
+      ...current,
+      currentEntry: event.current,
+      totalEntries: event.total,
+      entryPath: event.entryPath,
+      stage: event.stage,
+      percent,
+    };
+    if (percent !== null) syncTaskbar('normal', percent);
+  });
   try {
     const options = extractOptions();
     const separate = settings['create-folder-per-wallpaper'];
@@ -168,7 +312,28 @@ export async function extractPackages(files: readonly PackageFile[]) {
     let blocked = 0;
     let firstError: string | undefined;
 
-    for (const file of files) {
+    for (let index = 0; index < files.length; index++) {
+      if (batchCancelled) break;
+      const file = files[index];
+      currentFileIndex = index + 1;
+      const jobId = nextJobId();
+      activeJobId = jobId;
+      const initialPercent = computeOverallExtractionPercent(currentFileIndex, files.length, 0, 0);
+      extractionCard.value = {
+        kind: 'running',
+        jobId,
+        fileIndex: currentFileIndex,
+        totalFiles: files.length,
+        fileName: file.name,
+        currentEntry: 0,
+        totalEntries: 0,
+        entryPath: '',
+        stage: 'extracting',
+        percent: initialPercent,
+        cancelling: batchCancelled,
+      };
+      if (initialPercent !== null) syncTaskbar('normal', initialPercent);
+
       let folderName = null;
       if (separate) {
         const stem = file.name.replace(/\.(pkg|mpkg|tex)$/i, '') || file.name;
@@ -180,10 +345,12 @@ export async function extractPackages(files: readonly PackageFile[]) {
       }
       try {
         const extraction = await call('extract_pkg', {
-          input: file.path, options: { ...options, output: normalizePath(path), folder_name: folderName }
+          input: file.path,
+          options: { ...options, output: normalizePath(path), folder_name: folderName },
+          jobId,
         });
         latestRecovery = extraction;
-        extraction.skippedPaths.forEach(path => skippedPaths.add(path));
+        extraction.skippedPaths.forEach(skipped => skippedPaths.add(skipped));
         if (blockedByRecovery(extraction)) {
           blocked++;
         } else {
@@ -191,17 +358,51 @@ export async function extractPackages(files: readonly PackageFile[]) {
           success++;
         }
       } catch (error) {
+        if (batchCancelled || isExtractionCancelledError(error)) {
+          batchCancelled = true;
+          break;
+        }
         firstError ??= String(error);
       }
     }
 
-    const summary = [t('messages.extract_complete', { success, error: files.length - success - blocked })];
-    if (blocked) summary.push(t('messages.recovery_blocked_packages', { count: blocked }));
-    if (firstError) summary.push(t('messages.extract_failed', { error: firstError }));
+    const warnings = extractionWarnings(latestRecovery, skippedPaths);
     const retryPath = latestRecovery && needsRecovery(latestRecovery) ? path : undefined;
-    await result(summary.join('\n'), extractionWarnings(latestRecovery, skippedPaths), retryPath);
-    await openAfterExtraction(outputs.size > 1 ? path : outputs.values().next().value);
+    const outputTarget = outputs.size > 1 ? path : outputs.values().next().value;
+    if (batchCancelled) {
+      const summary = success > 0
+        ? t('messages.extract_cancelled_partial', { success })
+        : t('messages.extract_cancelled');
+      extractionCard.value = {
+        kind: 'done',
+        tone: warnings.length || retryPath ? 'warning' : 'cancelled',
+        summary,
+        details: warnings.join('\n\n'),
+        outputPath: outputTarget,
+        recoveryPath: retryPath,
+      };
+    } else {
+      const failed = files.length - success - blocked;
+      const summaryLines = [t('messages.extract_complete', { success, error: failed })];
+      if (blocked) summaryLines.push(t('messages.recovery_blocked_packages', { count: blocked }));
+      const detailParts = [...warnings];
+      if (firstError) detailParts.unshift(t('messages.extract_failed', { error: firstError }));
+      const tone = failed > 0 ? 'error' : (blocked || warnings.length || retryPath ? 'warning' : 'success');
+      extractionCard.value = {
+        kind: 'done',
+        tone,
+        summary: summaryLines.join(' '),
+        details: detailParts.join('\n\n'),
+        outputPath: outputTarget,
+        recoveryPath: retryPath,
+      };
+      await openAfterExtraction(outputTarget);
+    }
   } finally {
+    unlisten();
+    activeJobId = null;
+    batchCancelled = false;
+    syncTaskbar('none');
     manualExtracting.value = false;
   }
 }

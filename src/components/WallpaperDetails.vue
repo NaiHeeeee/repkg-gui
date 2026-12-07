@@ -55,7 +55,7 @@
           <button id="open-folder-btn" @click="openFolder(selected?.path)"
               class="w-full py-3 bg-[var(--bg-secondary)] text-[var(--text-primary)] rounded-lg font-semibold hover:bg-[var(--bg-tertiary)] transition-colors"
               >{{ t('buttons.open_wallpaper_folder') }}</button>
-          <button id="extract-btn" :disabled="extracting" @click="selected && extractWallpaper(selected)" class="w-full py-3 rounded-lg btn-blue"
+          <button id="extract-btn" :disabled="extractionBusy" @click="selected && extractWallpaper(selected)" class="w-full py-3 rounded-lg btn-blue"
               >{{ t(extracting ? 'messages.extracting' : 'buttons.extract_start') }}</button>
           <button id="open-extract-folder-btn" @click="openExtractPath(settings['extract-path'])" class="w-full py-3 rounded-lg btn-green"
               >{{ t('buttons.open_extract_folder') }}</button>
@@ -70,7 +70,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import { drawerOpen, detailsAnchor, closeDetails, selected } from '../lib/details';
-import { chooseExtractPath, restoreExtractPaths, extractWallpaper, extracting, importWallpaper, importing, openExtractPath, openFolder } from '../lib/extraction';
+import { chooseExtractPath, restoreExtractPaths, extractWallpaper, extracting, extractionBusy, importWallpaper, importing, openExtractPath, openFolder } from '../lib/extraction';
 import { saveSetting, settings } from '../lib/settings';
 import { loadWallpaperPreview } from '../lib/workshop';
 

@@ -15,7 +15,13 @@
     "drag_drop": "Drop .pkg, .mpkg, .tex files or folders here, or click to select",
     "load_failed": "Failed to load",
     "no_wallpapers": "No wallpapers found",
-    "ensure_path": "Make sure the Steam Workshop folder exists and contains wallpapers."
+    "ensure_path": "Make sure the Steam Workshop folder exists and contains wallpapers.",
+    "progress_label": "Extraction progress",
+    "progress_batch": "Extracting ({current}/{total})",
+    "progress_entry": "{current}/{total} · {entry}",
+    "progress_preparing": "Preparing extraction…",
+    "progress_publishing": "Writing extracted files…",
+    "cancelling": "Cancelling…"
   },
   "wallpapers": {
     "first": "First page",
@@ -143,6 +149,8 @@
     "no_wallpaper_selected": "No wallpaper selected.",
     "empty_path": "Wallpaper path or output path is empty.",
     "extract_complete": "Extraction completed. Succeeded: {success}, Failed: {error}.",
+    "extract_cancelled": "Extraction cancelled.",
+    "extract_cancelled_partial": "Extraction cancelled ({success} completed).",
     "import_success": "Import completed",
     "reset_settings_title": "Restore default settings?",
     "reset_settings_confirm": "This will reset your theme, language, background, extraction preferences, and Workshop paths. Your wallpapers and extracted files will be kept.",

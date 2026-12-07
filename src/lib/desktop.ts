@@ -80,6 +80,14 @@ export interface UpdateDownloadProgress {
   stage: 'downloading' | 'verifying';
 }
 
+export interface ExtractProgressEvent {
+  jobId: string;
+  current: number;
+  total: number;
+  entryPath: string;
+  stage: 'extracting' | 'publishing';
+}
+
 interface CommandResults {
   read_settings_file: { status: 'missing' } | { status: 'ready'; value: Record<string, unknown> }
     | { status: 'invalid'; revision: string } | { status: 'migration_blocked'; path: string; message: string };
@@ -95,6 +103,8 @@ interface CommandResults {
   open_folder: void;
   open_shell: void;
   extract_pkg: ExtractionResult;
+  cancel_extraction: void;
+  set_extraction_taskbar_progress: void;
   retry_extract_recovery: ExtractionRecovery;
   find_wallpaper_engine_steamapps: string | null;
   import_to_wallpaper_editor: string;
@@ -122,4 +132,3 @@ export function selectFiles(extensions: string[], multiple = false) {
     options: { multiple, filters: [{ name: extensions.join(', '), extensions }] }
   });
 }
-

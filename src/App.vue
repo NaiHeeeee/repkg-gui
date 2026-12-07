@@ -44,16 +44,19 @@
         </main>
         <WallpaperDetails />
     </div>
-    <aside v-if="availableVersion && !updateDismissed" id="update-banner" role="status"
-        class="fixed bottom-4 right-4 z-40 settings-glass rounded-xl shadow-lg px-4 py-2.5 flex items-center gap-3 text-sm">
-        <span class="w-2 h-2 rounded-full bg-[var(--accent-color)] shrink-0" aria-hidden="true"></span>
-        <span>{{ t('about.update_available', { latest: availableVersion }) }}</span>
-        <button type="button" @click="openUpdateDialog"
-            class="font-medium text-[var(--accent-fg)] hover:underline whitespace-nowrap"
-            >{{ t('update.details') }}</button>
-        <button type="button" @click="dismissUpdate" :aria-label="t('window.close')" :title="t('window.close')"
-            class="w-6 h-6 -mr-1 flex items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] transition-colors">×</button>
-    </aside>
+    <div class="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2.5 pointer-events-none">
+        <ExtractionProgressCard />
+        <aside v-if="availableVersion && !updateDismissed" id="update-banner" role="status"
+            class="pointer-events-auto settings-glass rounded-xl shadow-lg px-4 py-2.5 flex items-center gap-3 text-sm">
+            <span class="w-2 h-2 rounded-full bg-[var(--accent-color)] shrink-0" aria-hidden="true"></span>
+            <span>{{ t('about.update_available', { latest: availableVersion }) }}</span>
+            <button type="button" @click="openUpdateDialog"
+                class="font-medium text-[var(--accent-fg)] hover:underline whitespace-nowrap"
+                >{{ t('update.details') }}</button>
+            <button type="button" @click="dismissUpdate" :aria-label="t('window.close')" :title="t('window.close')"
+                class="w-6 h-6 -mr-1 flex items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] transition-colors">×</button>
+        </aside>
+    </div>
     <UpdateDialog />
     <dialog id="import-conflict" ref="conflictDialog" class="rounded-xl p-5 shadow-2xl"
         aria-labelledby="import-conflict-message" @close="finishConflict">
@@ -113,6 +116,7 @@ import SettingsPage from './components/SettingsPage.vue';
 import WallpaperLibrary from './components/WallpaperLibrary.vue';
 import WallpaperDetails from './components/WallpaperDetails.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
+import ExtractionProgressCard from './components/ExtractionProgressCard.vue';
 
 type Page = 'home' | 'manual' | 'settings';
 const page = ref<Page>('home');
