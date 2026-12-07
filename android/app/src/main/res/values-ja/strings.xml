@@ -104,12 +104,15 @@
     <string name="extract_no_app_for_folder">利用できるファイル管理アプリがありません</string>
 
     <!-- Notification -->
-    <string name="notif_channel_name">壁紙抽出の進行状況</string>
-    <string name="notif_channel_desc">バックグラウンド抽出の進捗を表示します</string>
     <string name="notif_title_running">壁紙を抽出中</string>
     <string name="notif_title_done">抽出完了</string>
-    <string name="notif_title_cancelled">抽出をキャンセルしました</string>
     <string name="notif_action_cancel">キャンセル</string>
+    <string name="notif_channel_live_name">壁紙抽出のライブ更新</string>
+    <string name="notif_channel_live_desc">壁紙抽出の進捗と結果を表示します</string>
+    <string name="notif_chip_extracting">抽出中</string>
+    <string name="notif_chip_done">完了</string>
+    <string name="notif_chip_errors">エラー有</string>
+    <string name="notif_action_dismiss">閉じる</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">設定</string>
@@ -119,12 +122,14 @@
     <string name="settings_theme_light">ライト</string>
     <string name="settings_theme_dark">ダーク</string>
     <string name="settings_accent_color">アクセントカラー</string>
-    <string name="settings_accent_default_terracotta">テラコッタ</string>
-    <string name="settings_accent_mist_blue">ミストブルー</string>
-    <string name="settings_accent_pine_sage">パインセージ</string>
-    <string name="settings_accent_dusk_iris">ダスクアイリス</string>
-    <string name="settings_accent_dusty_rose">ダスティローズ</string>
-    <string name="settings_accent_warm_graphite">ウォームグラファイト</string>
+    <string name="settings_accent_sakura_pink">桜ピンク</string>
+    <string name="settings_accent_bay_blue">湾のブルー</string>
+    <string name="settings_accent_meadow_green">草原グリーン</string>
+    <string name="settings_accent_autumn_yellow">秋イエロー</string>
+    <string name="settings_accent_neutral_black">ニュートラルブラック</string>
+    <string name="settings_accent_minimal_white">ミニマルホワイト</string>
+    <string name="settings_accent_claude">Claude</string>
+    <string name="settings_accent_custom">カスタム</string>
     <string name="settings_accent_custom_title">カスタムカラー</string>
     <string name="settings_accent_hue">色相</string>
     <string name="settings_accent_saturation">彩度</string>

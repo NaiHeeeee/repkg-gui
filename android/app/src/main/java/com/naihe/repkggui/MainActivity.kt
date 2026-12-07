@@ -2,6 +2,7 @@ package com.naihe.repkggui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
+import com.naihe.repkggui.service.ExtractionNotifications
 import com.naihe.repkggui.service.ExtractionState
 import android.Manifest
 import android.content.Intent
@@ -19,8 +20,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -145,11 +149,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        ExtractionNotifications.clearFinishedIfIdle(this)
         viewModel.refreshStoragePermission()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        ExtractionNotifications.clearFinishedIfIdle(this)
         handleIncomingIntent(intent)
     }
 
@@ -388,7 +394,12 @@ private fun RePkgAppScaffold(
                 AnimatedContent(
                     targetState = extractionSlot,
                     contentKey = { it?.javaClass },
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    transitionSpec = {
+                        (slideInVertically { it / 3 } + fadeIn(tween(220)) + scaleIn(initialScale = 0.96f))
+                            .togetherWith(
+                                slideOutVertically { it / 3 } + fadeOut(tween(180)) + scaleOut(targetScale = 0.96f)
+                            )
+                    },
                     contentAlignment = Alignment.BottomCenter,
                     label = "extraction-slot"
                 ) { slot ->

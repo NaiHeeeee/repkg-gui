@@ -1,6 +1,5 @@
 package com.naihe.repkggui.ui.theme
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -12,244 +11,128 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.naihe.repkggui.R
 import com.naihe.repkggui.core.ThemeMode
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-// Warm Terracotta tokens mirrored verbatim from desktop src/css/styles.css
-val TerracottaLightBg = Color(0xFFF2F2F7)
-val TerracottaLightSurface = Color(0xFFFFFFFF)
-val TerracottaLightSurfaceVariant = Color(0xFFE5E5EA)
-val TerracottaLightBorder = Color(0x293C3C43)
-val TerracottaLightTextPrimary = Color(0xFF1C1C1E)
-val TerracottaLightTextSecondary = Color(0xFF5C5C62)
-val TerracottaLightAccent = Color(0xFFB8502E)
-val TerracottaLightAccentDark = Color(0xFFA84524)
-val TerracottaLightAccentContainer = Color(0xFFF6DFD5)
-val TerracottaLightDanger = Color(0xFFB8332A)
-
-val TerracottaDarkBg = Color(0xFF000000)
-val TerracottaDarkSurface = Color(0xFF1C1C1E)
-val TerracottaDarkSurfaceVariant = Color(0xFF2C2C2E)
-val TerracottaDarkBorder = Color(0x7A545458)
-val TerracottaDarkTextPrimary = Color(0xFFFFFFFF)
-val TerracottaDarkTextSecondary = Color(0xFF98989D)
-val TerracottaDarkAccent = Color(0xFFD97757)
-val TerracottaDarkAccentBright = Color(0xFFE38B6D)
-val TerracottaDarkAccentContainer = Color(0xFF47271C)
-val TerracottaDarkDanger = Color(0xFFEE7E74)
-
-data class AccentTokens(
-    val primary: Color,
-    val onPrimary: Color,
-    val primaryContainer: Color,
-    val onPrimaryContainer: Color
-)
-
-data class ThemeColorPreset(
-    val id: String,
-    @StringRes val labelRes: Int,
-    val argb: Int?,
-    val light: AccentTokens,
-    val dark: AccentTokens
-) {
-    fun tokens(isDark: Boolean): AccentTokens = if (isDark) dark else light
-}
-
-val ThemeColorPresets: List<ThemeColorPreset> = listOf(
-    ThemeColorPreset(
-        id = "terracotta",
-        labelRes = R.string.settings_accent_default_terracotta,
-        argb = null,
-        light = AccentTokens(
-            primary = TerracottaLightAccent,
-            onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = TerracottaLightAccentContainer,
-            onPrimaryContainer = Color(0xFF3E1406)
-        ),
-        dark = AccentTokens(
-            primary = TerracottaDarkAccent,
-            onPrimary = Color(0xFF1F110C),
-            primaryContainer = TerracottaDarkAccentContainer,
-            onPrimaryContainer = Color(0xFFFFDBD0)
-        )
-    ),
-    ThemeColorPreset(
-        id = "mist_blue",
-        labelRes = R.string.settings_accent_mist_blue,
-        argb = 0xFF446A8E.toInt(),
-        light = AccentTokens(
-            primary = Color(0xFF446A8E),
-            onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = Color(0xFFDFEAF4),
-            onPrimaryContainer = Color(0xFF152A3D)
-        ),
-        dark = AccentTokens(
-            primary = Color(0xFF82A9CE),
-            onPrimary = Color(0xFF0F1D2B),
-            primaryContainer = Color(0xFF22364A),
-            onPrimaryContainer = Color(0xFFD8E8F7)
-        )
-    ),
-    ThemeColorPreset(
-        id = "pine_sage",
-        labelRes = R.string.settings_accent_pine_sage,
-        argb = 0xFF3E6F5E.toInt(),
-        light = AccentTokens(
-            primary = Color(0xFF3E6F5E),
-            onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = Color(0xFFDCECE5),
-            onPrimaryContainer = Color(0xFF122B22)
-        ),
-        dark = AccentTokens(
-            primary = Color(0xFF7EB5A0),
-            onPrimary = Color(0xFF0E2019),
-            primaryContainer = Color(0xFF203930),
-            onPrimaryContainer = Color(0xFFD4ECE2)
-        )
-    ),
-    ThemeColorPreset(
-        id = "dusk_iris",
-        labelRes = R.string.settings_accent_dusk_iris,
-        argb = 0xFF67578D.toInt(),
-        light = AccentTokens(
-            primary = Color(0xFF67578D),
-            onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = Color(0xFFE8E3F4),
-            onPrimaryContainer = Color(0xFF231B36)
-        ),
-        dark = AccentTokens(
-            primary = Color(0xFFA696CC),
-            onPrimary = Color(0xFF1B1529),
-            primaryContainer = Color(0xFF342B47),
-            onPrimaryContainer = Color(0xFFE6DFF7)
-        )
-    ),
-    ThemeColorPreset(
-        id = "dusty_rose",
-        labelRes = R.string.settings_accent_dusty_rose,
-        argb = 0xFFA65165.toInt(),
-        light = AccentTokens(
-            primary = Color(0xFFA65165),
-            onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = Color(0xFFF5E1E6),
-            onPrimaryContainer = Color(0xFF3B151F)
-        ),
-        dark = AccentTokens(
-            primary = Color(0xFFD6899B),
-            onPrimary = Color(0xFF240E14),
-            primaryContainer = Color(0xFF46242D),
-            onPrimaryContainer = Color(0xFFFADCE3)
-        )
-    ),
-    ThemeColorPreset(
-        id = "warm_graphite",
-        labelRes = R.string.settings_accent_warm_graphite,
-        argb = 0xFF504C46.toInt(),
-        light = AccentTokens(
-            primary = Color(0xFF504C46),
-            onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = Color(0xFFEAE7E1),
-            onPrimaryContainer = Color(0xFF1E1C19)
-        ),
-        dark = AccentTokens(
-            primary = Color(0xFFC4BEB5),
-            onPrimary = Color(0xFF1A1815),
-            primaryContainer = Color(0xFF35322D),
-            onPrimaryContainer = Color(0xFFEFECE6)
-        )
-    )
-)
-
-internal fun findThemeColorPreset(customAccentArgb: Int?): ThemeColorPreset? {
-    if (customAccentArgb == null) return ThemeColorPresets.first()
-    val opaque = customAccentArgb or 0xFF000000.toInt()
-    return ThemeColorPresets.firstOrNull { it.argb == opaque }
-}
-
-internal fun resolveThemeColorScheme(
-    customAccentArgb: Int?,
-    isDark: Boolean
-): ColorScheme {
-    val base = if (isDark) WarmTerracottaDarkScheme else WarmTerracottaLightScheme
+internal fun resolveThemeColorScheme(customAccentArgb: Int?, isDark: Boolean): ColorScheme {
     val preset = findThemeColorPreset(customAccentArgb)
     if (preset != null) {
-        val tokens = preset.tokens(isDark)
-        return base.copy(
-            primary = tokens.primary,
-            onPrimary = tokens.onPrimary,
-            primaryContainer = tokens.primaryContainer,
-            onPrimaryContainer = tokens.onPrimaryContainer
-        )
+        val base = when {
+            !isDark -> LightScheme
+            preset.argb == null -> ClaudeDarkBase
+            else -> DarkScheme
+        }
+        return preset.applyTo(base, isDark)
     }
     return deriveSeedColorScheme(
-        seed = Color((customAccentArgb ?: 0) or 0xFF000000.toInt()),
-        isDark = isDark,
-        fallback = base
+        seed = Color(requireNotNull(customAccentArgb) or 0xFF000000.toInt()),
+        isDark = isDark
     )
 }
 
-private val WarmTerracottaLightScheme = lightColorScheme(
-    primary = TerracottaLightAccent,
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = TerracottaLightAccentContainer,
-    onPrimaryContainer = Color(0xFF3E1406),
-    secondary = TerracottaLightTextPrimary,
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = TerracottaLightSurfaceVariant,
-    onSecondaryContainer = TerracottaLightTextPrimary,
-    tertiary = TerracottaLightTextPrimary,
-    background = TerracottaLightBg,
-    onBackground = TerracottaLightTextPrimary,
-    surface = TerracottaLightBg,
-    surfaceTint = TerracottaLightBg,
-    onSurface = TerracottaLightTextPrimary,
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = TerracottaLightSurface,
-    surfaceContainer = TerracottaLightSurface,
-    surfaceContainerHigh = TerracottaLightSurfaceVariant,
-    surfaceContainerHighest = Color(0xFFE5E5EA),
-    surfaceVariant = TerracottaLightSurfaceVariant,
-    onSurfaceVariant = TerracottaLightTextSecondary,
-    outline = TerracottaLightBorder,
-    outlineVariant = Color(0x293C3C43),
-    error = TerracottaLightDanger,
-    onError = Color.White
-)
+internal val LightPalette get() = ThemePalettes.light
+internal val DarkPalette get() = ThemePalettes.dark
 
-private val WarmTerracottaDarkScheme = darkColorScheme(
-    primary = TerracottaDarkAccent,
-    onPrimary = Color(0xFF1F110C),
-    primaryContainer = TerracottaDarkAccentContainer,
-    onPrimaryContainer = Color(0xFFFFDBD0),
-    secondary = TerracottaDarkTextPrimary,
-    onSecondary = TerracottaDarkBg,
-    secondaryContainer = TerracottaDarkSurfaceVariant,
-    onSecondaryContainer = TerracottaDarkTextPrimary,
-    tertiary = TerracottaDarkTextPrimary,
-    background = TerracottaDarkBg,
-    onBackground = TerracottaDarkTextPrimary,
-    surface = TerracottaDarkBg,
-    surfaceTint = TerracottaDarkBg,
-    onSurface = TerracottaDarkTextPrimary,
-    surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = TerracottaDarkSurface,
-    surfaceContainer = TerracottaDarkSurface,
-    surfaceContainerHigh = TerracottaDarkSurfaceVariant,
-    surfaceContainerHighest = Color(0xFF2C2C2E),
-    surfaceVariant = TerracottaDarkSurfaceVariant,
-    onSurfaceVariant = TerracottaDarkTextSecondary,
-    outline = TerracottaDarkBorder,
-    outlineVariant = Color(0x7A545458),
-    error = TerracottaDarkDanger,
-    onError = Color(0xFF3C0E0A)
-)
+private object ThemePalettes {
+    val light = lightExtendColors()
+    val dark = darkExtendColors()
+}
+
+private val LightScheme = with(LightPalette) {
+    lightColorScheme(
+        secondary = gray9,
+        onSecondary = Color.White,
+        tertiary = gray8,
+        onTertiary = Color.White,
+        onBackground = gray10,
+        onSurface = gray10,
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = Color.White,
+        surfaceContainer = Color.White,
+        surfaceContainerHigh = gray2,
+        surfaceContainerHighest = gray3,
+        surfaceVariant = gray3,
+        onSurfaceVariant = gray8,
+        outline = gray8,
+        outlineVariant = gray4,
+        error = red7,
+        onError = Color.White,
+        errorContainer = red1,
+        onErrorContainer = red9
+    )
+}
+
+private val DarkScheme = with(DarkPalette) {
+    darkColorScheme(
+        secondary = gray9,
+        onSecondary = gray1,
+        tertiary = gray8,
+        onTertiary = gray1,
+        background = gray1,
+        onBackground = gray10,
+        surface = gray1,
+        surfaceTint = gray1,
+        onSurface = gray10,
+        surfaceContainerLowest = gray1,
+        surfaceContainerLow = gray2,
+        surfaceContainer = gray2,
+        surfaceContainerHigh = gray2,
+        surfaceContainerHighest = gray3,
+        surfaceVariant = gray3,
+        onSurfaceVariant = gray8,
+        outline = gray8,
+        outlineVariant = gray4,
+        error = red6,
+        onError = gray1,
+        errorContainer = red2,
+        onErrorContainer = red10
+    )
+}
+
+private val ClaudeDarkBase = with(DarkPalette) {
+    val warmth = Color(0xFF4D271A)
+    val background = lerp(gray1, warmth, 0.10f)
+    val card = lerp(gray2, warmth, 0.10f)
+    val raised = lerp(gray3, warmth, 0.10f)
+    DarkScheme.copy(
+        background = background,
+        surface = background,
+        surfaceTint = background,
+        surfaceContainerLowest = background,
+        surfaceContainerLow = card,
+        surfaceContainer = card,
+        surfaceContainerHigh = card,
+        surfaceContainerHighest = raised,
+        surfaceVariant = raised
+    )
+}
+
+private fun ThemeMode.isDark(systemDark: Boolean): Boolean = when (this) {
+    ThemeMode.SYSTEM -> systemDark
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
+
+internal data class NotificationThemeColors(val accentArgb: Int, val errorArgb: Int) {
+    val successArgb: Int get() = accentArgb
+}
+
+internal fun resolveNotificationColors(
+    themeMode: ThemeMode,
+    customAccentArgb: Int?,
+    systemDark: Boolean
+): NotificationThemeColors {
+    val scheme = resolveThemeColorScheme(customAccentArgb, themeMode.isDark(systemDark))
+    return NotificationThemeColors(scheme.primary.toArgb(), scheme.error.toArgb())
+}
 
 private val RePkgTypography = Typography(
     headlineMedium = TextStyle(
@@ -294,18 +177,17 @@ fun RePkgTheme(
     customAccentArgb: Int?,
     content: @Composable () -> Unit
 ) {
-    val systemDark = isSystemInDarkTheme()
-    val isDark = when (themeMode) {
-        ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
+    val isDark = themeMode.isDark(isSystemInDarkTheme())
+    val extendColors = if (isDark) DarkPalette else LightPalette
 
     val colorScheme = remember(isDark, customAccentArgb) {
         resolveThemeColorScheme(customAccentArgb = customAccentArgb, isDark = isDark)
     }
 
-    CompositionLocalProvider(LocalIsDarkTheme provides isDark) {
+    CompositionLocalProvider(
+        LocalIsDarkTheme provides isDark,
+        LocalExtendColors provides extendColors
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = RePkgTypography,
@@ -328,12 +210,12 @@ internal fun formatHexRgb(argb: Int): String =
 internal fun deriveSeedColorScheme(
     seed: Color,
     isDark: Boolean,
-    fallback: ColorScheme = if (isDark) WarmTerracottaDarkScheme else WarmTerracottaLightScheme
+    fallback: ColorScheme = resolveThemeColorScheme(null, isDark)
 ): ColorScheme {
     val hsl = rgbToHsl(seed)
     val hue = hsl[0]
     val accentSat = hsl[1].coerceIn(0f, 0.78f)
-    val primary = ensureReadablePrimary(hue, accentSat, if (isDark) 0.72f else 0.43f, isDark)
+    val primary = ensureReadablePrimary(hue, accentSat, isDark, fallback)
     val primaryContainer = if (isDark) {
         hslToColor(hue, (accentSat * 0.68f).coerceAtMost(0.55f), 0.25f)
     } else {
@@ -408,23 +290,23 @@ internal fun contrastRatio(first: Color, second: Color): Float {
     return (lighter + 0.05f) / (darker + 0.05f)
 }
 
-private fun bestContrastInk(background: Color, darkInk: Color, lightInk: Color): Color =
+internal fun bestContrastInk(background: Color, darkInk: Color, lightInk: Color): Color =
     if (contrastRatio(background, lightInk) >= contrastRatio(background, darkInk)) lightInk else darkInk
 
 private fun ensureReadablePrimary(
     hue: Float,
     saturation: Float,
-    initialLightness: Float,
     isDark: Boolean,
-    minContrast: Float = 4.6f
+    fallback: ColorScheme
 ): Color {
-    val targetInk = if (isDark) hslToColor(hue, (saturation * 0.6f).coerceIn(0f, 0.45f), 0.11f) else Color.White
-    val referenceSurface = if (isDark) TerracottaDarkSurface else TerracottaLightSurface
-    var lightness = initialLightness
+    val targetInk = if (isDark) Color.Black else Color.White
+    val minContrast = 4.6f
+    var lightness = if (isDark) 0.72f else 0.43f
     var candidate = hslToColor(hue, saturation, lightness)
     repeat(18) {
         if (contrastRatio(candidate, targetInk) >= minContrast &&
-            contrastRatio(candidate, referenceSurface) >= minContrast
+            contrastRatio(candidate, fallback.background) >= minContrast &&
+            contrastRatio(candidate, fallback.surfaceContainerLow) >= minContrast
         ) {
             return candidate
         }

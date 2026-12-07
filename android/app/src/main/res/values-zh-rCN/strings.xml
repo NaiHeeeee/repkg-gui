@@ -104,12 +104,15 @@
     <string name="extract_no_app_for_folder">没有可用的文件管理器</string>
 
     <!-- Notification -->
-    <string name="notif_channel_name">壁纸提取进度</string>
-    <string name="notif_channel_desc">后台提取壁纸资源时显示实时进度</string>
     <string name="notif_title_running">正在提取壁纸</string>
     <string name="notif_title_done">提取完成</string>
-    <string name="notif_title_cancelled">已取消提取</string>
     <string name="notif_action_cancel">取消</string>
+    <string name="notif_channel_live_name">壁纸提取实时更新</string>
+    <string name="notif_channel_live_desc">显示壁纸提取进度和结果</string>
+    <string name="notif_chip_extracting">提取中</string>
+    <string name="notif_chip_done">完成</string>
+    <string name="notif_chip_errors">含错误</string>
+    <string name="notif_action_dismiss">关闭</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">设置</string>
@@ -119,12 +122,14 @@
     <string name="settings_theme_light">浅色</string>
     <string name="settings_theme_dark">深色</string>
     <string name="settings_accent_color">强调色</string>
-    <string name="settings_accent_default_terracotta">陶土</string>
-    <string name="settings_accent_mist_blue">雾海蓝</string>
-    <string name="settings_accent_pine_sage">松烟绿</string>
-    <string name="settings_accent_dusk_iris">暮岚紫</string>
-    <string name="settings_accent_dusty_rose">干枯玫瑰</string>
-    <string name="settings_accent_warm_graphite">暖石墨</string>
+    <string name="settings_accent_sakura_pink">樱花粉</string>
+    <string name="settings_accent_bay_blue">海湾蓝</string>
+    <string name="settings_accent_meadow_green">原野绿</string>
+    <string name="settings_accent_autumn_yellow">秋黄</string>
+    <string name="settings_accent_neutral_black">中性黑</string>
+    <string name="settings_accent_minimal_white">极简白</string>
+    <string name="settings_accent_claude">Claude</string>
+    <string name="settings_accent_custom">自定义</string>
     <string name="settings_accent_custom_title">自定义强调色</string>
     <string name="settings_accent_hue">色相</string>
     <string name="settings_accent_saturation">饱和度</string>

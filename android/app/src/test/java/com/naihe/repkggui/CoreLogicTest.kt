@@ -24,7 +24,6 @@ import com.naihe.repkggui.service.ExtractionCoordinator
 import com.naihe.repkggui.service.ExtractionJobItem
 import com.naihe.repkggui.ui.MainViewModel
 import com.naihe.repkggui.ui.settings.resolveAccentSelection
-import com.naihe.repkggui.ui.theme.TerracottaLightAccent
 import com.naihe.repkggui.ui.theme.ThemeColorPresets
 import com.naihe.repkggui.ui.theme.colorSaturation
 import com.naihe.repkggui.ui.theme.contrastRatio
@@ -379,30 +378,35 @@ class CoreLogicTest {
             assertTrue(colorSaturation(light.primary) >= 0.40f)
             assertTrue(contrastRatio(light.primary, light.onPrimary) >= 4.5f)
             assertTrue(contrastRatio(light.primaryContainer, light.onPrimaryContainer) >= 4.5f)
-            assertEquals(Color(0xFFF2F2F7), light.background)
+            assertEquals(Color(0xFFF3F0E7), light.background)
             assertEquals(Color.White, light.surfaceContainerLow)
-            assertEquals(Color(0xFFE5E5EA), light.surfaceVariant)
-            assertEquals(Color(0xFF1C1C1E), light.onSurface)
-            assertEquals(Color(0xFF5C5C62), light.onSurfaceVariant)
-            assertEquals(Color(0x293C3C43), light.outlineVariant)
+            assertEquals(Color(0xFFE5E6EB), light.surfaceVariant)
+            assertEquals(Color(0xFF1D2129), light.onSurface)
+            assertEquals(Color(0xFF4E5969), light.onSurfaceVariant)
+            assertEquals(Color(0xFFC9CDD4), light.outlineVariant)
 
             val dark = deriveSeedColorScheme(seed, isDark = true)
             assertTrue(rgbToHsl(dark.primary)[1] >= 0.40f)
             assertTrue(contrastRatio(dark.primary, dark.onPrimary) >= 4.5f)
             assertTrue(contrastRatio(dark.primaryContainer, dark.onPrimaryContainer) >= 4.5f)
-            assertEquals(Color.Black, dark.background)
-            assertEquals(Color(0xFF1C1C1E), dark.surfaceContainerLow)
-            assertEquals(Color(0xFF2C2C2E), dark.surfaceVariant)
-            assertEquals(Color.White, dark.onSurface)
-            assertEquals(Color(0xFF98989D), dark.onSurfaceVariant)
-            assertEquals(Color(0x7A545458), dark.outlineVariant)
+            val defaultDark = resolveThemeColorScheme(null, isDark = true)
+            assertEquals(defaultDark.background, dark.background)
+            assertEquals(defaultDark.surfaceContainerLow, dark.surfaceContainerLow)
+            assertEquals(defaultDark.surfaceVariant, dark.surfaceVariant)
+            assertEquals(Color(0xFFF6F6F6), dark.onSurface)
+            assertEquals(Color(0xFFC5C5C5), dark.onSurfaceVariant)
+            assertEquals(Color(0xFF5F5F60), dark.outlineVariant)
         }
     }
 
     @Test
-    fun curatedMorandiPresetsAndLowSaturationCustomSeedsMeetContrast() {
-        assertEquals(6, ThemeColorPresets.size)
-        assertEquals("terracotta", findThemeColorPreset(null)?.id)
+    fun themePresetsAndLowSaturationCustomSeedsMeetContrast() {
+        assertEquals(
+            listOf("sakura_pink", "bay_blue", "meadow_green", "autumn_yellow", "neutral_black", "minimal_white", "claude"),
+            ThemeColorPresets.map { it.id }
+        )
+        assertEquals("claude", findThemeColorPreset(null)?.id)
+        assertNull(findThemeColorPreset(0xFF446A8E.toInt()))
         assertNull(findThemeColorPreset(0xFF2B6CB0.toInt()))
 
         for (preset in ThemeColorPresets) {
@@ -414,18 +418,26 @@ class CoreLogicTest {
                 assertEquals(expected.onPrimary, scheme.onPrimary)
                 assertEquals(expected.primaryContainer, scheme.primaryContainer)
                 assertEquals(expected.onPrimaryContainer, scheme.onPrimaryContainer)
-                assertTrue(
-                    "${preset.id} isDark=$isDark primary/onPrimary contrast",
-                    contrastRatio(scheme.primary, scheme.onPrimary) >= 4.5f
+                if (!isDark) assertEquals(Color.White, scheme.onPrimary)
+                val pairs = mapOf(
+                    "primary ink" to (scheme.onPrimary to scheme.primary),
+                    "primary container ink" to (scheme.onPrimaryContainer to scheme.primaryContainer),
+                    "secondary container ink" to (scheme.onSecondaryContainer to scheme.secondaryContainer),
+                    "tertiary container ink" to (scheme.onTertiaryContainer to scheme.tertiaryContainer),
+                    "error ink" to (scheme.onError to scheme.error)
                 )
-                assertTrue(
-                    "${preset.id} isDark=$isDark primary/surface contrast",
-                    contrastRatio(scheme.primary, scheme.surfaceContainerLow) >= 4.5f
-                )
-                assertTrue(
-                    "${preset.id} isDark=$isDark container contrast",
-                    contrastRatio(scheme.primaryContainer, scheme.onPrimaryContainer) >= 4.5f
-                )
+                for ((role, colors) in pairs) {
+                    assertTrue(
+                        "${preset.id} isDark=$isDark $role",
+                        contrastRatio(colors.first, colors.second) >= 4.5f
+                    )
+                }
+                for (surface in listOf(scheme.background, scheme.surfaceContainerLow)) {
+                    for (foreground in listOf(scheme.primary, scheme.error, scheme.onSurface, scheme.onSurfaceVariant, scheme.outline)) {
+                        val ratio = contrastRatio(foreground, surface)
+                        assertTrue("${preset.id} isDark=$isDark $foreground on $surface contrast was $ratio", ratio >= 4.5f)
+                    }
+                }
             }
         }
 
@@ -1553,8 +1565,8 @@ class CoreLogicTest {
     }
 
     @Test
-    fun uneditedDefaultAccentKeepsTerracottaPreviewAndNullSetting() {
-        val selected = resolveAccentSelection(null, hasEdited = false, seed = TerracottaLightAccent)
+    fun uneditedDefaultAccentKeepsClaudePreviewAndNullSetting() {
+        val selected = resolveAccentSelection(null, hasEdited = false, seed = resolveThemeColorScheme(null, isDark = false).primary)
         assertNull(selected)
         assertNull(AppSettings().copy(customAccentArgb = selected).customAccentArgb)
         for (isDark in listOf(false, true)) {
@@ -1570,7 +1582,7 @@ class CoreLogicTest {
     fun lightSecondaryTextMeetsAaOnCardsAndPage() {
         val scheme = resolveThemeColorScheme(null, isDark = false)
         assertEquals(Color.White, scheme.surfaceContainerLowest)
-        assertEquals(Color(0xFFF2F2F7), scheme.background)
+        assertEquals(Color(0xFFF3F0E7), scheme.background)
         for (background in listOf(scheme.surfaceContainerLowest, scheme.background)) {
             val ratio = contrastRatio(scheme.onSurfaceVariant, background)
             assertTrue("Secondary text contrast was $ratio", ratio >= 4.5f)
@@ -1579,7 +1591,7 @@ class CoreLogicTest {
 
     @Test
     fun customAccentPreviewMatchesAppliedPresetInLightAndDarkMode() {
-        val accentArgb = requireNotNull(parseHexColorOrNull("#446A8E"))
+        val accentArgb = requireNotNull(parseHexColorOrNull("#0F6681"))
         val preset = requireNotNull(findThemeColorPreset(accentArgb))
         for (isDark in listOf(false, true)) {
             val applied = resolveThemeColorScheme(accentArgb, isDark)

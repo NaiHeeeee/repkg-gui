@@ -104,12 +104,15 @@
     <string name="extract_no_app_for_folder">沒有可用的檔案管理員</string>
 
     <!-- Notification -->
-    <string name="notif_channel_name">桌布提取進度</string>
-    <string name="notif_channel_desc">背景提取桌布資源時顯示即時進度</string>
     <string name="notif_title_running">正在提取桌布</string>
     <string name="notif_title_done">提取完成</string>
-    <string name="notif_title_cancelled">已取消提取</string>
     <string name="notif_action_cancel">取消</string>
+    <string name="notif_channel_live_name">桌布提取即時更新</string>
+    <string name="notif_channel_live_desc">顯示桌布提取進度和結果</string>
+    <string name="notif_chip_extracting">提取中</string>
+    <string name="notif_chip_done">完成</string>
+    <string name="notif_chip_errors">含錯誤</string>
+    <string name="notif_action_dismiss">關閉</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">設定</string>
@@ -119,12 +122,14 @@
     <string name="settings_theme_light">淺色</string>
     <string name="settings_theme_dark">深色</string>
     <string name="settings_accent_color">強調色</string>
-    <string name="settings_accent_default_terracotta">陶土</string>
-    <string name="settings_accent_mist_blue">霧海藍</string>
-    <string name="settings_accent_pine_sage">松煙綠</string>
-    <string name="settings_accent_dusk_iris">暮嵐紫</string>
-    <string name="settings_accent_dusty_rose">乾燥玫瑰</string>
-    <string name="settings_accent_warm_graphite">暖石墨</string>
+    <string name="settings_accent_sakura_pink">櫻花粉</string>
+    <string name="settings_accent_bay_blue">海灣藍</string>
+    <string name="settings_accent_meadow_green">原野綠</string>
+    <string name="settings_accent_autumn_yellow">秋黃</string>
+    <string name="settings_accent_neutral_black">中性黑</string>
+    <string name="settings_accent_minimal_white">極簡白</string>
+    <string name="settings_accent_claude">Claude</string>
+    <string name="settings_accent_custom">自訂</string>
     <string name="settings_accent_custom_title">自訂強調色</string>
     <string name="settings_accent_hue">色相</string>
     <string name="settings_accent_saturation">飽和度</string>

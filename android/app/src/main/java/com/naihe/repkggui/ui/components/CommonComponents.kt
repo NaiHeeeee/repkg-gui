@@ -1,5 +1,17 @@
 package com.naihe.repkggui.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +38,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +59,7 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.naihe.repkggui.R
+import com.naihe.repkggui.service.ExtractionNotificationSpec
 import com.naihe.repkggui.service.ExtractionState
 
 @Composable
@@ -213,204 +225,242 @@ fun FloatingExtractionPill(
 ) {
     val tint = MaterialTheme.colorScheme.surfaceContainerLow
     Box(
-        modifier.fillMaxWidth().drawBackdrop(
-            backdrop = backdrop,
-            shape = { RoundedCornerShape(24.dp) },
-            effects = {
-                vibrancy()
-                blur(10.dp.toPx())
-                lens(9.dp.toPx(), 11.dp.toPx())
-            },
-            onDrawSurface = { drawRect(tint.copy(alpha = 0.82f)) }
-        )
+        modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { RoundedCornerShape(24.dp) },
+                effects = {
+                    vibrancy()
+                    blur(10.dp.toPx())
+                    lens(9.dp.toPx(), 11.dp.toPx())
+                },
+                onDrawSurface = { drawRect(tint.copy(alpha = 0.82f)) }
+            )
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            if (state.isRunning) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (state.totalEntries > 0) {
-                        val p = (state.currentEntryIndex.toFloat() / state.totalEntries.toFloat())
-                            .coerceIn(0f, 1f)
-                        CircularProgressIndicator(
-                            progress = { p },
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.6.dp,
-                            strokeCap = StrokeCap.Round
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.6.dp
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(
-                                R.string.extract_in_progress_fmt,
-                                state.currentFileIndex.coerceAtLeast(1),
-                                state.totalFiles.coerceAtLeast(1),
-                                state.currentFileName
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (state.totalEntries > 0) {
+        AnimatedContent(
+            targetState = state.isRunning,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            transitionSpec = {
+                (fadeIn(tween(200)) + scaleIn(tween(220), initialScale = 0.96f))
+                    .togetherWith(fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.98f))
+                    .using(null)
+            },
+            label = "Extraction pill state"
+        ) { isRunning ->
+            if (isRunning) {
+                Column {
+                    val progress = ExtractionNotificationSpec.progress(
+                        state.currentFileIndex, state.totalFiles, state.currentEntryIndex, state.totalEntries, ""
+                    )
+                    val percent = if (state.completed) 100 else progress.percent
+                    val targetProgress = percent / 100f
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = targetProgress,
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                        label = "Extraction batch progress"
+                    )
+                    val indeterminate = progress.indeterminate && !state.completed
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!indeterminate) {
+                            CircularProgressIndicator(
+                                progress = { animatedProgress },
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.6.dp,
+                                strokeCap = StrokeCap.Round
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.6.dp
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.extract_in_progress_fmt,
+                                        state.currentFileIndex.coerceAtLeast(1),
+                                        state.totalFiles.coerceAtLeast(1),
+                                        state.currentFileName
+                                    ),
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!indeterminate) {
+                                    val displayedPercent = if (animatedProgress == targetProgress) {
+                                        percent
+                                    } else {
+                                        (animatedProgress * 100).toInt()
+                                    }
+                                    Text(
+                                        text = "$displayedPercent%",
+                                        modifier = Modifier
+                                            .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (state.totalEntries > 0) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.extract_entry_progress_fmt,
+                                        state.currentEntryIndex,
+                                        state.totalEntries,
+                                        state.currentEntryPath
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = onCancel,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
                             Text(
-                                text = stringResource(
-                                    R.string.extract_entry_progress_fmt,
-                                    state.currentEntryIndex,
-                                    state.totalEntries,
-                                    state.currentEntryPath
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = stringResource(R.string.extract_cancel),
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
                     }
-                    TextButton(
-                        onClick = onCancel,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.extract_cancel),
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                if (state.totalEntries > 0) {
-                    val p = (state.currentEntryIndex.toFloat() / state.totalEntries.toFloat())
-                        .coerceIn(0f, 1f)
-                    LinearProgressIndicator(
-                        progress = { p },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape),
-                        strokeCap = StrokeCap.Round
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape)
+                    Spacer(Modifier.height(6.dp))
+                    ExtractionProgressBar(
+                        progress = { animatedProgress },
+                        indeterminate = indeterminate,
+                        running = state.isRunning
                     )
                 }
             } else {
-                val hasError = state.failedCount > 0 || state.cancelled
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = if (hasError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (state.cancelled) {
-                                stringResource(R.string.extract_cancelled_msg)
-                            } else {
-                                stringResource(R.string.extract_done_title)
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                Column {
+                    val hasError = state.failedCount > 0 || state.cancelled
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (hasError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
                         )
-                        if (!state.cancelled || state.extractedFiles.isNotEmpty()) {
-                            val summary = if (state.failedCount > 0) {
-                                stringResource(
-                                    R.string.extract_done_with_errors_fmt,
-                                    state.processedCount,
-                                    state.failedCount,
-                                    state.extractedFiles.size
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.extract_done_summary_fmt,
-                                    state.processedCount,
-                                    state.extractedFiles.size
-                                )
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = if (state.cancelled) {
+                                    stringResource(R.string.extract_cancelled_msg)
+                                } else {
+                                    stringResource(R.string.extract_done_title)
+                                },
+                                style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    }
-
-                    if (state.lastOutputDir.isNotBlank() && (!state.cancelled || state.extractedFiles.isNotEmpty())) {
-                        IconButton(
-                            onClick = { onOpenFolder(state.lastOutputDir) },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FolderOpen,
-                                contentDescription = stringResource(R.string.extract_open_folder),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    if (state.extractedFiles.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                if (!isPreparingShareZip) {
-                                    onShareZip(state.lastOutputDir, state.extractedFiles)
+                            if (!state.cancelled || state.extractedFiles.isNotEmpty()) {
+                                val summary = if (state.failedCount > 0) {
+                                    stringResource(
+                                        R.string.extract_done_with_errors_fmt,
+                                        state.processedCount,
+                                        state.failedCount,
+                                        state.extractedFiles.size
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.extract_done_summary_fmt,
+                                        state.processedCount,
+                                        state.extractedFiles.size
+                                    )
                                 }
-                            },
-                            enabled = !isPreparingShareZip,
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            if (isPreparingShareZip) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
+                                Text(
+                                    text = summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                            } else {
+                            }
+                        }
+
+                        if (state.lastOutputDir.isNotBlank() && (!state.cancelled || state.extractedFiles.isNotEmpty())) {
+                            IconButton(
+                                onClick = { onOpenFolder(state.lastOutputDir) },
+                                modifier = Modifier.size(40.dp)
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Share,
-                                    contentDescription = stringResource(R.string.extract_share_zip),
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = stringResource(R.string.extract_open_folder),
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
+                        if (state.extractedFiles.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    if (!isPreparingShareZip) {
+                                        onShareZip(state.lastOutputDir, state.extractedFiles)
+                                    }
+                                },
+                                enabled = !isPreparingShareZip,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                if (isPreparingShareZip) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = stringResource(R.string.extract_share_zip),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.extract_dismiss),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.extract_dismiss),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                    if (state.errors.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = state.errors.first(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-                if (state.errors.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = state.errors.first(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

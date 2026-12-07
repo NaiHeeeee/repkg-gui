@@ -104,12 +104,15 @@
     <string name="extract_no_app_for_folder">No file manager available</string>
 
     <!-- Notification -->
-    <string name="notif_channel_name">Wallpaper Extraction</string>
-    <string name="notif_channel_desc">Shows progress while extracting wallpaper assets</string>
     <string name="notif_title_running">Extracting Wallpapers</string>
     <string name="notif_title_done">Extraction Complete</string>
-    <string name="notif_title_cancelled">Extraction Cancelled</string>
     <string name="notif_action_cancel">Cancel</string>
+    <string name="notif_channel_live_name">Wallpaper Extraction Live Updates</string>
+    <string name="notif_channel_live_desc">Shows wallpaper extraction progress and results</string>
+    <string name="notif_chip_extracting">Extract</string>
+    <string name="notif_chip_done">Done</string>
+    <string name="notif_chip_errors">Errors</string>
+    <string name="notif_action_dismiss">Dismiss</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">Settings</string>
@@ -119,12 +122,14 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_accent_color">Accent Color</string>
-    <string name="settings_accent_default_terracotta">Terracotta</string>
-    <string name="settings_accent_mist_blue">Mist Blue</string>
-    <string name="settings_accent_pine_sage">Pine Sage</string>
-    <string name="settings_accent_dusk_iris">Dusk Iris</string>
-    <string name="settings_accent_dusty_rose">Dusty Rose</string>
-    <string name="settings_accent_warm_graphite">Warm Graphite</string>
+    <string name="settings_accent_sakura_pink">Sakura Pink</string>
+    <string name="settings_accent_bay_blue">Bay Blue</string>
+    <string name="settings_accent_meadow_green">Meadow Green</string>
+    <string name="settings_accent_autumn_yellow">Autumn Yellow</string>
+    <string name="settings_accent_neutral_black">Neutral Black</string>
+    <string name="settings_accent_minimal_white">Minimal White</string>
+    <string name="settings_accent_claude">Claude</string>
+    <string name="settings_accent_custom">Custom</string>
     <string name="settings_accent_custom_title">Custom Accent Color</string>
     <string name="settings_accent_hue">Hue</string>
     <string name="settings_accent_saturation">Saturation</string>

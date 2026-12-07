@@ -1,29 +1,25 @@
 package com.naihe.repkggui.service
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.Uri
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.MainThread
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.naihe.repkggui.MainActivity
 import com.naihe.repkggui.R
+import com.naihe.repkggui.RePkgApp
 import com.naihe.repkggui.core.AppSettings
 import com.naihe.repkggui.core.ExtractedWallpaperStore
 import com.naihe.repkggui.core.MobileExtractRequest
 import com.naihe.repkggui.core.MobileExtractResponse
 import com.naihe.repkggui.core.NativeRepkg
+import com.naihe.repkggui.core.SettingsStore
 import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.root.IRootProgressCallback
 import com.naihe.repkggui.root.RootRepkgClient
@@ -36,8 +32,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 
 data class ExtractionJobItem(
@@ -163,21 +162,20 @@ class ExtractionForegroundService : Service() {
         const val ACTION_CANCEL = "com.naihe.repkggui.action.CANCEL_EXTRACTION"
         internal const val EXTRA_BATCH = "batchId"
         private const val TAG = "ExtractionService"
-        private const val CHANNEL_ID = "repkg_extraction_progress"
-        private const val NOTIF_ID_RUNNING = 1001
-        private const val NOTIF_ID_RESULT = 1002
     }
 
     private val serviceScope = CoroutineScope(Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private data class ActiveBatch(val batch: ExtractionCoordinator.PendingBatch, var startId: Int)
+    private class ActiveBatch(val batch: ExtractionCoordinator.PendingBatch, var startId: Int) {
+        var notificationSettings = batch.settings
+    }
     private var active: ActiveBatch? = null
-    private lateinit var notificationManager: NotificationManager
+    private lateinit var notifications: ExtractionNotifications
 
     override fun onCreate() {
         super.onCreate()
-        notificationManager = getSystemService(NotificationManager::class.java)
-        ensureChannel()
+        notifications = ExtractionNotifications(this)
+        notifications.ensureChannel()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -196,16 +194,11 @@ class ExtractionForegroundService : Service() {
                 if (current == null) stopSelfResult(startId)
             }
             ACTION_START -> if (current == null) {
-                val initial = buildRunningNotification(
-                    title = getString(R.string.notif_title_running),
-                    text = getString(R.string.extract_in_progress_fmt, 1, batch.items.size, batch.items.first().displayName),
-                    progress = 0,
-                    max = 100,
-                    indeterminate = true,
-                    batchId = batch.id
-                )
                 try {
-                    startForeground(NOTIF_ID_RUNNING, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    val initial = notifications.startRunning(ExtractionCoordinator.state.value, batch.id, batch.settings)
+                    startForeground(
+                        ExtractionNotifications.NOTIF_ID_RUNNING, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    )
                 } catch (error: RuntimeException) {
                     ExtractionCoordinator.fail(batch, error)
                     stopSelfResult(startId)
@@ -230,9 +223,32 @@ class ExtractionForegroundService : Service() {
         stopSelfResult(startId)
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        active?.let(::updateRunningNotification)
+    }
+
+    private fun updateRunningNotification(run: ActiveBatch) {
+        notifications.updateRunning(ExtractionCoordinator.state.value, run.batch.id, run.notificationSettings)
+    }
+
     private fun runBatch(run: ActiveBatch) {
         val batch = run.batch
         serviceScope.launch {
+            val themeObserver = launch {
+                SettingsStore(applicationContext).settingsFlow
+                    .distinctUntilChangedBy { it.themeMode to it.customAccentArgb }
+                    .catch { error ->
+                        if (error !is IOException) throw error
+                        Log.w(TAG, "Could not read notification theme settings", error)
+                    }
+                    .collect { settings ->
+                        if (active === run) {
+                            run.notificationSettings = settings
+                            updateRunningNotification(run)
+                        }
+                    }
+            }
             try {
                 for ((index, item) in batch.items.withIndex()) {
                     if (batch.cancelled || active !== run) break
@@ -240,6 +256,7 @@ class ExtractionForegroundService : Service() {
                         it.copy(currentFileIndex = index + 1, currentFileName = item.displayName,
                             currentEntryIndex = 0, totalEntries = 0, currentEntryPath = "")
                     }
+                    updateRunningNotification(run)
 
                     val (needsRoot, sourceFingerprint) = withContext(Dispatchers.IO) {
                         val needsRoot = StorageAccess.isRootProtectedPath(item.path, applicationContext.dataDir.absolutePath) ||
@@ -247,7 +264,7 @@ class ExtractionForegroundService : Service() {
                         needsRoot to item.computeSourceFingerprint(needsRoot)
                     }
                     val response = try {
-                        extractItem(run, item, index, needsRoot)
+                        extractItem(run, item, needsRoot)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
@@ -295,15 +312,20 @@ class ExtractionForegroundService : Service() {
                     if (response.cancelled) batch.cancel()
                 }
             } finally {
+                themeObserver.cancel()
                 if (active === run) {
                     active = null
                     stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelfResult(run.startId)
                     ExtractionCoordinator.update(batch) {
                         it.copy(isRunning = false, completed = !batch.cancelled, cancelled = batch.cancelled)
                     }
                     val state = ExtractionCoordinator.state.value
-                    postCompletionNotification(batch.cancelled, state.processedCount, state.failedCount, state.extractedFiles.size)
-                    stopSelfResult(run.startId)
+                    if (!state.isRunning) {
+                        notifications.postCompletion(
+                            state, (application as RePkgApp).isAppInForeground, run.notificationSettings
+                        )
+                    }
                 }
             }
         }
@@ -312,7 +334,6 @@ class ExtractionForegroundService : Service() {
     private suspend fun extractItem(
         run: ActiveBatch,
         item: ExtractionJobItem,
-        index: Int,
         needsRoot: Boolean
     ): MobileExtractResponse {
         val batch = run.batch
@@ -357,11 +378,7 @@ class ExtractionForegroundService : Service() {
                 ExtractionCoordinator.update(batch) {
                     it.copy(currentEntryIndex = current, totalEntries = total, currentEntryPath = entryPath)
                 }
-                notificationManager.notify(NOTIF_ID_RUNNING, buildRunningNotification(
-                    title = getString(R.string.extract_in_progress_fmt, index + 1, batch.items.size, item.displayName),
-                    text = getString(R.string.extract_entry_progress_fmt, current, total, entryPath),
-                    progress = current, max = maxOf(total, 1), indeterminate = total <= 0, batchId = batch.id
-                ))
+                updateRunningNotification(run)
             }
         }
 
@@ -400,90 +417,6 @@ class ExtractionForegroundService : Service() {
         val error = getString(R.string.extract_root_unreadable)
         return result.copy(ok = false, extractedFiles = readable,
             error = listOfNotNull(result.error, error).joinToString("\n"))
-    }
-
-    private fun ensureChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.notif_channel_name),
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = getString(R.string.notif_channel_desc)
-            setShowBadge(false)
-        }
-        notificationManager.createNotificationChannel(channel)
-    }
-
-    private fun openAppPendingIntent(): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        return PendingIntent.getActivity(
-            this,
-            0,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun cancelPendingIntent(batchId: Long): PendingIntent {
-        val intent = Intent(this, ExtractionForegroundService::class.java).apply {
-            action = ACTION_CANCEL
-            putExtra(EXTRA_BATCH, batchId)
-            data = Uri.parse("repkg:cancel/" + batchId)
-        }
-        return PendingIntent.getService(
-            this,
-            1,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun buildRunningNotification(
-        title: String,
-        text: String,
-        progress: Int,
-        max: Int,
-        indeterminate: Boolean,
-        batchId: Long
-    ): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setProgress(max, progress, indeterminate)
-            .setContentIntent(openAppPendingIntent())
-            .addAction(0, getString(R.string.notif_action_cancel), cancelPendingIntent(batchId))
-            .build()
-    }
-
-    private fun postCompletionNotification(
-        cancelled: Boolean,
-        processed: Int,
-        failed: Int,
-        extractedCount: Int
-    ) {
-        val title = if (cancelled) {
-            getString(R.string.notif_title_cancelled)
-        } else {
-            getString(R.string.notif_title_done)
-        }
-        val text = when {
-            cancelled -> getString(R.string.extract_cancelled_msg)
-            failed > 0 -> getString(R.string.extract_done_with_errors_fmt, processed, failed, extractedCount)
-            else -> getString(R.string.extract_done_summary_fmt, processed, extractedCount)
-        }
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setAutoCancel(true)
-            .setContentIntent(openAppPendingIntent())
-            .build()
-        runCatching { notificationManager.notify(NOTIF_ID_RESULT, notif) }
     }
 
     override fun onDestroy() {

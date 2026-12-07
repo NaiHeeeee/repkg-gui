@@ -15,9 +15,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,13 +29,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FolderSpecial
@@ -51,7 +45,6 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,17 +59,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -103,8 +89,6 @@ import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
 import com.naihe.repkggui.ui.components.SettingsSwitchRow
-import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
-import com.naihe.repkggui.ui.theme.ThemeColorPresets
 import com.naihe.repkggui.ui.theme.findThemeColorPreset
 import com.naihe.repkggui.ui.theme.formatHexRgb
 
@@ -283,9 +267,7 @@ fun SettingsScreen(
                                 )
                             }
                             SettingsGroupDivider()
-                            val isDark = LocalIsDarkTheme.current
                             val activePreset = findThemeColorPreset(settings.customAccentArgb)
-                            val isCustomNonPreset = settings.customAccentArgb != null && activePreset == null
                             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -300,143 +282,19 @@ fun SettingsScreen(
                                     Text(
                                         text = activePreset?.let { stringResource(it.labelRes) }
                                             ?: settings.customAccentArgb?.let(::formatHexRgb)
-                                            ?: stringResource(R.string.settings_accent_default_terracotta),
+                                            ?: stringResource(R.string.settings_accent_claude),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ThemeColorPresets.forEach { preset ->
-                                        val tokens = preset.tokens(isDark)
-                                        val isPresetSelected = activePreset?.id == preset.id
-                                        val presetLabel = stringResource(preset.labelRes)
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(CircleShape)
-                                                .semantics {
-                                                    contentDescription = presetLabel
-                                                    selected = isPresetSelected
-                                                }
-                                                .clickable(role = Role.RadioButton) {
-                                                    viewModel.updateSettings { it.copy(customAccentArgb = preset.argb) }
-                                                }
-                                                .then(
-                                                    if (isPresetSelected) {
-                                                        Modifier.border(
-                                                            width = 2.dp,
-                                                            color = tokens.primary,
-                                                            shape = CircleShape
-                                                        )
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                )
-                                                .padding(3.5.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .clip(CircleShape)
-                                                    .background(tokens.primary)
-                                                    .border(
-                                                        width = 0.75.dp,
-                                                        color = MaterialTheme.colorScheme.outlineVariant,
-                                                        shape = CircleShape
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (isPresetSelected) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = tokens.onPrimary,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    val customLabel = stringResource(R.string.settings_accent_custom_title)
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .semantics {
-                                                contentDescription = customLabel
-                                                selected = isCustomNonPreset
-                                            }
-                                            .clickable(role = Role.Button) { showColorPickerSheet = true }
-                                            .then(
-                                                if (isCustomNonPreset) {
-                                                    Modifier.border(
-                                                        width = 2.dp,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        shape = CircleShape
-                                                    )
-                                                } else {
-                                                    Modifier
-                                                }
-                                            )
-                                            .padding(3.5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isCustomNonPreset) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                                    }
-                                                )
-                                                .then(
-                                                    if (isCustomNonPreset) {
-                                                        Modifier.border(
-                                                            width = 0.75.dp,
-                                                            color = MaterialTheme.colorScheme.outlineVariant,
-                                                            shape = CircleShape
-                                                        )
-                                                    } else {
-                                                        Modifier.border(
-                                                            width = 1.5.dp,
-                                                            brush = Brush.sweepGradient(
-                                                                listOf(
-                                                                    Color(0xFFB8502E),
-                                                                    Color(0xFFA65165),
-                                                                    Color(0xFF67578D),
-                                                                    Color(0xFF446A8E),
-                                                                    Color(0xFF3E6F5E),
-                                                                    Color(0xFFB8502E)
-                                                                )
-                                                            ),
-                                                            shape = CircleShape
-                                                        )
-                                                    }
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ColorLens,
-                                                contentDescription = null,
-                                                tint = if (isCustomNonPreset) {
-                                                    MaterialTheme.colorScheme.onPrimary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                                ThemePresetGrid(
+                                    activePreset = activePreset,
+                                    onSelectPreset = { argb ->
+                                        viewModel.updateSettings { it.copy(customAccentArgb = argb) }
+                                    },
+                                    onCustomClick = { showColorPickerSheet = true }
+                                )
                             }
                             SettingsGroupDivider()
                             SettingsNavRow(

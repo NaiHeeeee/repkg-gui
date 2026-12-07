@@ -45,15 +45,15 @@ val hasReleaseSigning = releaseKeystoreFile != null &&
 android {
     namespace = "com.naihe.repkggui"
     compileSdk {
-        version = release(36)
+        version = release(37)
     }
-    buildToolsVersion = "36.0.0"
+    buildToolsVersion = "37.0.0"
     ndkVersion = providers.gradleProperty("repkgNdkVersion").orElse("27.2.12479018").get()
 
     defaultConfig {
         applicationId = "com.naihe.repkggui"
         minSdk = 31
-        targetSdk = 35
+        targetSdk = 37
         versionCode = 2
         versionName = "1.2.0"
 

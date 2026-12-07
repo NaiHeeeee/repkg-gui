@@ -52,7 +52,6 @@ import com.naihe.repkggui.core.AppSettings
 import com.naihe.repkggui.ui.components.IosSheet
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
-import com.naihe.repkggui.ui.theme.TerracottaLightAccent
 import com.naihe.repkggui.ui.theme.resolveThemeColorScheme
 import com.naihe.repkggui.ui.theme.formatHexRgb
 import com.naihe.repkggui.ui.theme.hslToColor
@@ -66,7 +65,7 @@ internal fun resolveAccentSelection(initialAccentArgb: Int?, hasEdited: Boolean,
 internal fun AccentColorSheet(settings: AppSettings, onUpdate: ((AppSettings) -> AppSettings) -> Unit, onDismiss: () -> Unit) {
     val isDark = LocalIsDarkTheme.current
     val initialSeed = settings.customAccentArgb?.let { Color(it or 0xFF000000.toInt()) }
-        ?: TerracottaLightAccent
+        ?: resolveThemeColorScheme(null, isDark = false).primary
     val initialHsl = remember(initialSeed) { rgbToHsl(initialSeed) }
     var hue by rememberSaveable { mutableFloatStateOf(initialHsl[0]) }
     var saturation by rememberSaveable { mutableFloatStateOf(initialHsl[1].coerceIn(0f, 1f)) }
