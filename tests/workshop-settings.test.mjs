@@ -733,6 +733,8 @@ test('version-manager stages all release versions and preserves dependency versi
   const prevCwd = process.cwd();
   try {
     const dependency = '[[package]]\nname = "dependency"\nversion = "0.9.0"\n';
+    const gradleBefore = 'android {\n    defaultConfig {\n        versionCode = 2\n        versionName = "0.9.0"\n    }\n}\n';
+    const gradleAfter = 'android {\n    defaultConfig {\n        versionCode = 3\n        versionName = "0.9.1"\n    }\n}\n';
     const files = [
       ['package.json', '', '{"version": "0.9.0"}\n'],
       ['src-tauri/tauri.conf.json', '', '{"version": "0.9.0"}\n'],
@@ -741,6 +743,7 @@ test('version-manager stages all release versions and preserves dependency versi
       ['installer/src-tauri/tauri.conf.json', '', '{"version": "0.9.0"}\n'],
       ['installer/src-tauri/Cargo.toml', '', '[package]\nversion = "0.9.0"\n'],
       ['installer/src-tauri/Cargo.lock', dependency + '\n', '[[package]]\r\nname = "repkg-gui-installer"\r\nversion = "0.9.0"\r\n'],
+      ['android/app/build.gradle.kts', '', gradleBefore],
     ];
     for (const [file, prefix, versionEntry] of files) {
       const fixture = path.join(tempRoot, file);
@@ -767,8 +770,19 @@ test('version-manager stages all release versions and preserves dependency versi
 
     await updateAllVersions('0.9.1');
     for (const [file, prefix, versionEntry] of files) {
-      assert.equal(fs.readFileSync(file, 'utf8'), prefix + versionEntry.replace('0.9.0', '0.9.1'), file);
+      const expected = file === 'android/app/build.gradle.kts'
+        ? gradleAfter
+        : prefix + versionEntry.replace('0.9.0', '0.9.1');
+      assert.equal(fs.readFileSync(file, 'utf8'), expected, file);
     }
+
+    // Scoped android-only bump leaves desktop versions untouched and increments versionCode again
+    await updateAllVersions('0.9.2', fs, { scope: 'android' });
+    assert.equal(fs.readFileSync('package.json', 'utf8'), '{"version": "0.9.1"}\n');
+    assert.equal(
+      fs.readFileSync('android/app/build.gradle.kts', 'utf8'),
+      'android {\n    defaultConfig {\n        versionCode = 4\n        versionName = "0.9.2"\n    }\n}\n'
+    );
   } finally {
     process.chdir(prevCwd);
     fs.rmSync(tempRoot, { recursive: true, force: true });

@@ -2,15 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  buildDownloadSection,
   composeReleaseNotes,
   extractChangelogSection,
-  normalizeVersionFromTag
+  normalizeVersionFromTag,
+  parsePlatformFromTag
 } from '../scripts/build-release-notes.mjs';
 
-test('normalizeVersionFromTag handles desktop and android tags', () => {
+test('normalizeVersionFromTag and parsePlatformFromTag handle unified and platform tags', () => {
   assert.equal(normalizeVersionFromTag('v1.1.0'), '1.1.0');
   assert.equal(normalizeVersionFromTag('android-v1.2.3'), '1.2.3');
+  assert.equal(normalizeVersionFromTag('macos-v2.0.0'), '2.0.0');
   assert.equal(normalizeVersionFromTag('0.6.3'), '0.6.3');
+
+  assert.equal(parsePlatformFromTag('v1.2.0'), null);
+  assert.equal(parsePlatformFromTag('android-v1.2.3'), 'android');
+  assert.equal(parsePlatformFromTag('windows-v1.2.3'), 'windows');
+  assert.equal(parsePlatformFromTag('macos-v2.0.0'), 'macos');
 });
 
 test('extractChangelogSection extracts matching version cleanly from repo changelogs', () => {
@@ -25,7 +33,7 @@ test('extractChangelogSection extracts matching version cleanly from repo change
   assert.doesNotMatch(enSection, /## \[1\.0\.0\]/);
 });
 
-test('composeReleaseNotes embeds bilingual sections and full changelog links', () => {
+test('composeReleaseNotes embeds download badges, OS table, bilingual sections, and full changelog links', () => {
   const zh = readFileSync('CHANGELOG.md', 'utf8');
   const en = readFileSync('CHANGELOG_en.md', 'utf8');
   const notes = composeReleaseNotes({
@@ -36,13 +44,31 @@ test('composeReleaseNotes embeds bilingual sections and full changelog links', (
     tagAnnotation: 'ignored when changelog section exists'
   });
 
+  assert.match(
+    notes,
+    /https:\/\/img\.shields\.io\/github\/downloads\/NaiHeeeee\/repkg-gui\/v1\.1\.0\/total\?style=flat-square&logo=github/
+  );
+  assert.match(
+    notes,
+    /https:\/\/github\.com\/NaiHeeeee\/repkg-gui\/releases\/download\/v1\.1\.0\/repkg-gui_1\.1\.0_x64-installer\.exe/
+  );
+  assert.match(
+    notes,
+    /https:\/\/github\.com\/NaiHeeeee\/repkg-gui\/releases\/download\/v1\.1\.0\/repkg-gui_1\.1\.0_x64\.zip/
+  );
+  assert.match(
+    notes,
+    /https:\/\/github\.com\/NaiHeeeee\/repkg-gui\/releases\/download\/v1\.1\.0\/repkg-gui_1\.1\.0_android-arm64-v8a\.apk/
+  );
+  assert.match(notes, /<td>Windows<\/td>/);
+  assert.match(notes, /<td>Android<\/td>/);
   assert.match(notes, /repkg-core/);
   assert.match(notes, /<summary>English Changelog<\/summary>/);
   assert.match(notes, /https:\/\/github\.com\/NaiHeeeee\/repkg-gui\/blob\/v1\.1\.0\/CHANGELOG\.md/);
   assert.match(notes, /https:\/\/github\.com\/NaiHeeeee\/repkg-gui\/blob\/v1\.1\.0\/CHANGELOG_en\.md/);
 });
 
-test('composeReleaseNotes falls back to git tag annotation when version is not yet in changelog', () => {
+test('composeReleaseNotes scopes platform tags to matching OS downloads and falls back to git tag annotation', () => {
   const notes = composeReleaseNotes({
     tag: 'android-v9.9.9',
     repo: 'NaiHeeeee/repkg-gui',
@@ -51,6 +77,23 @@ test('composeReleaseNotes falls back to git tag annotation when version is not y
     tagAnnotation: '- Hotfix release note from git tag'
   });
 
+  assert.match(notes, /<td>Android<\/td>/);
+  assert.match(
+    notes,
+    /https:\/\/github\.com\/NaiHeeeee\/repkg-gui\/releases\/download\/android-v9\.9\.9\/repkg-gui_9\.9\.9_android-arm64-v8a\.apk/
+  );
+  assert.doesNotMatch(notes, /<td>Windows<\/td>/);
+  assert.doesNotMatch(notes, /x64-installer\.exe/);
   assert.match(notes, /Hotfix release note from git tag/);
   assert.match(notes, /blob\/android-v9\.9\.9\/CHANGELOG\.md/);
+
+  assert.equal(buildDownloadSection({ tag: '', repo: 'NaiHeeeee/repkg-gui' }), '');
+
+  const windowsOnly = buildDownloadSection({
+    tag: 'v1.2.0',
+    repo: 'NaiHeeeee/repkg-gui',
+    platformIds: ['windows']
+  });
+  assert.match(windowsOnly, /<td>Windows<\/td>/);
+  assert.doesNotMatch(windowsOnly, /<td>Android<\/td>/);
 });

@@ -1,0 +1,203 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      desktop_rust: ${{ steps.filter.outputs.desktop_rust }}
+      android: ${{ steps.filter.outputs.android }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect changed components
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          frontend="false"
+          desktop_rust="false"
+          android="false"
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            frontend="true"
+            desktop_rust="true"
+            android="true"
+          else
+            changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" || true)"
+            if [[ -z "$changed" ]]; then
+              frontend="true"
+              desktop_rust="true"
+              android="true"
+            else
+              if grep -qE '^(src/|tests/|scripts/|package\.json$|pnpm-lock\.yaml$|tsconfig\.json$|vite\.config\.|\.github/workflows/(ci|release)\.yml$)' <<< "$changed"; then
+                frontend="true"
+              fi
+              if grep -qE '^(src-tauri/|installer/|\.github/workflows/(ci|release)\.yml$)' <<< "$changed"; then
+                desktop_rust="true"
+              fi
+              if grep -qE '^(android/|src-tauri/crates/repkg-core/|\.github/workflows/(ci|release)\.yml$)' <<< "$changed"; then
+                android="true"
+              fi
+            fi
+          fi
+
+          {
+            echo "frontend=$frontend"
+            echo "desktop_rust=$desktop_rust"
+            echo "android=$android"
+          } >> "$GITHUB_OUTPUT"
+
+  frontend:
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: '9.15.9'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run typecheck and unit tests
+        run: |
+          pnpm run typecheck
+          node --test tests/*.test.mjs
+
+      - name: Build frontend
+        run: pnpm run build:frontend
+
+  desktop-rust:
+    needs: changes
+    if: ${{ needs.changes.outputs.desktop_rust == 'true' }}
+    runs-on: windows-2025
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-desktop-rust
+          workspaces: |
+            src-tauri -> target
+
+      - name: Run desktop Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
+
+  android:
+    needs: changes
+    if: ${{ needs.changes.outputs.android == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      ANDROID_COMPILE_SDK: '36'
+      ANDROID_BUILD_TOOLS: '36.0.0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-android-rust-jni
+          workspaces: |
+            android/rust-jni -> target
+
+      - name: Run Android Rust JNI tests
+        run: cargo test --locked --manifest-path android/rust-jni/Cargo.toml
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Resolve Android SDK root
+        id: android_sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=${sdk_root}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Android SDK platform and build-tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.android_sdk.outputs.root }}/platforms/android-${{ env.ANDROID_COMPILE_SDK }}
+            ${{ steps.android_sdk.outputs.root }}/build-tools/${{ env.ANDROID_BUILD_TOOLS }}
+          key: ci-android-sdk-${{ runner.os }}-api${{ env.ANDROID_COMPILE_SDK }}-bt${{ env.ANDROID_BUILD_TOOLS }}
+
+      - name: Ensure Android SDK 36 and Build-Tools 36.0.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${{ steps.android_sdk.outputs.root }}"
+          sdkmanager="${sdk_root}/cmdline-tools/latest/bin/sdkmanager"
+          missing=()
+          [[ -d "${sdk_root}/platforms/android-${ANDROID_COMPILE_SDK}" ]] || missing+=("platforms;android-${ANDROID_COMPILE_SDK}")
+          [[ -d "${sdk_root}/build-tools/${ANDROID_BUILD_TOOLS}" ]] || missing+=("build-tools;${ANDROID_BUILD_TOOLS}")
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses > /dev/null)
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            "$sdkmanager" --sdk_root="$sdk_root" "${missing[@]}"
+          fi
+          echo "ANDROID_HOME=${sdk_root}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${sdk_root}" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Run Android unit tests and Lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          pushd android > /dev/null
+          ./gradlew --no-daemon testDebugUnitTest lintDebug --console=plain
+          popd > /dev/null
+          python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse('android/app/build/reports/lint-results-debug.xml').getroot()
+          errors = [el for el in root.findall('issue') if el.get('severity') in ('Error', 'Fatal')]
+          print(f'Android Lint: {len(errors)} error(s)')
+          for el in errors[:20]:
+              print(f"::error::{el.get('id')}: {el.get('message')}")
+          sys.exit(1 if errors else 0)
+          PY

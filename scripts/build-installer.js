@@ -15,12 +15,14 @@ const installerTarget = process.env.CARGO_TARGET_DIR
   : path.join(installerDir, 'target');
 const payloadDir = path.resolve(rootDir, process.env.REPKG_INSTALL_PAYLOAD_DIR || path.join(installedDir, 'payload'));
 
+const lockedArgs = process.argv.includes('--locked') || process.env.CI === 'true' ? ['--locked'] : [];
+
 if (!process.argv.includes('--skip-frontend')) {
   execSync('pnpm run build:frontend', { cwd: rootDir, stdio: 'inherit' });
 }
 console.log('[build-installer] Building the dynamic app and extraction DLL...');
 execFileSync('cargo', [
-  'build', '--release', '--target-dir', dynamicTarget,
+  'build', '--release', ...lockedArgs, '--target-dir', dynamicTarget,
   '-p', 'repkg-gui', '-p', 'repkg-core', '--features', 'repkg-gui/dynamic-core',
 ], { cwd: appDir, stdio: 'inherit' });
 
@@ -36,7 +38,7 @@ for (const [source, name] of payload) {
 }
 
 console.log('[build-installer] Compressing and embedding the installation payload...');
-execFileSync('cargo', ['build', '--release', '--target-dir', installerTarget], {
+execFileSync('cargo', ['build', '--release', ...lockedArgs, '--target-dir', installerTarget], {
   cwd: installerDir,
   stdio: 'inherit',
   env: { ...process.env, REPKG_APP_VERSION: version, REPKG_INSTALL_PAYLOAD_DIR: payloadDir },

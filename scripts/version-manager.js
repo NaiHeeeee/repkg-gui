@@ -2,7 +2,7 @@
 
 /**
  * 版本管理脚本
- * 在运行 tauri build 时管理版本号更新
+ * 统一管理桌面端与 Android 端版本号（支持 --desktop / --android 单独更新）
  */
 
 import fs from 'fs';
@@ -10,7 +10,6 @@ import path from 'path';
 import readline from 'readline';
 import { fileURLToPath } from 'url';
 
-// 颜色工具
 const colors = {
   reset: '\x1b[0m',
   red: '\x1b[31m',
@@ -23,30 +22,61 @@ const colors = {
   gray: '\x1b[90m'
 };
 
-// 需要更新的文件
 const jsonVersion = /"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"/;
 const cargoVersion = /^version[ \t]*=[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"/m;
-const VERSION_FILES = [
-  { path: 'package.json', pattern: jsonVersion },
-  { path: 'src-tauri/tauri.conf.json', pattern: jsonVersion },
-  { path: 'src-tauri/Cargo.toml', pattern: cargoVersion },
+const gradleVersionName = /^([ \t]*versionName[ \t]*=[ \t]*)"([0-9]+\.[0-9]+\.[0-9]+)"/m;
+const gradleVersionCode = /^([ \t]*versionCode[ \t]*=[ \t]*)(\d+)/m;
+
+export const DESKTOP_VERSION_FILES = [
+  { path: 'package.json', pattern: jsonVersion, scope: 'desktop' },
+  { path: 'src-tauri/tauri.conf.json', pattern: jsonVersion, scope: 'desktop' },
+  { path: 'src-tauri/Cargo.toml', pattern: cargoVersion, scope: 'desktop' },
   {
     path: 'src-tauri/Cargo.lock',
-    pattern: /^\[\[package\]\]\r?\nname = "repkg-gui"\r?\nversion = "([0-9]+\.[0-9]+\.[0-9]+)"/m
+    pattern: /^\[\[package\]\]\r?\nname = "repkg-gui"\r?\nversion = "([0-9]+\.[0-9]+\.[0-9]+)"/m,
+    scope: 'desktop'
   },
-  { path: 'installer/src-tauri/tauri.conf.json', pattern: jsonVersion },
-  { path: 'installer/src-tauri/Cargo.toml', pattern: cargoVersion },
+  { path: 'installer/src-tauri/tauri.conf.json', pattern: jsonVersion, scope: 'desktop' },
+  { path: 'installer/src-tauri/Cargo.toml', pattern: cargoVersion, scope: 'desktop' },
   {
     path: 'installer/src-tauri/Cargo.lock',
-    pattern: /^\[\[package\]\]\r?\nname = "repkg-gui-installer"\r?\nversion = "([0-9]+\.[0-9]+\.[0-9]+)"/m
+    pattern: /^\[\[package\]\]\r?\nname = "repkg-gui-installer"\r?\nversion = "([0-9]+\.[0-9]+\.[0-9]+)"/m,
+    scope: 'desktop'
   }
 ];
 
-/**
- * 读取当前版本号
- */
-function getCurrentVersion() {
+export const ANDROID_VERSION_FILES = [
+  {
+    path: 'android/app/build.gradle.kts',
+    pattern: gradleVersionName,
+    versionGroup: 2,
+    bumpVersionCode: true,
+    scope: 'android'
+  }
+];
+
+export const VERSION_FILES = [...DESKTOP_VERSION_FILES, ...ANDROID_VERSION_FILES];
+
+function resolveFiles(scope = 'all') {
+  if (scope === 'desktop') return DESKTOP_VERSION_FILES;
+  if (scope === 'android') return ANDROID_VERSION_FILES;
+  return VERSION_FILES;
+}
+
+function readVersionFromConfig(content, fileConfig) {
+  const match = content.match(fileConfig.pattern);
+  if (!match) return null;
+  return match[fileConfig.versionGroup ?? 1];
+}
+
+function getCurrentVersion(scope = 'all') {
   try {
+    if (scope === 'android') {
+      const gradle = fs.readFileSync('android/app/build.gradle.kts', 'utf8');
+      const match = gradle.match(gradleVersionName);
+      if (!match) throw new Error('在 android/app/build.gradle.kts 中未找到 versionName');
+      return match[2];
+    }
     const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
     return packageJson.version;
   } catch (error) {
@@ -55,21 +85,13 @@ function getCurrentVersion() {
   }
 }
 
-/**
- * 验证版本号格式
- */
 function isValidVersion(version) {
-  const regex = /^\d+\.\d+\.\d+$/;
-  return regex.test(version);
+  return /^\d+\.\d+\.\d+$/.test(version);
 }
 
-/**
- * 比较版本号
- */
 function compareVersions(v1, v2) {
   const parts1 = v1.split('.').map(Number);
   const parts2 = v2.split('.').map(Number);
-  
   for (let i = 0; i < 3; i++) {
     if (parts1[i] > parts2[i]) return 1;
     if (parts1[i] < parts2[i]) return -1;
@@ -77,9 +99,6 @@ function compareVersions(v1, v2) {
   return 0;
 }
 
-/**
- * 交互式获取新版本号
- */
 async function getNewVersion(currentVersion) {
   const rl = readline.createInterface({
     input: process.stdin,
@@ -88,97 +107,117 @@ async function getNewVersion(currentVersion) {
 
   return new Promise((resolve) => {
     function ask() {
-      rl.question(`${colors.cyan}请输入新版本号${colors.reset} (当前: ${colors.yellow}v${currentVersion}${colors.reset}, 直接回车取消): `, (input) => {
-        // 清理输入，移除重复字符和空格
-        const cleanInput = input.replace(/[^\d.]/g, '').replace(/\.{2,}/g, '.');
-        const newVersion = cleanInput.trim();
-        
-        if (newVersion === '') {
-          console.log(`${colors.gray}❌ 已取消版本更新${colors.reset}`);
-          rl.close();
-          resolve(null); // 返回null表示取消
-          return;
-        }
-        
-        if (!isValidVersion(newVersion)) {
-          console.log(`${colors.red}❌ 无效的版本号格式！${colors.reset}`);
-          console.log(`${colors.yellow}💡 提示：请使用 x.y.z 格式（如 1.2.3），只能包含数字和点${colors.reset}`);
-          ask();
-          return;
-        }
-        
-        if (compareVersions(newVersion, currentVersion) <= 0) {
-          console.log(`${colors.red}❌ 新版本号必须大于当前版本 ${currentVersion}${colors.reset}`);
-          ask();
-          return;
-        }
-        
-        // 二次确认
-        rl.question(`${colors.yellow}⚠️  确认将版本从 ${colors.cyan}v${currentVersion}${colors.reset} ${colors.yellow}更新为 ${colors.green}v${newVersion}${colors.reset} ${colors.yellow}？(Y/n): ${colors.reset}`, (confirm) => {
-          if (confirm.toLowerCase() === 'y' || confirm.toLowerCase() === 'yes' || confirm === '') {
-            rl.close();
-            resolve(newVersion);
-          } else {
+      rl.question(
+        `${colors.cyan}请输入新版本号${colors.reset} (当前: ${colors.yellow}v${currentVersion}${colors.reset}, 直接回车取消): `,
+        (input) => {
+          const cleanInput = input.replace(/[^\d.]/g, '').replace(/\.{2,}/g, '.');
+          const newVersion = cleanInput.trim();
+
+          if (newVersion === '') {
             console.log(`${colors.gray}❌ 已取消版本更新${colors.reset}`);
             rl.close();
-            resolve(null); // 返回null表示取消
+            resolve(null);
+            return;
           }
-        });
-      });
+
+          if (!isValidVersion(newVersion)) {
+            console.log(`${colors.red}❌ 无效的版本号格式！${colors.reset}`);
+            console.log(`${colors.yellow}💡 提示：请使用 x.y.z 格式（如 1.2.3），只能包含数字和点${colors.reset}`);
+            ask();
+            return;
+          }
+
+          if (compareVersions(newVersion, currentVersion) <= 0) {
+            console.log(`${colors.red}❌ 新版本号必须大于当前版本 ${currentVersion}${colors.reset}`);
+            ask();
+            return;
+          }
+
+          rl.question(
+            `${colors.yellow}⚠️  确认将版本从 ${colors.cyan}v${currentVersion}${colors.reset} ${colors.yellow}更新为 ${colors.green}v${newVersion}${colors.reset} ${colors.yellow}？(Y/n): ${colors.reset}`,
+            (confirm) => {
+              if (confirm.toLowerCase() === 'y' || confirm.toLowerCase() === 'yes' || confirm === '') {
+                rl.close();
+                resolve(newVersion);
+              } else {
+                console.log(`${colors.gray}❌ 已取消版本更新${colors.reset}`);
+                rl.close();
+                resolve(null);
+              }
+            }
+          );
+        }
+      );
     }
-    
+
     ask();
   });
 }
 
-/**
- * 显示当前版本信息
- */
-function showCurrentVersion() {
-  const currentVersion = getCurrentVersion();
-  
+function showCurrentVersion(scope = 'all') {
+  const currentVersion = getCurrentVersion(scope);
+  const files = resolveFiles(scope);
   console.log(`${colors.cyan}📋 当前项目版本: ${colors.yellow}v${currentVersion}${colors.reset}\n`);
-  
-  // 检查版本一致性并显示具体文件的版本
+
   const versionDetails = [];
-  
-  VERSION_FILES.forEach(fileConfig => {
+  files.forEach((fileConfig) => {
     try {
       const content = fs.readFileSync(fileConfig.path, 'utf8');
-      const match = content.match(fileConfig.pattern);
-      const version = match ? match[1] : null;
-      versionDetails.push({ path: fileConfig.path, version });
-    } catch (error) {
-      versionDetails.push({ path: fileConfig.path, version: '读取失败' });
+      const version = readVersionFromConfig(content, fileConfig);
+      let extra = '';
+      if (fileConfig.bumpVersionCode) {
+        const codeMatch = content.match(gradleVersionCode);
+        if (codeMatch) extra = ` (versionCode=${codeMatch[2]})`;
+      }
+      versionDetails.push({ path: fileConfig.path, version, extra });
+    } catch {
+      versionDetails.push({ path: fileConfig.path, version: '读取失败', extra: '' });
     }
   });
-  
-  // 显示所有文件的版本信息
-  versionDetails.forEach(detail => {
-    console.log(`  ${detail.path}: ${detail.version ? `${colors.yellow}v${detail.version}${colors.reset}` : `${colors.red}未找到${colors.reset}`}`);
+
+  versionDetails.forEach((detail) => {
+    console.log(
+      `  ${detail.path}: ${detail.version ? `${colors.yellow}v${detail.version}${colors.reset}${detail.extra}` : `${colors.red}未找到${colors.reset}`}`
+    );
   });
-  
+
   return { currentVersion, versionDetails };
 }
 
 /**
- * 原子更新所有文件的版本号：先写入同目录临时文件再替换原文件，任一失败时回滚并抛出错误
+ * 原子更新所有目标文件的版本号：先写入同目录临时文件再替换原文件，任一失败时回滚并抛出错误。
+ * Android build.gradle.kts 在 versionName 变更时自动递增 versionCode。
  */
-export async function updateAllVersions(newVersion, io = fs) {
+export async function updateAllVersions(newVersion, io = fs, options = {}) {
+  const scope = options.scope ?? 'all';
+  const files = resolveFiles(scope);
   console.log(`${colors.cyan}🔄 正在更新版本号...${colors.reset}\n`);
 
   const prepared = [];
-  for (const [index, fileConfig] of VERSION_FILES.entries()) {
+  for (const [index, fileConfig] of files.entries()) {
     const filePath = fileConfig.path;
     const content = io.readFileSync(filePath, 'utf8');
     const match = content.match(fileConfig.pattern);
     if (!match) {
       throw new Error(`在 ${filePath} 中未找到版本号`);
     }
-    const oldVersion = match[1];
-    const newContent = content.replace(fileConfig.pattern, match[0].replace(oldVersion, newVersion));
+    const oldVersion = match[fileConfig.versionGroup ?? 1];
+    let newContent = content.replace(fileConfig.pattern, match[0].replace(oldVersion, newVersion));
+    let extraNote = '';
+
+    if (fileConfig.bumpVersionCode && oldVersion !== newVersion) {
+      const codeMatch = newContent.match(gradleVersionCode);
+      if (!codeMatch) {
+        throw new Error(`在 ${filePath} 中未找到 versionCode`);
+      }
+      const oldCode = Number(codeMatch[2]);
+      const nextCode = oldCode + 1;
+      newContent = newContent.replace(gradleVersionCode, `${codeMatch[1]}${nextCode}`);
+      extraNote = ` (versionCode ${oldCode} → ${nextCode})`;
+    }
+
     const tempPath = `${filePath}.ver-tmp-${process.pid}-${index}`;
-    prepared.push({ filePath, tempPath, originalContent: content, oldVersion, newContent });
+    prepared.push({ filePath, tempPath, originalContent: content, oldVersion, newContent, extraNote });
   }
 
   const cleanupTemps = (items) => {
@@ -203,7 +242,9 @@ export async function updateAllVersions(newVersion, io = fs) {
     for (const item of prepared) {
       io.renameSync(item.tempPath, item.filePath);
       replaced.push(item);
-      console.log(`${colors.green}✅ ${item.filePath}${colors.reset}: ${colors.cyan}${item.oldVersion}${colors.reset} → ${colors.green}${newVersion}${colors.reset}`);
+      console.log(
+        `${colors.green}✅ ${item.filePath}${colors.reset}: ${colors.cyan}${item.oldVersion}${colors.reset} → ${colors.green}${newVersion}${colors.reset}${item.extraNote}`
+      );
     }
   } catch (error) {
     cleanupTemps(prepared.slice(replaced.length));
@@ -219,113 +260,103 @@ export async function updateAllVersions(newVersion, io = fs) {
         try {
           io.writeFileSync(item.filePath, item.originalContent, 'utf8');
         } catch (fallbackError) {
-          console.error(`${colors.red}❌ 回滚 ${item.filePath} 失败:${colors.reset}`, fallbackError.message ?? rollbackError);
+          console.error(
+            `${colors.red}❌ 回滚 ${item.filePath} 失败:${colors.reset}`,
+            fallbackError.message ?? rollbackError
+          );
         }
       }
     }
     throw error;
   }
 
-  console.log(`\n${colors.green}✅ 版本号更新完成！${colors.reset} ${replaced.length}/${VERSION_FILES.length} 个文件已更新`);
+  console.log(`\n${colors.green}✅ 版本号更新完成！${colors.reset} ${replaced.length}/${files.length} 个文件已更新`);
 }
 
-/**
- * 提示用户输入统一版本号
- */
 function promptForUnifiedVersion(versionDetails) {
-  const versions = versionDetails.map(detail => detail.version).filter(v => v !== null && v !== '读取失败');
+  const versions = versionDetails
+    .map((detail) => detail.version)
+    .filter((v) => v !== null && v !== '读取失败');
   const uniqueVersions = [...new Set(versions)];
-  
-  // 检查是否需要统一版本
+
   if (uniqueVersions.length <= 1) {
     return Promise.resolve(null);
   }
-  
+
   console.log(`${colors.yellow}⚠️  检测到版本不一致，建议统一版本${colors.reset}`);
-  
+
   return new Promise((resolve) => {
     const rl = readline.createInterface({
       input: process.stdin,
       output: process.stdout
     });
-    
+
     const ask = () => {
       rl.question(`${colors.cyan}\n请输入要应用的统一版本号${colors.reset} (直接回车跳过): `, (input) => {
         const cleanInput = input.replace(/[^\d.]/g, '').replace(/\.{2,}/g, '.').trim();
-        
+
         if (cleanInput === '') {
           console.log(`${colors.gray}跳过版本统一${colors.reset}`);
           rl.close();
           resolve(null);
           return;
         }
-        
+
         if (!isValidVersion(cleanInput)) {
           console.log(`${colors.red}❌ 无效的版本号格式！${colors.reset}`);
           console.log(`${colors.yellow}💡 提示：请使用 x.y.z 格式（如 1.2.3），只能包含数字和点${colors.reset}`);
           ask();
           return;
         }
-        
+
         rl.close();
         resolve(cleanInput);
       });
     };
-    
+
     ask();
   });
 }
 
-/**
- * 主函数
- */
-async function main() {
-  console.log(`${colors.magenta}🔧 版本管理工具${colors.reset}\n`);
-  
-  // 显示当前版本
-  const { currentVersion, versionDetails } = showCurrentVersion();
-  
-  // 检查并提示统一版本
+async function main(scope) {
+  console.log(`${colors.magenta}🔧 版本管理工具${colors.reset} (范围: ${scope})\n`);
+
+  const { currentVersion, versionDetails } = showCurrentVersion(scope);
+
   const unifiedVersion = await promptForUnifiedVersion(versionDetails);
   if (unifiedVersion) {
-    await updateAllVersions(unifiedVersion);
+    await updateAllVersions(unifiedVersion, fs, { scope });
     console.log(`\n${colors.green}🎉 所有文件版本号已统一为 v${unifiedVersion}${colors.reset}`);
     return;
   }
-  
-  // 获取新版本号
+
   const newVersion = await getNewVersion(currentVersion);
-  
-  if (newVersion === null) {
-    // 用户取消了操作
-    return;
-  }
-  
-  // 更新所有文件的版本号
-  await updateAllVersions(newVersion);
+  if (newVersion === null) return;
+
+  await updateAllVersions(newVersion, fs, { scope });
   console.log(`\n${colors.green}🎉 版本号已成功更新为 v${newVersion}${colors.reset}`);
 }
 
-/**
- * 检查是否在 build 命令中调用
- */
 async function checkBuildCommand() {
   const args = process.argv.slice(2);
+  const scope = args.includes('--desktop')
+    ? 'desktop'
+    : args.includes('--android')
+      ? 'android'
+      : 'all';
 
   if (args.includes('--build')) {
-    console.log(`${colors.cyan}🔨 构建模式检测${colors.reset}\n`);
+    console.log(`${colors.cyan}🔨 构建模式检测${colors.reset} (范围: ${scope})\n`);
 
-    const { currentVersion, versionDetails } = showCurrentVersion();
+    const { currentVersion, versionDetails } = showCurrentVersion(scope);
 
-    // 检查并提示统一版本
     const unifiedVersion = await promptForUnifiedVersion(versionDetails);
     if (unifiedVersion) {
-      await updateAllVersions(unifiedVersion);
+      await updateAllVersions(unifiedVersion, fs, { scope });
       console.log(`\n${colors.green}🎉 所有文件版本号已统一为 v${unifiedVersion}${colors.reset}`);
       return;
     }
 
-    // 在构建模式下直接提示版本更新
     const rl = readline.createInterface({
       input: process.stdin,
       output: process.stdout
@@ -336,10 +367,13 @@ async function checkBuildCommand() {
     console.log(`${colors.gray}  直接回车保持当前版本${colors.reset}\n`);
 
     const input = await new Promise((resolve) => {
-      rl.question(`${colors.cyan}请输入新版本号${colors.reset} (当前: ${colors.yellow}v${currentVersion}${colors.reset}, 直接回车跳过): `, (answer) => {
-        rl.close();
-        resolve(answer);
-      });
+      rl.question(
+        `${colors.cyan}请输入新版本号${colors.reset} (当前: ${colors.yellow}v${currentVersion}${colors.reset}, 直接回车跳过): `,
+        (answer) => {
+          rl.close();
+          resolve(answer);
+        }
+      );
     });
 
     const cleanInput = input.replace(/[^\d.]/g, '').replace(/\.{2,}/g, '.').trim();
@@ -351,29 +385,27 @@ async function checkBuildCommand() {
     } else if (compareVersions(cleanInput, currentVersion) <= 0) {
       console.log(`${colors.red}❌ 新版本号必须大于当前版本，保持当前版本${colors.reset}`);
     } else {
-      await updateAllVersions(cleanInput);
+      await updateAllVersions(cleanInput, fs, { scope });
       console.log(`\n${colors.green}🎉 版本号已更新为 v${cleanInput}${colors.reset}`);
       console.log(`${colors.green}✅ 可以继续执行构建命令${colors.reset}`);
     }
   } else {
-    await main();
+    await main(scope);
   }
 }
 
-// 错误处理
 process.on('uncaughtException', (error) => {
   console.error(`${colors.red}❌ 未捕获的错误:${colors.reset}`, error);
   process.exit(1);
 });
 
-process.on('unhandledRejection', (reason, promise) => {
+process.on('unhandledRejection', (reason) => {
   console.error(`${colors.red}❌ 未处理的Promise拒绝:${colors.reset}`, reason);
   process.exit(1);
 });
 
-// 启动脚本
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  checkBuildCommand().catch(error => {
+  checkBuildCommand().catch((error) => {
     console.error(`${colors.red}❌ 版本管理执行失败:${colors.reset}`, error.message ?? error);
     process.exit(1);
   });

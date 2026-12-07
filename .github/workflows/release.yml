@@ -4,9 +4,27 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'windows-v[0-9]+.[0-9]+.[0-9]+'
+      - 'android-v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag to publish (e.g. v1.3.0, windows-v1.3.1, android-v1.3.1). Leave empty for dry-run build only.'
+        required: false
+        default: ''
+      platforms:
+        description: 'Platforms to build for dry-run (all, windows, android). Ignored when a platform-scoped tag is provided.'
+        required: false
+        type: choice
+        default: 'all'
+        options:
+          - all
+          - windows
+          - android
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -16,55 +34,165 @@ jobs:
     if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.version.outputs.number }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      release_name: ${{ steps.meta.outputs.release_name }}
+      publish_release: ${{ steps.meta.outputs.publish_release }}
+      build_windows: ${{ steps.meta.outputs.build_windows }}
+      build_android: ${{ steps.meta.outputs.build_android }}
+      published_platforms: ${{ steps.meta.outputs.published_platforms }}
+      windows_version: ${{ steps.meta.outputs.windows_version }}
+      android_version: ${{ steps.meta.outputs.android_version }}
+      apk_name: ${{ steps.meta.outputs.apk_name }}
 
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - name: Check release version
-        id: version
+      - name: Resolve release target and validate versions
+        id: meta
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
         run: |
-          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $ErrorActionPreference = 'Stop'
+
+          $releaseTag = ''
+          $publishRelease = 'false'
+          if ($env:EVENT_NAME -eq 'push') {
+            $releaseTag = $env:REF_NAME
+            $publishRelease = 'true'
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $candidateTag = $env:INPUT_TAG.Trim()
+            if ($candidateTag -notmatch '^(windows-|android-)?v[0-9]+\.[0-9]+\.[0-9]+$') {
+              throw "Invalid tag '$candidateTag'. Expected vX.Y.Z, windows-vX.Y.Z, or android-vX.Y.Z."
+            }
+            $releaseTag = $candidateTag
+            $publishRelease = 'true'
+          }
+
+          $buildWindows = 'false'
+          $buildAndroid = 'false'
+          if ($releaseTag -match '^windows-v') {
+            $buildWindows = 'true'
+          } elseif ($releaseTag -match '^android-v') {
+            $buildAndroid = 'true'
+          } elseif (-not [string]::IsNullOrEmpty($releaseTag)) {
+            $buildWindows = 'true'
+            $buildAndroid = 'true'
+          } else {
+            $sel = if ([string]::IsNullOrWhiteSpace($env:INPUT_PLATFORMS)) { 'all' } else { $env:INPUT_PLATFORMS }
+            if ($sel -eq 'all' -or $sel -eq 'windows') { $buildWindows = 'true' }
+            if ($sel -eq 'all' -or $sel -eq 'android') { $buildAndroid = 'true' }
+          }
+
+          $tagVersion = ''
+          $releaseName = ''
+          if (-not [string]::IsNullOrEmpty($releaseTag)) {
+            $tagVersion = ($releaseTag -replace '^(windows-|android-)?v', '')
+            if ($releaseTag -match '^windows-v') {
+              $releaseName = "Windows v$tagVersion"
+            } elseif ($releaseTag -match '^android-v') {
+              $releaseName = "Android v$tagVersion"
+            } else {
+              $releaseName = "v$tagVersion"
+            }
+          }
+
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           $tauri = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
           $installerTauri = Get-Content installer/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
           $appCargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           $installerCargo = (Select-String -Path installer/src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          if ($package.version -ne $version -or $tauri.version -ne $version -or $appCargo -ne $version -or $installerTauri.version -ne $version -or $installerCargo -ne $version) {
-            throw "Tag $env:GITHUB_REF_NAME does not match package.json ($($package.version)), src-tauri/tauri.conf.json ($($tauri.version)), src-tauri/Cargo.toml ($appCargo), installer/src-tauri/tauri.conf.json ($($installerTauri.version)), installer/src-tauri/Cargo.toml ($installerCargo)."
+          $windowsVersion = $package.version
+
+          if ($buildWindows -eq 'true') {
+            $expectedWin = if ($tagVersion) { $tagVersion } else { $windowsVersion }
+            if ($package.version -ne $expectedWin -or $tauri.version -ne $expectedWin -or $appCargo -ne $expectedWin -or $installerTauri.version -ne $expectedWin -or $installerCargo -ne $expectedWin) {
+              throw "Windows versions mismatch (expected $expectedWin): package.json=$($package.version), src-tauri/tauri.conf.json=$($tauri.version), src-tauri/Cargo.toml=$appCargo, installer/src-tauri/tauri.conf.json=$($installerTauri.version), installer/src-tauri/Cargo.toml=$installerCargo."
+            }
           }
-          "number=$version" >> $env:GITHUB_OUTPUT
+
+          $gradleText = Get-Content android/app/build.gradle.kts -Raw
+          $androidVersionMatch = [regex]::Match($gradleText, '(?m)^\s*versionName\s*=\s*"([^"]+)"')
+          $androidCodeMatch = [regex]::Match($gradleText, '(?m)^\s*versionCode\s*=\s*(\d+)')
+          if (-not $androidVersionMatch.Success -or -not $androidCodeMatch.Success) {
+            throw 'Failed to read versionName or versionCode from android/app/build.gradle.kts'
+          }
+          $androidVersion = $androidVersionMatch.Groups[1].Value
+          $androidCode = [int]$androidCodeMatch.Groups[1].Value
+
+          if ($buildAndroid -eq 'true') {
+            if ($androidCode -lt 1) {
+              throw "Android versionCode must be >= 1, got $androidCode"
+            }
+            if ($tagVersion -and $androidVersion -ne $tagVersion) {
+              throw "Tag '$releaseTag' ($tagVersion) does not match android/app/build.gradle.kts versionName ($androidVersion)."
+            }
+          }
+
+          $platformsList = @()
+          if ($buildWindows -eq 'true') { $platformsList += 'windows' }
+          if ($buildAndroid -eq 'true') { $platformsList += 'android' }
+          $publishedPlatforms = $platformsList -join ','
+          $apkName = "repkg-gui_${androidVersion}_android-arm64-v8a.apk"
+
+          @(
+            "release_tag=$releaseTag"
+            "release_name=$releaseName"
+            "publish_release=$publishRelease"
+            "build_windows=$buildWindows"
+            "build_android=$buildAndroid"
+            "published_platforms=$publishedPlatforms"
+            "windows_version=$windowsVersion"
+            "android_version=$androidVersion"
+            "apk_name=$apkName"
+          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Verify release notes generator
+        run: node --test tests/release-notes.test.mjs
 
       - uses: pnpm/action-setup@v6
+        if: ${{ steps.meta.outputs.build_windows == 'true' }}
         with:
           version: '9.15.9'
 
       - uses: actions/setup-node@v6
+        if: ${{ steps.meta.outputs.build_windows == 'true' }}
         with:
           node-version: '24'
           cache: 'pnpm'
 
       - name: Install frontend dependencies
+        if: ${{ steps.meta.outputs.build_windows == 'true' }}
         run: pnpm install --frozen-lockfile
 
-      - name: Run frontend tests
-        run: node --test tests/workshop-settings.test.mjs tests/release-notes.test.mjs
+      - name: Run all frontend unit tests
+        if: ${{ steps.meta.outputs.build_windows == 'true' }}
+        run: node --test tests/*.test.mjs
 
       - name: Build frontend
+        if: ${{ steps.meta.outputs.build_windows == 'true' }}
         run: pnpm run build:frontend
 
       - name: Upload frontend dist
+        if: ${{ steps.meta.outputs.build_windows == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: dist
           retention-days: 1
 
-  build-portable:
+  build-windows-portable:
     needs: prepare
+    if: ${{ needs.prepare.outputs.build_windows == 'true' }}
     runs-on: windows-2025
     env:
       CARGO_INCREMENTAL: 0
@@ -102,7 +230,7 @@ jobs:
 
       - name: Package portable ZIP
         env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.windows_version }}
         run: |
           $buildDir = 'src-tauri/target/release'
           $files = @(
@@ -110,9 +238,11 @@ jobs:
             'LICENSE'
             'src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt'
           )
-          Compress-Archive -LiteralPath $files `
-            -DestinationPath "$buildDir/repkg-gui_${env:RELEASE_VERSION}_x64.zip" `
-            -Force
+          $zipPath = "$buildDir/repkg-gui_${env:RELEASE_VERSION}_x64.zip"
+          Compress-Archive -LiteralPath $files -DestinationPath $zipPath -Force
+          if ((Get-Item -LiteralPath $zipPath).Length -le 0) {
+            throw "Expected non-empty portable ZIP at $zipPath"
+          }
 
       - name: Test Windows x64 portable app
         run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --workspace --features tauri/custom-protocol
@@ -121,12 +251,13 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: portable-zip
-          path: src-tauri/target/release/repkg-gui_${{ needs.prepare.outputs.version }}_x64.zip
+          path: src-tauri/target/release/repkg-gui_${{ needs.prepare.outputs.windows_version }}_x64.zip
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
 
-  build-installer:
+  build-windows-installer:
     needs: prepare
+    if: ${{ needs.prepare.outputs.build_windows == 'true' }}
     runs-on: windows-2025
     env:
       CARGO_INCREMENTAL: 0
@@ -163,28 +294,250 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
           REPKG_INSTALL_PAYLOAD_DIR: ${{ runner.temp }}\repkg-installer-payload
-        run: node scripts/build-installer.js --skip-frontend
+        run: node scripts/build-installer.js --skip-frontend --locked
 
       - name: Test Windows x64 standalone installer
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
-          REPKG_APP_VERSION: ${{ needs.prepare.outputs.version }}
+          REPKG_APP_VERSION: ${{ needs.prepare.outputs.windows_version }}
           REPKG_INSTALL_PAYLOAD_DIR: ${{ runner.temp }}\repkg-installer-payload
         run: cargo test --release --locked --manifest-path installer/src-tauri/Cargo.toml
+
+      - name: Verify standalone installer output
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.windows_version }}
+        run: |
+          $exePath = "src-tauri/target/release/bundle/installer/repkg-gui_${env:RELEASE_VERSION}_x64-installer.exe"
+          if (-not (Test-Path -LiteralPath $exePath) -or (Get-Item -LiteralPath $exePath).Length -le 0) {
+            throw "Expected non-empty standalone installer at $exePath"
+          }
 
       - name: Upload standalone installer
         uses: actions/upload-artifact@v7
         with:
           name: standalone-installer
-          path: src-tauri/target/release/bundle/installer/repkg-gui_${{ needs.prepare.outputs.version }}_x64-installer.exe
+          path: src-tauri/target/release/bundle/installer/repkg-gui_${{ needs.prepare.outputs.windows_version }}_x64-installer.exe
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
+
+  build-android-arm64:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.build_android == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      ANDROID_COMPILE_SDK: '36'
+      ANDROID_BUILD_TOOLS: '36.0.0'
+      ANDROID_NDK_VERSION: '27.2.12479018'
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Validate Android release signing secrets
+        id: signing_check
+        shell: bash
+        env:
+          PUBLISH_RELEASE: ${{ needs.prepare.outputs.publish_release }}
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_KEYSTORE" == "true" && "$HAS_STORE_PASS" == "true" && "$HAS_KEY_ALIAS" == "true" && "$HAS_KEY_PASS" == "true" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$PUBLISH_RELEASE" == "true" ]]; then
+            echo "::error::Missing Android signing secrets. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD before publishing a release."
+            exit 1
+          else
+            echo "::warning::Signing secrets not configured; workflow_dispatch dry-run will build an unsigned APK artifact."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Resolve Android SDK root
+        id: android_sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=${sdk_root}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Android SDK platform, build-tools, and NDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.android_sdk.outputs.root }}/platforms/android-${{ env.ANDROID_COMPILE_SDK }}
+            ${{ steps.android_sdk.outputs.root }}/build-tools/${{ env.ANDROID_BUILD_TOOLS }}
+            ${{ steps.android_sdk.outputs.root }}/ndk/${{ env.ANDROID_NDK_VERSION }}
+          key: android-sdk-${{ runner.os }}-api${{ env.ANDROID_COMPILE_SDK }}-bt${{ env.ANDROID_BUILD_TOOLS }}-ndk${{ env.ANDROID_NDK_VERSION }}
+
+      - name: Ensure Android SDK 36, Build-Tools 36.0.0, and NDK 27
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${{ steps.android_sdk.outputs.root }}"
+          sdkmanager="${sdk_root}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "::error::Preinstalled sdkmanager not found at $sdkmanager"
+            exit 1
+          fi
+          missing=()
+          [[ -d "${sdk_root}/platform-tools" ]] || missing+=("platform-tools")
+          [[ -d "${sdk_root}/platforms/android-${ANDROID_COMPILE_SDK}" ]] || missing+=("platforms;android-${ANDROID_COMPILE_SDK}")
+          [[ -d "${sdk_root}/build-tools/${ANDROID_BUILD_TOOLS}" ]] || missing+=("build-tools;${ANDROID_BUILD_TOOLS}")
+          [[ -d "${sdk_root}/ndk/${ANDROID_NDK_VERSION}" ]] || missing+=("ndk;${ANDROID_NDK_VERSION}")
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses > /dev/null)
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "Installing missing Android SDK packages: ${missing[*]}"
+            "$sdkmanager" --sdk_root="$sdk_root" "${missing[@]}"
+          else
+            echo "All required Android SDK packages restored from cache."
+          fi
+          {
+            echo "ANDROID_HOME=${sdk_root}"
+            echo "ANDROID_SDK_ROOT=${sdk_root}"
+            echo "ANDROID_NDK_HOME=${sdk_root}/ndk/${ANDROID_NDK_VERSION}"
+          } >> "$GITHUB_ENV"
+          {
+            echo "${sdk_root}/cmdline-tools/latest/bin"
+            echo "${sdk_root}/platform-tools"
+          } >> "$GITHUB_PATH"
+
+      - name: Set up Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust JNI build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-arm64-v8a
+          workspaces: |
+            android/rust-jni -> target
+
+      - name: Install cargo-binstall
+        uses: taiki-e/install-action@cargo-binstall
+
+      - name: Install cargo-ndk
+        shell: bash
+        run: cargo binstall --no-confirm cargo-ndk@4.1.2
+
+      - name: Run Rust JNI unit tests
+        shell: bash
+        run: cargo test --locked --manifest-path android/rust-jni/Cargo.toml
+
+      - name: Cross-compile librepkg_android.so (arm64-v8a)
+        shell: bash
+        run: |
+          set -euo pipefail
+          pushd android/rust-jni > /dev/null
+          cargo ndk -t arm64-v8a -P 31 -o ../app/src/main/jniLibs build --release --locked
+          popd > /dev/null
+          # repkg-core is statically linked via rlib; drop unused cdylib output
+          rm -f android/app/src/main/jniLibs/arm64-v8a/librepkg_core.so
+          ls -lh android/app/src/main/jniLibs/arm64-v8a/librepkg_android.so
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Decode Android release keystore
+        if: ${{ steps.signing_check.outputs.signed == 'true' }}
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          keystore_path="${RUNNER_TEMP}/repkg-gui-release.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n' | base64 --decode > "$keystore_path"
+          chmod 600 "$keystore_path"
+          echo "REPKG_ANDROID_KEYSTORE_PATH=${keystore_path}" >> "$GITHUB_ENV"
+
+      - name: Run Android tests, lint, and assemble Release APK
+        shell: bash
+        env:
+          REPKG_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          REPKG_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          REPKG_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          pushd android > /dev/null
+          ./gradlew --no-daemon testDebugUnitTest testReleaseUnitTest lintDebug assembleRelease --console=plain
+          popd > /dev/null
+          python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse('android/app/build/reports/lint-results-debug.xml').getroot()
+          errors = [el for el in root.findall('issue') if el.get('severity') in ('Error', 'Fatal')]
+          print(f'Android Lint: {len(errors)} error(s)')
+          for el in errors[:20]:
+              print(f"::error::{el.get('id')}: {el.get('message')}")
+          sys.exit(1 if errors else 0)
+          PY
+
+      - name: Clean up temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/repkg-gui-release.jks"
+
+      - name: Verify APK contents, signature, and stage output
+        shell: bash
+        env:
+          SIGNED: ${{ steps.signing_check.outputs.signed }}
+          APK_NAME: ${{ needs.prepare.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$SIGNED" == "true" ]]; then
+            src_apk="android/app/build/outputs/apk/release/app-release.apk"
+          else
+            src_apk="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          fi
+
+          if [[ ! -f "$src_apk" ]]; then
+            echo "::error::Expected APK not found at $src_apk"
+            exit 1
+          fi
+
+          unzip -l "$src_apk" | grep -q 'lib/arm64-v8a/librepkg_android.so'
+          unzip -l "$src_apk" | grep -q 'assets/licenses/AndroidLiquidGlass-LICENSE'
+
+          if [[ "$SIGNED" == "true" ]]; then
+            "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "$src_apk"
+          fi
+
+          mkdir -p android-release-assets
+          cp "$src_apk" "android-release-assets/${APK_NAME}"
+          ls -lh "android-release-assets/${APK_NAME}"
+
+      - name: Upload Android arm64-v8a APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-arm64-v8a-apk
+          path: android-release-assets/${{ needs.prepare.outputs.apk_name }}
+          compression-level: 0
+          retention-days: 7
 
   publish:
     needs:
       - prepare
-      - build-portable
-      - build-installer
+      - build-windows-portable
+      - build-windows-installer
+      - build-android-arm64
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.publish_release == 'true' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -197,32 +550,60 @@ jobs:
           persist-credentials: false
 
       - name: Download portable ZIP
+        if: ${{ needs.prepare.outputs.build_windows == 'true' }}
         uses: actions/download-artifact@v8
         with:
           name: portable-zip
           path: release-assets
 
       - name: Download standalone installer
+        if: ${{ needs.prepare.outputs.build_windows == 'true' }}
         uses: actions/download-artifact@v8
         with:
           name: standalone-installer
           path: release-assets
 
-      - name: Build release notes with changelog
+      - name: Download Android arm64-v8a APK
+        if: ${{ needs.prepare.outputs.build_android == 'true' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: android-arm64-v8a-apk
+          path: release-assets
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release-assets && sha256sum -- * > "${RUNNER_TEMP}/SHA256SUMS.txt")
+          mv "${RUNNER_TEMP}/SHA256SUMS.txt" release-assets/SHA256SUMS.txt
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Build release notes with changelog and download table
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: node scripts/build-release-notes.mjs --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release-notes.md"
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          PUBLISHED_PLATFORMS: ${{ needs.prepare.outputs.published_platforms }}
+        run: node scripts/build-release-notes.mjs --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --platforms "$PUBLISHED_PLATFORMS" --out "$RUNNER_TEMP/release-notes.md"
+
+      - name: Resolve commit for a new release tag
+        id: release-target
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          # The pushed tag already identifies the commit for this release.
-          tag_name: ${{ github.ref_name }}
-          name: repkg-gui_${{ needs.prepare.outputs.version }}_x64
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          name: ${{ needs.prepare.outputs.release_name }}
+          target_commitish: ${{ steps.release-target.outputs.commit }}
           body_path: ${{ runner.temp }}/release-notes.md
           fail_on_unmatched_files: true
           # Reruns fill missing assets without deleting published downloads.
           overwrite_files: false
           files: |
-            release-assets/repkg-gui_${{ needs.prepare.outputs.version }}_x64-installer.exe
-            release-assets/repkg-gui_${{ needs.prepare.outputs.version }}_x64.zip
+            release-assets/*
