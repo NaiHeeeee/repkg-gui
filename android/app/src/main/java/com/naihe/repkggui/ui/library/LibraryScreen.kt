@@ -66,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -149,7 +150,7 @@ fun LibraryScreen(
     var pendingExtractItem by remember { mutableStateOf<WallpaperItem?>(null) }
 
     val hasActiveFilters = sortMode != LibrarySortMode.MODIFIED ||
-        sortDirection != SortDirection.DESCENDING ||
+        sortDirection != SortDirection.ASCENDING ||
         ratingFilter != AgeRatingFilter.ALL
 
     val importPicker = rememberLauncherForActivityResult(
@@ -162,6 +163,14 @@ fun LibraryScreen(
 
 
     val listState = rememberLazyGridState()
+    var lastAppliedSort by remember { mutableStateOf(sortMode to sortDirection) }
+    LaunchedEffect(sortMode, sortDirection) {
+        val current = sortMode to sortDirection
+        if (current != lastAppliedSort) {
+            lastAppliedSort = current
+            listState.scrollToItem(0)
+        }
+    }
     val latestBg by rememberUpdatedState(MaterialTheme.colorScheme.background)
     val screenBackdrop = rememberLayerBackdrop {
         drawRect(latestBg)
@@ -432,9 +441,7 @@ fun LibraryScreen(
                 onSortDirectionChange = { viewModel.setSortDirection(it) },
                 onRatingChange = { viewModel.setAgeRatingFilter(it) },
                 onReset = {
-                    viewModel.setSortMode(LibrarySortMode.MODIFIED)
-                    viewModel.setSortDirection(SortDirection.DESCENDING)
-                    viewModel.setAgeRatingFilter(AgeRatingFilter.ALL)
+                    viewModel.resetLibrarySortAndFilter()
                 }
             )
         }
@@ -771,11 +778,22 @@ private fun LibraryFilterSortSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(8.dp))
+            val directionLabels = when (sortMode) {
+                LibrarySortMode.MODIFIED -> listOf(
+                    stringResource(R.string.library_sort_modified_asc),
+                    stringResource(R.string.library_sort_modified_desc)
+                )
+                LibrarySortMode.NAME -> listOf(
+                    stringResource(R.string.library_sort_name_asc),
+                    stringResource(R.string.library_sort_name_desc)
+                )
+                LibrarySortMode.SIZE -> listOf(
+                    stringResource(R.string.library_sort_size_asc),
+                    stringResource(R.string.library_sort_size_desc)
+                )
+            }
             LiquidGlassSegmentedSelector(
-                options = listOf(
-                    stringResource(R.string.library_sort_asc),
-                    stringResource(R.string.library_sort_desc)
-                ),
+                options = directionLabels,
                 icons = listOf(
                     Icons.Rounded.ArrowUpward,
                     Icons.Rounded.ArrowDownward

@@ -44,8 +44,12 @@
     <string name="library_sort_name">名前</string>
     <string name="library_sort_size">サイズ</string>
     <string name="library_sort_direction_section">並び替え方向</string>
-    <string name="library_sort_desc">降順</string>
-    <string name="library_sort_asc">昇順</string>
+    <string name="library_sort_modified_asc">古い順</string>
+    <string name="library_sort_modified_desc">新しい順</string>
+    <string name="library_sort_name_asc">A → Z</string>
+    <string name="library_sort_name_desc">Z → A</string>
+    <string name="library_sort_size_asc">小さい順</string>
+    <string name="library_sort_size_desc">大きい順</string>
     <string name="library_filter_all">すべて</string>
     <string name="library_filter_everyone">全年齢</string>
     <string name="library_filter_questionable">注意</string>

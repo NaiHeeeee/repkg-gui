@@ -60,17 +60,19 @@
                       </div>
                   </div>
               </div>
-              <div class="flex shrink-0 items-center">
-                  <span id="name-sort-arrow" :class="{ 'opacity-0': sortKey !== 'name' }" class="sort-arrow mr-1 text-lg">{{ ascending ? '↑' : '↓' }}</span>
-                  <button id="sort-by-name" @click="sort('name')"
-                      class="h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm"
-                      >{{ t('buttons.sort_by_name') }}</button>
-              </div>
-              <div class="flex shrink-0 items-center">
-                  <span id="date-sort-arrow" :class="{ 'opacity-0': sortKey !== 'date' }" class="sort-arrow mr-1 text-lg">{{ ascending ? '↑' : '↓' }}</span>
-                  <button id="sort-by-date" @click="sort('date')"
-                      class="h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm"
-                      >{{ t('buttons.sort_by_date') }}</button>
+              <div class="flex shrink-0 items-center gap-2">
+                  <button id="sort-by-name" type="button" @click="sort('name')"
+                      :aria-pressed="sortKey === 'name'"
+                      class="sort-btn h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm inline-flex items-center gap-1.5">
+                      <span>{{ t('buttons.sort_by_name') }}</span>
+                      <span v-if="sortKey === 'name'" id="name-sort-arrow" aria-hidden="true" class="sort-arrow text-sm leading-none">{{ sortOrder === 'asc' ? '↑' : '↓' }}</span>
+                  </button>
+                  <button id="sort-by-date" type="button" @click="sort('date')"
+                      :aria-pressed="sortKey === 'date'"
+                      class="sort-btn h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm inline-flex items-center gap-1.5">
+                      <span>{{ t('buttons.sort_by_date') }}</span>
+                      <span v-if="sortKey === 'date'" id="date-sort-arrow" aria-hidden="true" class="sort-arrow text-sm leading-none">{{ sortOrder === 'asc' ? '↑' : '↓' }}</span>
+                  </button>
               </div>
           </div>
       </div>
@@ -144,9 +146,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { t } from '../i18n';
+import { language, t } from '../i18n';
 import { showDetails } from '../lib/details';
 import type { CardSelection } from '../lib/details';
+import { nextSortState, sortWallpapers, type LibrarySortKey } from '../lib/library-sort';
+import { saveSetting, settings } from '../lib/settings';
 import { loadWallpapers as load, status, loadError, scanErrors, wallpapers } from '../lib/workshop';
 import SpinnerIcon from './SpinnerIcon.vue';
 import WallpaperCard from './WallpaperCard.vue';
@@ -159,8 +163,8 @@ const ratings = ref([...allRatings]);
 const filterOpen = ref(false);
 const refreshing = ref(false);
 const menu = ref<(CardSelection & { x: number; y: number }) | null>(null);
-const sortKey = ref<'name' | 'date'>('date');
-const ascending = ref(false);
+const sortKey = computed(() => settings['library-sort-by']);
+const sortOrder = computed(() => settings['library-sort-order']);
 const page = ref(1);
 const perPage = 24;
 let refreshTimer: number | undefined;
@@ -168,21 +172,14 @@ let refreshTimer: number | undefined;
 const matching = computed(() => {
   const term = search.value.trim().toLowerCase();
   const filterRating = ratings.value.length > 0 && ratings.value.length < allRatings.length;
-  const direction = ascending.value ? 1 : -1;
-  return wallpapers.value.filter(wallpaper => {
+  const filtered = wallpapers.value.filter(wallpaper => {
     const matchesSearch = wallpaper.name.toLowerCase().includes(term) ||
       wallpaper.id.toLowerCase().includes(term) ||
       wallpaper.workshopId?.includes(term);
     const matchesRating = !filterRating || ratings.value.includes(wallpaper.contentRating?.toLowerCase() ?? '');
     return matchesSearch && matchesRating;
-  }).sort((a, b) => {
-    if (sortKey.value === 'name') return direction * a.name.localeCompare(b.name);
-    const aTime = Date.parse(a.modifiedDate ?? '');
-    const bTime = Date.parse(b.modifiedDate ?? '');
-    const aValid = Number.isFinite(aTime);
-    const bValid = Number.isFinite(bTime);
-    return aValid && bValid ? direction * (aTime - bTime) : Number(bValid) - Number(aValid);
   });
+  return sortWallpapers(filtered, sortKey.value, sortOrder.value, language.value);
 });
 const pageCount = computed(() => Math.ceil(matching.value.length / perPage));
 const visibleWallpapers = computed(() => matching.value.slice((page.value - 1) * perPage, page.value * perPage));
@@ -192,18 +189,16 @@ function resetPage() {
   if (home.value) home.value.scrollTop = 0;
 }
 
-function sort(key: typeof sortKey.value) {
-  ascending.value = sortKey.value === key ? !ascending.value : true;
-  sortKey.value = key;
+function sort(key: LibrarySortKey) {
+  const next = nextSortState(sortKey.value, sortOrder.value, key);
+  void saveSetting('library-sort-by', next.key);
+  void saveSetting('library-sort-order', next.order);
   resetPage();
 }
 
 async function refresh() {
   if (refreshing.value) return;
   refreshing.value = true;
-  ratings.value = [...allRatings];
-  sortKey.value = 'date';
-  ascending.value = false;
   await load();
   refreshTimer = window.setTimeout(() => { refreshing.value = false; }, 1000);
 }

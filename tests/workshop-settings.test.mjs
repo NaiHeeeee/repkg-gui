@@ -892,6 +892,8 @@ test('desktop reset replaces all settings after an in-flight preference write', 
     'extract-path-manual': 'C:\\custom-manual',
     'workshop-path': 'D:\\old-library',
     'workshop-paths': ['D:\\old-library'],
+    'library-sort-by': 'name',
+    'library-sort-order': 'asc',
     'custom-background': { enabled: true, opacity: 0.8, url: 'https://example.com/image.png', type: 'image' },
   };
   const disk = { ...original, 'other-version-setting': true };
@@ -951,6 +953,8 @@ test('desktop reset replaces all settings after an in-flight preference write', 
       'extract-path': output,
       'extract-path-manual': output,
       'workshop-paths': [],
+      'library-sort-by': 'date',
+      'library-sort-order': 'desc',
       'custom-background': null,
     };
     assert.equal(writes.length, 2);

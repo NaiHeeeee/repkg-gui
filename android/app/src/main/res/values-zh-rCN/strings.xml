@@ -44,8 +44,12 @@
     <string name="library_sort_name">名称</string>
     <string name="library_sort_size">大小</string>
     <string name="library_sort_direction_section">排序方向</string>
-    <string name="library_sort_desc">降序</string>
-    <string name="library_sort_asc">升序</string>
+    <string name="library_sort_modified_asc">最早优先</string>
+    <string name="library_sort_modified_desc">最新优先</string>
+    <string name="library_sort_name_asc">A → Z</string>
+    <string name="library_sort_name_desc">Z → A</string>
+    <string name="library_sort_size_asc">从小到大</string>
+    <string name="library_sort_size_desc">从大到小</string>
     <string name="library_filter_all">全部</string>
     <string name="library_filter_everyone">全年龄</string>
     <string name="library_filter_questionable">家长指导</string>

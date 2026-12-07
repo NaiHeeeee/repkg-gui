@@ -365,14 +365,22 @@ input:checked+.toggle-slider:before {
   -webkit-app-region: no-drag;
 }
 
-/* 排序箭头样式 */
-.sort-arrow {
-  /* 使用透明度而不是 display: none 来防止布局变化 */
-  transition: opacity var(--motion-interaction) var(--motion-ease);
+/* 排序按钮与箭头样式 */
+.sort-btn[aria-pressed="true"] {
+  background-color: var(--accent-color);
+  border-color: var(--accent-color);
+  color: var(--accent-text);
+  font-weight: 500;
 }
 
-.sort-arrow:not(.opacity-0) {
-  opacity: 1;
+.sort-btn[aria-pressed="true"]:hover {
+  background-color: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--accent-text);
+}
+
+.sort-arrow {
+  transition: opacity var(--motion-interaction) var(--motion-ease);
 }
 
 .btn-blue,
@@ -652,8 +660,8 @@ input:checked+.toggle-slider:before {
 .nav-link:not(.active):hover,
 #refresh-wallpapers:hover,
 #content-rating-filter-btn:hover,
-#sort-by-name:hover,
-#sort-by-date:hover,
+#sort-by-name:not([aria-pressed="true"]):hover,
+#sort-by-date:not([aria-pressed="true"]):hover,
 #change-extract-path-manual:hover,
 #restore-default-extract-path-manual:hover,
 #add-workshop-path:hover,

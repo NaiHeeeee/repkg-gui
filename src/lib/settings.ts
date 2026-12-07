@@ -4,6 +4,12 @@ import type { Language } from '../i18n';
 import { call, isDesktop } from './desktop';
 import { notify } from './notifications';
 import { dedupePaths, joinPath, normalizePath } from './workshop';
+import {
+  isLibrarySortKey,
+  isLibrarySortOrder,
+  type LibrarySortKey,
+  type LibrarySortOrder
+} from './library-sort';
 
 type Theme = 'system' | 'light' | 'dark';
 export const extractFilterModes = ['all', 'media', 'only_exts', 'ignore_exts'] as const;
@@ -46,6 +52,8 @@ interface Settings {
   'extract-path': string;
   'extract-path-manual': string;
   'workshop-paths': string[];
+  'library-sort-by': LibrarySortKey;
+  'library-sort-order': LibrarySortOrder;
   'custom-background': BackgroundSettings | null;
 }
 
@@ -70,6 +78,8 @@ const defaults: Settings = {
   'extract-path': '',
   'extract-path-manual': '',
   'workshop-paths': [],
+  'library-sort-by': 'date',
+  'library-sort-order': 'desc',
   'custom-background': null
 };
 
@@ -187,6 +197,10 @@ function parseSettings(stored: Record<string, unknown>) {
       else if (value === 'system') parsed[key] = 'system';
     } else if (key === 'extract-filter-mode') {
       if (isExtractFilterMode(value)) parsed[key] = value;
+    } else if (key === 'library-sort-by') {
+      if (isLibrarySortKey(value)) parsed[key] = value;
+    } else if (key === 'library-sort-order') {
+      if (isLibrarySortOrder(value)) parsed[key] = value;
     } else if (typeof defaults[key] === 'boolean') {
       if (typeof value === 'boolean' || value === 'true' || value === 'false') {
         Object.assign(parsed, { [key]: value === true || value === 'true' });
@@ -590,6 +604,8 @@ function validateImportedSetting(key: keyof Settings, value: unknown) {
   if (key === 'workshop-paths') return Array.isArray(value) && value.every(item => typeof item === 'string');
   if (key === 'language') return isLanguage(value);
   if (key === 'extract-filter-mode') return isExtractFilterMode(value);
+  if (key === 'library-sort-by') return isLibrarySortKey(value);
+  if (key === 'library-sort-order') return isLibrarySortOrder(value);
   if (key === 'theme') {
     return value === 'light' || value === 'claude-light' || value === 'dark' || value === 'claude-dark' || value === 'system';
   }

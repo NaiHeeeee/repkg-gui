@@ -604,6 +604,101 @@ class CoreLogicTest {
         ThemeMode.entries.forEach { assertEquals(it, ThemeMode.fromWire(it.wireValue)) }
         AppLanguage.entries.forEach { assertEquals(it, AppLanguage.fromWire(it.wireValue)) }
         ExtractFilterMode.entries.forEach { assertEquals(it, ExtractFilterMode.fromWire(it.wireValue)) }
+        LibrarySortMode.entries.forEach { assertEquals(it, LibrarySortMode.fromWire(it.wireValue)) }
+        SortDirection.entries.forEach { assertEquals(it, SortDirection.fromWire(it.wireValue)) }
+
+        assertEquals(SortDirection.ASCENDING, LibrarySortMode.MODIFIED.defaultDirection())
+        assertEquals(SortDirection.ASCENDING, LibrarySortMode.NAME.defaultDirection())
+        assertEquals(SortDirection.ASCENDING, LibrarySortMode.SIZE.defaultDirection())
+        assertEquals(SortDirection.ASCENDING, SortDirection.fromWire(null))
+        assertEquals(SortDirection.ASCENDING, AppSettings().librarySortDirection)
+        assertEquals(SortDirection.ASCENDING, SortDirection.DESCENDING.flipped())
+        assertEquals(SortDirection.DESCENDING, SortDirection.ASCENDING.flipped())
+    }
+
+    @Test
+    fun librarySort_appliesNaturalNumericCollationStableTieBreakersAndSinksInvalidDates() {
+        fun item(id: String, title: String, modified: Long, size: Long) = WallpaperItem(
+            id = id,
+            filePath = "/wallpapers/$id.pkg",
+            fileName = "$id.pkg",
+            title = title,
+            description = null,
+            type = "scene",
+            contentRating = "Everyone",
+            tags = emptyList(),
+            previewPath = null,
+            fileSize = size,
+            lastModified = modified,
+            entryCount = 1,
+            texCount = 0,
+            isMpkg = false,
+            isManaged = false
+        )
+
+        val items = listOf(
+            item("id-10", "Wallpaper 10", modified = 200L, size = 500L),
+            item("id-2", "Wallpaper 2", modified = 200L, size = 500L),
+            item("id-2b", "Wallpaper 2", modified = 200L, size = 500L),
+            item("id-invalid", "Wallpaper 1", modified = 0L, size = 100L),
+            item("id-old", "Alpha", modified = 100L, size = 900L)
+        )
+
+        val byNameAsc = MainViewModel.filterAndSortWallpapers(
+            items = items,
+            query = "",
+            sortMode = LibrarySortMode.NAME,
+            sortDirection = SortDirection.ASCENDING,
+            ratingFilter = AgeRatingFilter.ALL,
+            locale = java.util.Locale.US
+        )
+        assertEquals(listOf("id-old", "id-invalid", "id-2", "id-2b", "id-10"), byNameAsc.map { it.id })
+
+        val byModifiedDesc = MainViewModel.filterAndSortWallpapers(
+            items = items,
+            query = "",
+            sortMode = LibrarySortMode.MODIFIED,
+            sortDirection = SortDirection.DESCENDING,
+            ratingFilter = AgeRatingFilter.ALL,
+            locale = java.util.Locale.US
+        )
+        assertEquals(listOf("id-2", "id-2b", "id-10", "id-old", "id-invalid"), byModifiedDesc.map { it.id })
+
+        val byModifiedAsc = MainViewModel.filterAndSortWallpapers(
+            items = items,
+            query = "",
+            sortMode = LibrarySortMode.MODIFIED,
+            sortDirection = SortDirection.ASCENDING,
+            ratingFilter = AgeRatingFilter.ALL,
+            locale = java.util.Locale.US
+        )
+        assertEquals(listOf("id-old", "id-2", "id-2b", "id-10", "id-invalid"), byModifiedAsc.map { it.id })
+
+        val bySizeDesc = MainViewModel.filterAndSortWallpapers(
+            items = items,
+            query = "",
+            sortMode = LibrarySortMode.SIZE,
+            sortDirection = SortDirection.DESCENDING,
+            ratingFilter = AgeRatingFilter.ALL,
+            locale = java.util.Locale.US
+        )
+        assertEquals(listOf("id-old", "id-2", "id-2b", "id-10", "id-invalid"), bySizeDesc.map { it.id })
+
+        val zhItems = listOf(
+            item("z", "张灯结彩", 1L, 1L),
+            item("a", "阿狸", 1L, 1L),
+            item("b", "白昼", 1L, 1L),
+            item("c", "晨曦", 1L, 1L)
+        )
+        val byZhName = MainViewModel.filterAndSortWallpapers(
+            items = zhItems,
+            query = "",
+            sortMode = LibrarySortMode.NAME,
+            sortDirection = SortDirection.ASCENDING,
+            ratingFilter = AgeRatingFilter.ALL,
+            locale = java.util.Locale.SIMPLIFIED_CHINESE
+        )
+        assertEquals(listOf("a", "b", "c", "z"), byZhName.map { it.id })
     }
 
     @Test

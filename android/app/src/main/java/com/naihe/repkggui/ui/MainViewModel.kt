@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.naihe.repkggui.BuildConfig
 import com.naihe.repkggui.R
 import com.naihe.repkggui.core.AgeRatingFilter
+import com.naihe.repkggui.core.AppLanguage
 import com.naihe.repkggui.core.AppSettings
 import com.naihe.repkggui.core.ExtractedRecordAvailability
 import com.naihe.repkggui.core.ExtractedWallpaperRecord
@@ -40,9 +41,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import java.text.Collator
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -102,11 +105,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private val _sortMode = MutableStateFlow(LibrarySortMode.MODIFIED)
-    val sortMode: StateFlow<LibrarySortMode> = _sortMode.asStateFlow()
+    val sortMode: StateFlow<LibrarySortMode> = settings
+        .map { it.librarySortMode }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = LibrarySortMode.MODIFIED
+        )
 
-    private val _sortDirection = MutableStateFlow(SortDirection.DESCENDING)
-    val sortDirection: StateFlow<SortDirection> = _sortDirection.asStateFlow()
+    val sortDirection: StateFlow<SortDirection> = settings
+        .map { it.librarySortDirection }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = SortDirection.ASCENDING
+        )
 
     private val _ageRatingFilter = MutableStateFlow(AgeRatingFilter.ALL)
     val ageRatingFilter: StateFlow<AgeRatingFilter> = _ageRatingFilter.asStateFlow()
@@ -114,11 +127,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val filteredWallpapers: StateFlow<List<WallpaperItem>> = combine(
         _allWallpapers,
         _searchQuery,
-        _sortMode,
-        _sortDirection,
+        settings,
         _ageRatingFilter
-    ) { items, query, sort, direction, rating ->
-        filterAndSortWallpapers(items, query, sort, direction, rating)
+    ) { items, query, currentSettings, rating ->
+        filterAndSortWallpapers(
+            items = items,
+            query = query,
+            sortMode = currentSettings.librarySortMode,
+            sortDirection = currentSettings.librarySortDirection,
+            ratingFilter = rating,
+            locale = resolveSortLocale(currentSettings.language)
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -184,11 +203,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSortMode(mode: LibrarySortMode) {
-        _sortMode.value = mode
+        if (settings.value.librarySortMode == mode) return
+        updateSettings { current ->
+            if (current.librarySortMode == mode) current
+            else current.copy(
+                librarySortMode = mode,
+                librarySortDirection = mode.defaultDirection()
+            )
+        }
     }
 
     fun setSortDirection(direction: SortDirection) {
-        _sortDirection.value = direction
+        if (settings.value.librarySortDirection == direction) return
+        updateSettings { current ->
+            if (current.librarySortDirection == direction) current
+            else current.copy(librarySortDirection = direction)
+        }
+    }
+
+    fun resetLibrarySortAndFilter() {
+        _ageRatingFilter.value = AgeRatingFilter.ALL
+        updateSettings { current ->
+            current.copy(
+                librarySortMode = LibrarySortMode.MODIFIED,
+                librarySortDirection = LibrarySortMode.MODIFIED.defaultDirection()
+            )
+        }
     }
 
     fun setAgeRatingFilter(filter: AgeRatingFilter) {
@@ -639,12 +679,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ): ExtractedWallpaperRecord? =
             records[item.extractedSourceKey]?.takeIf { it.matchesSourceFingerprint(item.contentFingerprint) }
 
+        internal fun resolveSortLocale(language: AppLanguage): Locale = when (language) {
+            AppLanguage.ZH_CN -> Locale.SIMPLIFIED_CHINESE
+            AppLanguage.ZH_TW -> Locale.TRADITIONAL_CHINESE
+            AppLanguage.EN_US -> Locale.US
+            AppLanguage.JA_JP -> Locale.JAPAN
+            AppLanguage.SYSTEM -> Locale.getDefault()
+        }
+
+        internal fun naturalCompare(a: String, b: String, collator: Collator): Int {
+            var ia = 0
+            var ib = 0
+            val lenA = a.length
+            val lenB = b.length
+            while (ia < lenA && ib < lenB) {
+                val ca = a[ia]
+                val cb = b[ib]
+                val aDigit = ca in '0'..'9'
+                val bDigit = cb in '0'..'9'
+                if (aDigit && bDigit) {
+                    val startA = ia
+                    while (ia < lenA && a[ia] in '0'..'9') ia++
+                    val startB = ib
+                    while (ib < lenB && b[ib] in '0'..'9') ib++
+
+                    var nzA = startA
+                    while (nzA < ia && a[nzA] == '0') nzA++
+                    var nzB = startB
+                    while (nzB < ib && b[nzB] == '0') nzB++
+
+                    val sigLenA = ia - nzA
+                    val sigLenB = ib - nzB
+                    if (sigLenA != sigLenB) return sigLenA.compareTo(sigLenB)
+                    for (k in 0 until sigLenA) {
+                        val diff = a[nzA + k].compareTo(b[nzB + k])
+                        if (diff != 0) return diff
+                    }
+                    val rawLenDiff = (ia - startA).compareTo(ib - startB)
+                    if (rawLenDiff != 0) return rawLenDiff
+                } else {
+                    val startA = ia
+                    while (ia < lenA && a[ia] !in '0'..'9') ia++
+                    val startB = ib
+                    while (ib < lenB && b[ib] !in '0'..'9') ib++
+                    val cmp = collator.compare(a.substring(startA, ia), b.substring(startB, ib))
+                    if (cmp != 0) return cmp
+                }
+            }
+            if (ia != lenA || ib != lenB) return (lenA - ia).compareTo(lenB - ib)
+            return a.compareTo(b)
+        }
+
         internal fun filterAndSortWallpapers(
             items: List<WallpaperItem>,
             query: String,
             sortMode: LibrarySortMode,
-            sortDirection: SortDirection = SortDirection.DESCENDING,
-            ratingFilter: AgeRatingFilter
+            sortDirection: SortDirection = SortDirection.ASCENDING,
+            ratingFilter: AgeRatingFilter,
+            locale: Locale = Locale.getDefault()
         ): List<WallpaperItem> {
             val trimmed = query.trim().lowercase(Locale.ROOT)
             val filtered = items.filter { item ->
@@ -655,19 +747,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     item.fileName.lowercase(Locale.ROOT).contains(trimmed) ||
                     item.tags.any { it.lowercase(Locale.ROOT).contains(trimmed) }
             }
-            val ascending = sortDirection == SortDirection.ASCENDING
-            return when (sortMode) {
-                LibrarySortMode.MODIFIED -> {
-                    if (ascending) filtered.sortedBy { it.lastModified }
-                    else filtered.sortedByDescending { it.lastModified }
-                }
-                LibrarySortMode.NAME -> {
-                    if (ascending) filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
-                    else filtered.sortedByDescending { it.title.lowercase(Locale.ROOT) }
-                }
-                LibrarySortMode.SIZE -> {
-                    if (ascending) filtered.sortedBy { it.fileSize }
-                    else filtered.sortedByDescending { it.fileSize }
+            val collator = Collator.getInstance(locale).apply {
+                strength = Collator.PRIMARY
+            }
+            val direction = if (sortDirection == SortDirection.ASCENDING) 1 else -1
+
+            fun tieBreak(a: WallpaperItem, b: WallpaperItem): Int {
+                val byTitle = naturalCompare(a.title, b.title, collator)
+                if (byTitle != 0) return byTitle
+                return naturalCompare(a.id, b.id, collator)
+            }
+
+            return filtered.sortedWith { a, b ->
+                when (sortMode) {
+                    LibrarySortMode.MODIFIED -> {
+                        val aValid = a.lastModified > 0L
+                        val bValid = b.lastModified > 0L
+                        if (aValid != bValid) {
+                            if (aValid) -1 else 1
+                        } else if (aValid && a.lastModified != b.lastModified) {
+                            direction * a.lastModified.compareTo(b.lastModified)
+                        } else {
+                            tieBreak(a, b)
+                        }
+                    }
+                    LibrarySortMode.NAME -> {
+                        val byTitle = naturalCompare(a.title, b.title, collator)
+                        if (byTitle != 0) direction * byTitle
+                        else naturalCompare(a.id, b.id, collator)
+                    }
+                    LibrarySortMode.SIZE -> {
+                        if (a.fileSize != b.fileSize) {
+                            direction * a.fileSize.compareTo(b.fileSize)
+                        } else {
+                            tieBreak(a, b)
+                        }
+                    }
                 }
             }
         }

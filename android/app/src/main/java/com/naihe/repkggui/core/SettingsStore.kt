@@ -55,15 +55,29 @@ enum class ExtractFilterMode(val wireValue: String) {
     }
 }
 
-enum class LibrarySortMode {
-    MODIFIED,
-    NAME,
-    SIZE
+enum class LibrarySortMode(val wireValue: String) {
+    MODIFIED("modified"),
+    NAME("name"),
+    SIZE("size");
+
+    fun defaultDirection(): SortDirection = SortDirection.ASCENDING
+
+    companion object {
+        fun fromWire(value: String?): LibrarySortMode =
+            entries.firstOrNull { it.wireValue == value } ?: MODIFIED
+    }
 }
 
-enum class SortDirection {
-    DESCENDING,
-    ASCENDING
+enum class SortDirection(val wireValue: String) {
+    DESCENDING("desc"),
+    ASCENDING("asc");
+
+    fun flipped(): SortDirection = if (this == ASCENDING) DESCENDING else ASCENDING
+
+    companion object {
+        fun fromWire(value: String?): SortDirection =
+            entries.firstOrNull { it.wireValue == value } ?: ASCENDING
+    }
 }
 
 enum class AgeRatingFilter {
@@ -92,7 +106,9 @@ data class AppSettings(
     val useProjectName: Boolean = true,
     val ignoreDirStructure: Boolean = false,
     val overwriteFiles: Boolean = false,
-    val autoCheckUpdates: Boolean = true
+    val autoCheckUpdates: Boolean = true,
+    val librarySortMode: LibrarySortMode = LibrarySortMode.MODIFIED,
+    val librarySortDirection: SortDirection = SortDirection.ASCENDING
 ) {
     fun parsedFilterExts(): List<String> =
         filterExts.split(',', ';', ' ')
@@ -146,6 +162,8 @@ class SettingsStore(private val context: Context) {
         val IGNORE_DIR_STRUCTURE = booleanPreferencesKey("ignore_dir_structure")
         val OVERWRITE_FILES = booleanPreferencesKey("overwrite_files")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val LIBRARY_SORT_MODE = stringPreferencesKey("library_sort_mode")
+        val LIBRARY_SORT_DIRECTION = stringPreferencesKey("library_sort_direction")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -181,6 +199,8 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.IGNORE_DIR_STRUCTURE] = updated.ignoreDirStructure
             prefs[Keys.OVERWRITE_FILES] = updated.overwriteFiles
             prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
+            prefs[Keys.LIBRARY_SORT_MODE] = updated.librarySortMode.wireValue
+            prefs[Keys.LIBRARY_SORT_DIRECTION] = updated.librarySortDirection.wireValue
         }
     }
 
@@ -217,7 +237,9 @@ class SettingsStore(private val context: Context) {
             useProjectName = prefs[Keys.USE_PROJECT_NAME] ?: defaults.useProjectName,
             ignoreDirStructure = prefs[Keys.IGNORE_DIR_STRUCTURE] ?: defaults.ignoreDirStructure,
             overwriteFiles = prefs[Keys.OVERWRITE_FILES] ?: defaults.overwriteFiles,
-            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: defaults.autoCheckUpdates
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: defaults.autoCheckUpdates,
+            librarySortMode = LibrarySortMode.fromWire(prefs[Keys.LIBRARY_SORT_MODE]),
+            librarySortDirection = SortDirection.fromWire(prefs[Keys.LIBRARY_SORT_DIRECTION])
         )
     }
 }

@@ -44,8 +44,12 @@
     <string name="library_sort_name">Name</string>
     <string name="library_sort_size">Size</string>
     <string name="library_sort_direction_section">Order</string>
-    <string name="library_sort_desc">Descending</string>
-    <string name="library_sort_asc">Ascending</string>
+    <string name="library_sort_modified_asc">Oldest first</string>
+    <string name="library_sort_modified_desc">Newest first</string>
+    <string name="library_sort_name_asc">A → Z</string>
+    <string name="library_sort_name_desc">Z → A</string>
+    <string name="library_sort_size_asc">Smallest</string>
+    <string name="library_sort_size_desc">Largest</string>
     <string name="library_filter_all">All</string>
     <string name="library_filter_everyone">Everyone</string>
     <string name="library_filter_questionable">Questionable</string>
