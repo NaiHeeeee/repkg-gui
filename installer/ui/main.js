@@ -91,7 +91,7 @@ const i18n = {
 
 const state = {
   lang: 'zh',
-  version: '1.2.0',
+  version: '',
   existingVersion: null,
   installScope: 'currentUser',
   currentUserDir: '',
@@ -176,8 +176,8 @@ function updateUpgradeBanner() {
   const banner = document.getElementById('upgrade-banner');
   const text = document.getElementById('upgrade-banner-text');
   const existing = state.existingVersion;
-  banner.hidden = !existing;
-  if (!existing) {
+  banner.hidden = !existing || !state.version;
+  if (!existing || !state.version) {
     text.textContent = '';
     return;
   }
@@ -393,7 +393,14 @@ async function init() {
       }
       state.requiredBytes = info.requiredBytes || state.requiredBytes;
 
-      document.getElementById('app-version').textContent = `v${state.version}`;
+      const versionPill = document.getElementById('app-version');
+      if (state.version) {
+        versionPill.textContent = `v${state.version}`;
+        versionPill.hidden = false;
+      } else {
+        versionPill.textContent = '';
+        versionPill.hidden = true;
+      }
       document.getElementById('scope-current-user').checked = state.installScope === 'currentUser';
       document.getElementById('scope-all-users').checked = state.installScope === 'allUsers';
       document.getElementById('install-uac-icon').hidden = state.installScope !== 'allUsers';

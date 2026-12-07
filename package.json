@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "tauri": "tauri",
+    "release": "node scripts/version-manager.js",
     "version:manage": "node scripts/version-manager.js",
+    "version:check": "node scripts/version-manager.js --check",
     "build:frontend": "pnpm run typecheck && vite build",
     "tauri:build": "pnpm run build:frontend && tauri build --config src-tauri/tauri.conf.json",
     "build:installer": "node scripts/build-installer.js",

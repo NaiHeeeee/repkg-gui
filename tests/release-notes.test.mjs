@@ -1,3 +1,7 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -5,8 +9,10 @@ import {
   buildDownloadSection,
   composeReleaseNotes,
   extractChangelogSection,
+  isMeaningfulTagAnnotation,
   normalizeVersionFromTag,
-  parsePlatformFromTag
+  parsePlatformFromTag,
+  resolveReleaseNotesSources
 } from '../scripts/build-release-notes.mjs';
 
 test('normalizeVersionFromTag and parsePlatformFromTag handle unified and platform tags', () => {
@@ -96,4 +102,75 @@ test('composeReleaseNotes scopes platform tags to matching OS downloads and fall
   });
   assert.match(windowsOnly, /<td>Windows<\/td>/);
   assert.doesNotMatch(windowsOnly, /<td>Android<\/td>/);
+});
+
+test('extractChangelogSection prefers platform-scoped heading before generic version heading', () => {
+  const md = [
+    '# Changelog',
+    '',
+    '## [android-v1.2.1] - 2026-12-08',
+    '- Android hotfix only',
+    '',
+    '## [windows-v1.2.1] - 2026-12-08',
+    '- Windows hotfix only',
+    '',
+    '## [1.2.1] - 2026-12-08',
+    '- Shared fallback'
+  ].join('\n');
+
+  assert.equal(extractChangelogSection(md, '1.2.1', { tag: 'android-v1.2.1' }), '- Android hotfix only');
+  assert.equal(extractChangelogSection(md, '1.2.1', { tag: 'windows-v1.2.1' }), '- Windows hotfix only');
+  assert.equal(extractChangelogSection(md, '1.2.1', { tag: 'v1.2.1' }), '- Shared fallback');
+  assert.equal(extractChangelogSection('# Changelog\n\n## [1.2.1]\n- Shared\n', '1.2.1', { tag: 'android-v1.2.1' }), '- Shared');
+});
+
+test('isMeaningfulTagAnnotation and --require-notes reject boilerplate-only release notes', () => {
+  assert.equal(isMeaningfulTagAnnotation('Release v1.3.0', 'v1.3.0'), false);
+  assert.equal(isMeaningfulTagAnnotation('release: android-v1.3.1', 'android-v1.3.1'), false);
+  assert.equal(isMeaningfulTagAnnotation('- Fixed crash on startup', 'v1.3.0'), true);
+
+  const missing = resolveReleaseNotesSources({
+    tag: 'v1.3.0',
+    zhChangelog: '# Changelog\n',
+    enChangelog: '# Changelog\n',
+    tagAnnotation: 'Release v1.3.0'
+  });
+  assert.equal(missing.hasNotes, false);
+
+  const zhOnly = resolveReleaseNotesSources({
+    tag: 'v1.3.0',
+    zhChangelog: '## [1.3.0] - 2026-12-08\n- 仅中文日志\n',
+    enChangelog: '# Changelog\n',
+    tagAnnotation: 'Release v1.3.0'
+  });
+  assert.equal(zhOnly.hasNotes, true);
+  assert.deepEqual(zhOnly.missingChangelogs, ['CHANGELOG_en.md']);
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'repkg-notes-cli-'));
+  try {
+    const zhFile = path.join(tempDir, 'CHANGELOG.md');
+    const enFile = path.join(tempDir, 'CHANGELOG_en.md');
+    fs.writeFileSync(zhFile, '# Changelog\n', 'utf8');
+    fs.writeFileSync(enFile, '# Changelog\n', 'utf8');
+    const scriptPath = path.resolve('scripts/build-release-notes.mjs');
+
+    const failRes = spawnSync(
+      process.execPath,
+      [scriptPath, '--tag', 'v9.8.7', '--zh', zhFile, '--en', enFile, '--require-notes'],
+      { encoding: 'utf8' }
+    );
+    assert.notEqual(failRes.status, 0);
+    assert.match(failRes.stderr, /Missing release notes/);
+
+    fs.writeFileSync(zhFile, '# Changelog\n\n## [9.8.7]\n- 修复问题\n', 'utf8');
+    const warnRes = spawnSync(
+      process.execPath,
+      [scriptPath, '--tag', 'v9.8.7', '--zh', zhFile, '--en', enFile, '--require-notes'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(warnRes.status, 0);
+    assert.match(warnRes.stderr, /CHANGELOG_en\.md/);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });

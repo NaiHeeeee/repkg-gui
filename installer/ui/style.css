@@ -204,6 +204,10 @@ pre:focus-visible {
   border: 1px solid var(--version-pill-border);
 }
 
+.version-pill[hidden] {
+  display: none;
+}
+
 .brand-tagline {
   margin-top: 6px;
   font-size: 12px;

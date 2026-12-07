@@ -91,6 +91,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify version manifest consistency
+        run: node scripts/version-manager.js --check --no-android-code
+
       - name: Run frontend unit tests
         if: ${{ needs.changes.outputs.frontend == 'true' }}
         run: node --test tests/*.test.mjs

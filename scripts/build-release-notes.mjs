@@ -120,11 +120,9 @@ export function buildDownloadSection({
   ].join('\n');
 }
 
-export function extractChangelogSection(markdown, version) {
-  if (!markdown || !version) return '';
-  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const startPattern = new RegExp(`^##\\s+\\[${escaped}\\](?:\\s|$)`);
+function extractHeadingSection(lines, label) {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const startPattern = new RegExp(`^##\\s+\\[${escaped}\\](?:\\s|$)`, 'i');
   const startIdx = lines.findIndex((line) => startPattern.test(line.trim()));
   if (startIdx === -1) return '';
 
@@ -139,6 +137,79 @@ export function extractChangelogSection(markdown, version) {
   return collected.join('\n').trim();
 }
 
+export function extractChangelogSection(markdown, version, options = {}) {
+  if (!markdown || !version) return '';
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const cleanTag = String(options.tag ?? '').trim();
+  const candidates = [];
+
+  if (cleanTag && parsePlatformFromTag(cleanTag)) {
+    candidates.push(cleanTag);
+  }
+  candidates.push(version);
+  if (cleanTag && !parsePlatformFromTag(cleanTag) && cleanTag !== version) {
+    candidates.push(cleanTag);
+  }
+
+  for (const candidate of candidates) {
+    const section = extractHeadingSection(lines, candidate);
+    if (section) return section;
+  }
+  return '';
+}
+
+export function isMeaningfulTagAnnotation(tagAnnotation, tag = '') {
+  const cleanNotes = String(tagAnnotation ?? '').trim();
+  if (!cleanNotes) return false;
+  const cleanTag = String(tag ?? '').trim();
+  const version = normalizeVersionFromTag(cleanTag);
+  const boilerplate = new Set(
+    [
+      cleanTag,
+      version,
+      version ? `v${version}` : '',
+      cleanTag ? `release ${cleanTag}` : '',
+      cleanTag ? `release: ${cleanTag}` : '',
+      version ? `release v${version}` : '',
+      version ? `release: v${version}` : ''
+    ]
+      .filter(Boolean)
+      .map((item) => item.toLowerCase())
+  );
+  return !boilerplate.has(cleanNotes.toLowerCase());
+}
+
+export function resolveReleaseNotesSources({
+  tag,
+  zhChangelog = '',
+  enChangelog = '',
+  tagAnnotation = ''
+}) {
+  const cleanTag = String(tag ?? '').trim();
+  const version = normalizeVersionFromTag(cleanTag);
+  const platform = parsePlatformFromTag(cleanTag);
+  const zhSection = extractChangelogSection(zhChangelog, version, { tag: cleanTag });
+  const enSection = extractChangelogSection(enChangelog, version, { tag: cleanTag });
+  const cleanTagNotes = String(tagAnnotation ?? '').trim();
+  const hasMeaningfulTagAnnotation = isMeaningfulTagAnnotation(cleanTagNotes, cleanTag);
+  const missingChangelogs = [];
+  if (!zhSection) missingChangelogs.push('CHANGELOG.md');
+  if (!enSection) missingChangelogs.push('CHANGELOG_en.md');
+
+  return {
+    tag: cleanTag,
+    version,
+    platform,
+    zhSection,
+    enSection,
+    tagAnnotation: cleanTagNotes,
+    hasMeaningfulTagAnnotation,
+    hasChangelog: Boolean(zhSection || enSection),
+    hasNotes: Boolean(zhSection || enSection || hasMeaningfulTagAnnotation),
+    missingChangelogs
+  };
+}
+
 export function composeReleaseNotes({
   tag,
   repo = 'NaiHeeeee/repkg-gui',
@@ -147,10 +218,7 @@ export function composeReleaseNotes({
   tagAnnotation = '',
   platformIds = null
 }) {
-  const version = normalizeVersionFromTag(tag);
-  const zhSection = extractChangelogSection(zhChangelog, version);
-  const enSection = extractChangelogSection(enChangelog, version);
-  const cleanTagNotes = String(tagAnnotation ?? '').trim();
+  const sources = resolveReleaseNotesSources({ tag, zhChangelog, enChangelog, tagAnnotation });
 
   const parts = [];
   const downloadSection = buildDownloadSection({ tag, repo, platformIds });
@@ -158,15 +226,15 @@ export function composeReleaseNotes({
     parts.push(downloadSection);
   }
 
-  if (zhSection) {
-    parts.push(zhSection);
-    if (enSection) {
-      parts.push(`<details>\n<summary>English Changelog</summary>\n\n${enSection}\n\n</details>`);
+  if (sources.zhSection) {
+    parts.push(sources.zhSection);
+    if (sources.enSection) {
+      parts.push(`<details>\n<summary>English Changelog</summary>\n\n${sources.enSection}\n\n</details>`);
     }
-  } else if (enSection) {
-    parts.push(enSection);
-  } else if (cleanTagNotes) {
-    parts.push(cleanTagNotes);
+  } else if (sources.enSection) {
+    parts.push(sources.enSection);
+  } else if (sources.tagAnnotation) {
+    parts.push(sources.tagAnnotation);
   }
 
   const ref = String(tag ?? '').trim() || 'main';
@@ -178,10 +246,11 @@ export function composeReleaseNotes({
   return parts.join('\n\n').trim() + '\n';
 }
 
-function readGitTagAnnotation(tag) {
+export function readGitTagAnnotation(tag, cwd = process.cwd()) {
   if (!tag) return '';
   try {
     return execFileSync('git', ['tag', '--list', '--format=%(contents)', tag], {
+      cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore']
     }).trim();
@@ -192,10 +261,15 @@ function readGitTagAnnotation(tag) {
 
 function parseArgs(argv) {
   const args = {};
+  const booleanFlags = new Set(['require-notes']);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
-    if (key.startsWith('--') && i + 1 < argv.length) {
-      args[key.slice(2)] = argv[++i];
+    if (!key.startsWith('--')) continue;
+    const name = key.slice(2);
+    if (booleanFlags.has(name)) {
+      args[name] = true;
+    } else if (i + 1 < argv.length) {
+      args[name] = argv[++i];
     }
   }
   return args;
@@ -213,6 +287,23 @@ if (isMain) {
   const zhChangelog = existsSync(zhPath) ? readFileSync(zhPath, 'utf8') : '';
   const enChangelog = existsSync(enPath) ? readFileSync(enPath, 'utf8') : '';
   const tagAnnotation = readGitTagAnnotation(tag);
+
+  const sources = resolveReleaseNotesSources({ tag, zhChangelog, enChangelog, tagAnnotation });
+  if (args['require-notes']) {
+    const prefix = process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : 'Warning: ';
+    if (!sources.hasNotes) {
+      const errPrefix = process.env.GITHUB_ACTIONS === 'true' ? '::error::' : 'Error: ';
+      process.stderr.write(
+        `${errPrefix}Missing release notes for ${tag || sources.version}: add a ## [${sources.platform ? tag : sources.version}] section to CHANGELOG.md / CHANGELOG_en.md or provide a meaningful git tag annotation.\n`
+      );
+      process.exit(1);
+    }
+    if (sources.hasChangelog && sources.missingChangelogs.length > 0) {
+      process.stderr.write(
+        `${prefix}Release notes for ${tag || sources.version} are missing in ${sources.missingChangelogs.join(', ')}.\n`
+      );
+    }
+  }
 
   const platformIds = args.platforms
     ? args.platforms.split(',').map((item) => item.trim()).filter(Boolean)

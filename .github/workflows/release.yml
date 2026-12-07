@@ -50,6 +50,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: pnpm/action-setup@v6
+        with:
+          version: '9.15.9'
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
       - name: Resolve release target and validate versions
         id: meta
         shell: pwsh
@@ -119,43 +128,41 @@ jobs:
             }
           }
 
-          $package = Get-Content package.json -Raw | ConvertFrom-Json
-          $tauri = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          $installerTauri = Get-Content installer/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          $appCargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          $installerCargo = (Select-String -Path installer/src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          $windowsVersion = $package.version
-
-          if ($buildWindows -eq 'true') {
-            $expectedWin = if ($tagVersion) { $tagVersion } else { $windowsVersion }
-            if ($package.version -ne $expectedWin -or $tauri.version -ne $expectedWin -or $appCargo -ne $expectedWin -or $installerTauri.version -ne $expectedWin -or $installerCargo -ne $expectedWin) {
-              throw "Windows versions mismatch (expected $expectedWin): package.json=$($package.version), src-tauri/tauri.conf.json=$($tauri.version), src-tauri/Cargo.toml=$appCargo, installer/src-tauri/tauri.conf.json=$($installerTauri.version), installer/src-tauri/Cargo.toml=$installerCargo."
-            }
+          $checkArgs = @('scripts/version-manager.js', '--check', '--json')
+          if (-not [string]::IsNullOrEmpty($releaseTag)) {
+            $checkArgs += @('--tag', $releaseTag, '--check-changelog')
+          } elseif ($buildWindows -eq 'true' -and $buildAndroid -ne 'true') {
+            $checkArgs += '--desktop'
+          } elseif ($buildAndroid -eq 'true' -and $buildWindows -ne 'true') {
+            $checkArgs += '--android'
+          } else {
+            $checkArgs += '--all'
           }
 
-          $gradleText = Get-Content android/app/build.gradle.kts -Raw
-          $androidVersionMatch = [regex]::Match($gradleText, '(?m)^\s*versionName\s*=\s*"([^"]+)"')
-          $androidCodeMatch = [regex]::Match($gradleText, '(?m)^\s*versionCode\s*=\s*(\d+)')
-          if (-not $androidVersionMatch.Success -or -not $androidCodeMatch.Success) {
-            throw 'Failed to read versionName or versionCode from android/app/build.gradle.kts'
+          $rawCheck = (& node @checkArgs | Out-String).Trim()
+          $checkExit = $LASTEXITCODE
+          if (-not $rawCheck) {
+            throw "Version validation script produced no output (exit code $checkExit)."
           }
-          $androidVersion = $androidVersionMatch.Groups[1].Value
-          $androidCode = [int]$androidCodeMatch.Groups[1].Value
+          $check = $rawCheck | ConvertFrom-Json
+          foreach ($warning in @($check.warnings)) {
+            if ($warning) { Write-Output "::warning::$warning" }
+          }
+          if ($checkExit -ne 0 -or -not $check.ok) {
+            foreach ($err in @($check.errors)) {
+              if ($err) { Write-Output "::error::$err" }
+            }
+            throw "Release version validation failed."
+          }
 
-          if ($buildAndroid -eq 'true') {
-            if ($androidCode -lt 1) {
-              throw "Android versionCode must be >= 1, got $androidCode"
-            }
-            if ($tagVersion -and $androidVersion -ne $tagVersion) {
-              throw "Tag '$releaseTag' ($tagVersion) does not match android/app/build.gradle.kts versionName ($androidVersion)."
-            }
-          }
+          $windowsVersion = if ($check.windowsVersion) { [string]$check.windowsVersion } else { '' }
+          $androidVersion = if ($check.androidVersion) { [string]$check.androidVersion } else { '' }
 
           $platformsList = @()
           if ($buildWindows -eq 'true') { $platformsList += 'windows' }
           if ($buildAndroid -eq 'true') { $platformsList += 'android' }
           $publishedPlatforms = $platformsList -join ','
-          $apkName = "repkg-gui_${androidVersion}_android-arm64-v8a.apk"
+          $apkName = if ($androidVersion) { "repkg-gui_${androidVersion}_android-arm64-v8a.apk" } else { '' }
 
           @(
             "release_tag=$releaseTag"
@@ -169,23 +176,8 @@ jobs:
             "apk_name=$apkName"
           ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
-      - name: Verify release notes generator
-        run: node --test tests/release-notes.test.mjs
-
-      - uses: pnpm/action-setup@v6
-        if: ${{ steps.meta.outputs.build_windows == 'true' }}
-        with:
-          version: '9.15.9'
-
-      - uses: actions/setup-node@v6
-        if: ${{ steps.meta.outputs.build_windows == 'true' }}
-        with:
-          node-version: '24'
-          cache: 'pnpm'
+      - name: Verify release scripts and notes generator
+        run: node --test tests/release-notes.test.mjs tests/version-manager.test.mjs
 
       - name: Install frontend dependencies
         if: ${{ steps.meta.outputs.build_windows == 'true' }}
@@ -649,7 +641,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           PUBLISHED_PLATFORMS: ${{ needs.prepare.outputs.published_platforms }}
-        run: node scripts/build-release-notes.mjs --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --platforms "$PUBLISHED_PLATFORMS" --out "$RUNNER_TEMP/release-notes.md"
+        run: node scripts/build-release-notes.mjs --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --platforms "$PUBLISHED_PLATFORMS" --require-notes --out "$RUNNER_TEMP/release-notes.md"
 
       - name: Verify or create release tag
         shell: bash
