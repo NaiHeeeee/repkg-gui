@@ -23,7 +23,7 @@ on:
           - android
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.tag || github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -47,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Resolve release target and validate versions
@@ -66,12 +67,28 @@ jobs:
             $releaseTag = $env:REF_NAME
             $publishRelease = 'true'
           } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
-            $candidateTag = $env:INPUT_TAG.Trim()
-            if ($candidateTag -notmatch '^(windows-|android-)?v[0-9]+\.[0-9]+\.[0-9]+$') {
+            $candidateTag = $env:INPUT_TAG
+            if ($candidateTag -cnotmatch '\A(windows-|android-)?v[0-9]+\.[0-9]+\.[0-9]+\z') {
               throw "Invalid tag '$candidateTag'. Expected vX.Y.Z, windows-vX.Y.Z, or android-vX.Y.Z."
             }
             $releaseTag = $candidateTag
             $publishRelease = 'true'
+          }
+
+          if ($publishRelease -eq 'true') {
+            $tagRef = "refs/tags/$releaseTag"
+            $localRefs = git for-each-ref --format='%(refname)' $tagRef
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not read release tag '$releaseTag'."
+            }
+            if ($localRefs -ccontains $tagRef) {
+              $tagCommit = git rev-parse --verify "${tagRef}^{commit}"
+              if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) {
+                throw "Tag '$releaseTag' points to '$tagCommit', but this run builds '$env:GITHUB_SHA'. Select the tag as the workflow ref."
+              }
+            } elseif ($env:EVENT_NAME -eq 'push') {
+              throw "Could not verify release tag '$releaseTag'."
+            }
           }
 
           $buildWindows = 'false'
@@ -188,7 +205,8 @@ jobs:
         with:
           name: frontend-dist
           path: dist
-          retention-days: 1
+          if-no-files-found: error
+          retention-days: 30
 
   build-windows-portable:
     needs: prepare
@@ -253,7 +271,7 @@ jobs:
           name: portable-zip
           path: src-tauri/target/release/repkg-gui_${{ needs.prepare.outputs.windows_version }}_x64.zip
           compression-level: 0
-          retention-days: 7
+          retention-days: 30
 
   build-windows-installer:
     needs: prepare
@@ -318,7 +336,7 @@ jobs:
           name: standalone-installer
           path: src-tauri/target/release/bundle/installer/repkg-gui_${{ needs.prepare.outputs.windows_version }}_x64-installer.exe
           compression-level: 0
-          retention-days: 7
+          retention-days: 30
 
   build-android-arm64:
     needs: prepare
@@ -524,7 +542,7 @@ jobs:
           name: android-arm64-v8a-apk
           path: android-release-assets/${{ needs.prepare.outputs.apk_name }}
           compression-level: 0
-          retention-days: 7
+          retention-days: 30
 
   publish:
     needs:
@@ -545,8 +563,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 1
-          fetch-tags: true
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Download portable ZIP
@@ -571,12 +588,62 @@ jobs:
           path: release-assets
 
       - name: Generate SHA256SUMS.txt
+        id: release-files
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
         run: |
           set -euo pipefail
-          (cd release-assets && sha256sum -- * > "${RUNNER_TEMP}/SHA256SUMS.txt")
-          mv "${RUNNER_TEMP}/SHA256SUMS.txt" release-assets/SHA256SUMS.txt
+          export LC_ALL=C
+          releases="repos/${GITHUB_REPOSITORY}/releases"
+          # Include drafts left behind by failed uploads.
+          assets=$(gh api --paginate --slurp "${releases}?per_page=100" |
+            jq -c --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag) | .assets[]]')
+
+          existing_digest() {
+            local asset id digest
+            asset=$(jq -c --arg name "$1" '.[] | select(.name == $name)' <<< "$assets") || return 1
+            if [[ -z "$asset" ]]; then
+              return 0
+            fi
+            if ! jq -e '.state == "uploaded"' <<< "$asset" >/dev/null; then
+              echo "::error::Existing asset '$1' is not fully uploaded." >&2
+              return 1
+            fi
+            digest=$(jq -r '.digest // ""' <<< "$asset") || return 1
+            if [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              printf '%s\n' "${digest#sha256:}"
+            else
+              id=$(jq -er '.id' <<< "$asset") || return 1
+              gh api "${releases}/assets/${id}" -H 'Accept: application/octet-stream' | sha256sum | cut -d ' ' -f 1
+            fi
+          }
+
+          binaries=(release-assets/*)
+          manifest="${RUNNER_TEMP}/SHA256SUMS.txt"
+          : > "$manifest"
+          for file in "${binaries[@]}"; do
+            name=${file##*/}
+            digest=$(existing_digest "$name")
+            if [[ -z "$digest" ]]; then
+              digest=$(sha256sum -- "$file" | cut -d ' ' -f 1)
+            fi
+            printf '%s  %s\n' "$digest" "$name" >> "$manifest"
+          done
+
+          published_manifest=$(existing_digest SHA256SUMS.txt)
+          if [[ -n "$published_manifest" && "$published_manifest" != "$(sha256sum -- "$manifest" | cut -d ' ' -f 1)" ]]; then
+            echo '::error::Existing SHA256SUMS.txt does not match the final release assets.'
+            exit 1
+          fi
+          mv "$manifest" release-assets/SHA256SUMS.txt
           cat release-assets/SHA256SUMS.txt
+          {
+            echo 'paths<<EOF'
+            printf '%s\n' "${binaries[@]}" release-assets/SHA256SUMS.txt
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build release notes with changelog and download table
         env:
@@ -584,15 +651,25 @@ jobs:
           PUBLISHED_PLATFORMS: ${{ needs.prepare.outputs.published_platforms }}
         run: node scripts/build-release-notes.mjs --tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --platforms "$PUBLISHED_PLATFORMS" --out "$RUNNER_TEMP/release-notes.md"
 
-      - name: Resolve commit for a new release tag
-        id: release-target
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+      - name: Verify or create release tag
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
         run: |
-          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
-            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          tag_ref="refs/tags/$RELEASE_TAG"
+          if git show-ref --verify --quiet "$tag_ref"; then
+            tag_commit=$(git rev-parse --verify "${tag_ref}^{commit}")
+            if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::Tag '$RELEASE_TAG' points to '$tag_commit', but this run built '$GITHUB_SHA'."
+              exit 1
+            fi
+          elif [[ $? -eq 1 && "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            gh api --silent --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=$tag_ref" -f "sha=$GITHUB_SHA"
+          else
+            echo "::error::Could not verify release tag '$RELEASE_TAG'."
+            exit 1
           fi
 
       - name: Publish GitHub Release
@@ -600,10 +677,9 @@ jobs:
         with:
           tag_name: ${{ needs.prepare.outputs.release_tag }}
           name: ${{ needs.prepare.outputs.release_name }}
-          target_commitish: ${{ steps.release-target.outputs.commit }}
           body_path: ${{ runner.temp }}/release-notes.md
           fail_on_unmatched_files: true
+          preserve_order: true
           # Reruns fill missing assets without deleting published downloads.
           overwrite_files: false
-          files: |
-            release-assets/*
+          files: ${{ steps.release-files.outputs.paths }}
