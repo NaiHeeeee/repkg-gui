@@ -23,7 +23,7 @@ pub async fn import_to_wallpaper_editor(
     tasks: tauri::State<'_, crate::ActiveTasks>,
     options: ImportToEditorOptions,
 ) -> Result<String, String> {
-    let guard = tasks.start();
+    let guard = tasks.start()?;
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         use crate::core_engine::{extract_file, ExtractRequest, FilterMode};

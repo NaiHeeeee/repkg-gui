@@ -206,9 +206,9 @@
                                   class="text-xs text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline tabular-nums"
                                   id="app-version">{{ version }}</a>
                           </div>
-                          <button id="check-for-updates" @click="checkForUpdates()" :disabled="checking" type="button" aria-describedby="update-check-status"
+                          <button id="check-for-updates" @click="updateRelease ? openUpdateDialog() : checkForUpdates()" :disabled="checking" type="button" aria-describedby="update-check-status"
                               class="ml-auto shrink-0 glass-effect rounded-md hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
-                              >{{ t('about.check_updates') }}</button>
+                              >{{ t(updateRelease ? 'update.details' : 'about.check_updates') }}</button>
                       </div>
                       <div class="flex flex-wrap items-baseline gap-x-3">
                           <p id="update-check-status" class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed empty:hidden" role="status">{{ updateStatus ? t(updateStatus.key, updateStatus.params) : '' }}</p>
@@ -265,7 +265,7 @@ import { isDesktop } from '../lib/desktop';
 import { chooseFolder } from '../lib/extraction';
 import { notify } from '../lib/notifications';
 import { extractFilterModes, getWorkshopPathRevision, importLegacySettings, resetSettingsToDefaults, saveSetting, settings } from '../lib/settings';
-import { checkForUpdates, checking, openRelease, releaseUrl, updateStatus, version } from '../lib/updates';
+import { checkForUpdates, checking, openRelease, openUpdateDialog, releaseUrl, updateRelease, updateStatus, version } from '../lib/updates';
 import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
 import BackgroundSettings from './BackgroundSettings.vue';
 import repkgNotices from '../../src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt?raw';

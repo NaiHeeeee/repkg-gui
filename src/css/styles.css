@@ -723,13 +723,13 @@ p, span, div, h1, h2, h3, h4, h5, h6, li, dt, dd, th, td {
     cursor: default;
 }
 
-#app-notification, #import-conflict, #reset-settings-dialog {
+#app-notification, #import-conflict, #reset-settings-dialog, #update-dialog {
   width: min(28rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);
   margin: auto;
 }
 
-#app-notification::backdrop, #import-conflict::backdrop, #reset-settings-dialog::backdrop {
+#app-notification::backdrop, #import-conflict::backdrop, #reset-settings-dialog::backdrop, #update-dialog::backdrop {
   background-color: var(--backdrop-bg);
 }
 

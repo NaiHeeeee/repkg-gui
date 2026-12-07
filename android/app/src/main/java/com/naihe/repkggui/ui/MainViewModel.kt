@@ -1,6 +1,7 @@
 package com.naihe.repkggui.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,15 +10,20 @@ import com.naihe.repkggui.R
 import com.naihe.repkggui.core.AgeRatingFilter
 import com.naihe.repkggui.core.AppLanguage
 import com.naihe.repkggui.core.AppSettings
+import com.naihe.repkggui.core.AppUpdateInstaller
 import com.naihe.repkggui.core.ExtractedRecordAvailability
 import com.naihe.repkggui.core.ExtractedWallpaperRecord
 import com.naihe.repkggui.core.ExtractedWallpaperStore
+import com.naihe.repkggui.core.InAppUpdater
 import com.naihe.repkggui.core.LibrarySortMode
 import com.naihe.repkggui.core.ManagedLibraryStats
 import com.naihe.repkggui.core.SettingsStore
 import com.naihe.repkggui.core.SortDirection
 import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.core.UpdateChecker
+import com.naihe.repkggui.core.UpdateDownloadState
+import com.naihe.repkggui.core.UpdateError
+import com.naihe.repkggui.core.UpdateException
 import com.naihe.repkggui.core.WallpaperItem
 import com.naihe.repkggui.core.WallpaperRepository
 import com.naihe.repkggui.root.RootRepkgClient
@@ -32,6 +38,7 @@ import com.naihe.repkggui.service.ExtractionJobItem
 import com.naihe.repkggui.service.ExtractionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -149,6 +156,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _updateState = MutableStateFlow<UpdateChecker.CheckResult>(UpdateChecker.CheckResult.Idle)
     val updateState: StateFlow<UpdateChecker.CheckResult> = _updateState.asStateFlow()
+    private val _updateDownloadState = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
+    val updateDownloadState: StateFlow<UpdateDownloadState> = _updateDownloadState.asStateFlow()
+    private var updateDownloadJob: Job? = null
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -665,11 +675,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForUpdates() {
-        if (_updateState.value is UpdateChecker.CheckResult.Checking) return
+        if (_updateState.value is UpdateChecker.CheckResult.Checking ||
+            _updateDownloadState.value is UpdateDownloadState.Installing ||
+            updateDownloadJob?.isCompleted == false
+        ) return
+        val previous = _updateState.value.available
+        _updateState.value = UpdateChecker.CheckResult.Checking(previous)
         viewModelScope.launch {
-            _updateState.value = UpdateChecker.CheckResult.Checking
-            _updateState.value = UpdateChecker.checkLatest(BuildConfig.VERSION_NAME)
+            val next = UpdateChecker.checkLatest(BuildConfig.VERSION_NAME)
+            if (next is UpdateChecker.CheckResult.Failed) {
+                _updateState.value = next.copy(previous = previous)
+            } else {
+                if (next.available != previous) _updateDownloadState.value = UpdateDownloadState.Idle
+                _updateState.value = next
+            }
         }
+    }
+
+    fun startUpdateDownload() {
+        val current = _updateState.value
+        if (current is UpdateChecker.CheckResult.Checking) return
+        val release = current.available ?: return
+        if (updateDownloadJob?.isCompleted == false ||
+            _updateDownloadState.value !is UpdateDownloadState.Idle &&
+            _updateDownloadState.value !is UpdateDownloadState.Error
+        ) return
+        updateDownloadJob = viewModelScope.launch {
+            _updateDownloadState.value = UpdateDownloadState.Downloading(0, release.assetSize.takeIf { it > 0 })
+            try {
+                _updateDownloadState.value = InAppUpdater.download(appContext, release) { progress ->
+                    _updateDownloadState.value = progress
+                }
+            } catch (cancelled: CancellationException) {
+                _updateDownloadState.value = UpdateDownloadState.Idle
+                throw cancelled
+            } catch (error: UpdateException) {
+                _updateDownloadState.value = UpdateDownloadState.Error(error.reason)
+            } catch (_: Exception) {
+                _updateDownloadState.value = UpdateDownloadState.Error(UpdateError.DOWNLOAD_FAILED)
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+    }
+
+    fun installDownloadedUpdate(context: Context) {
+        if (_updateState.value is UpdateChecker.CheckResult.Checking) return
+        val ready = when (val current = _updateDownloadState.value) {
+            is UpdateDownloadState.Ready -> current
+            is UpdateDownloadState.Error -> current.retryInstall
+            else -> null
+        } ?: return
+        if (!AppUpdateInstaller.hasPermission(context)) {
+            _updateDownloadState.value = UpdateDownloadState.PermissionRequired(ready)
+            return
+        }
+        viewModelScope.launch {
+            _updateDownloadState.value = UpdateDownloadState.Installing(ready)
+            _updateDownloadState.value = AppUpdateInstaller.install(context, ready)
+        }
+    }
+
+    fun requestUpdateInstallPermission(context: Context) {
+        val required = _updateDownloadState.value as? UpdateDownloadState.PermissionRequired ?: return
+        try {
+            context.startActivity(AppUpdateInstaller.permissionIntent(context))
+        } catch (_: Exception) {
+            _updateDownloadState.value = UpdateDownloadState.Error(UpdateError.INSTALL_FAILED, required.ready)
+        }
+    }
+
+    fun refreshUpdateInstallPermission() {
+        val required = _updateDownloadState.value as? UpdateDownloadState.PermissionRequired ?: return
+        if (AppUpdateInstaller.hasPermission(appContext)) _updateDownloadState.value = required.ready
     }
 
     companion object {

@@ -36,7 +36,7 @@ pub async fn extract_pkg(
     input: String,
     options: ExtractOptions,
 ) -> Result<ExtractionResult, String> {
-    let guard = tasks.start();
+    let guard = tasks.start()?;
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         extract_package(&input, &options, &recovery_store()?)
@@ -50,7 +50,7 @@ pub(crate) async fn retry_extract_recovery(
     tasks: tauri::State<'_, crate::ActiveTasks>,
     path: String,
 ) -> Result<RecoveryReport, String> {
-    let guard = tasks.start();
+    let guard = tasks.start()?;
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         let output = Path::new(&path);

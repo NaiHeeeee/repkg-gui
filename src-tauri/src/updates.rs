@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+mod protocol;
+pub(crate) mod package;
+
 pub const REPO_RELEASES_URL: &str = "https://github.com/naiheeeee/repkg-gui/releases";
 const RELEASES_API_URL: &str =
     "https://api.github.com/repos/naiheeeee/repkg-gui/releases?per_page=20";
@@ -58,9 +61,12 @@ pub struct ParsedReleaseTag {
     pub prerelease: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct GithubAsset {
     pub name: String,
+    pub browser_download_url: Option<String>,
+    pub size: Option<u64>,
+    pub digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -72,9 +78,27 @@ pub struct GithubRelease {
     pub prerelease: bool,
     #[serde(default)]
     pub assets: Vec<GithubAsset>,
+    pub body: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DistributionKind {
+    Installer,
+    Portable,
+    #[default]
+    Other,
+}
+
+fn distribution_kind(platform: &str, dynamic_core: bool) -> DistributionKind {
+    match (platform, dynamic_core) {
+        ("windows", true) => DistributionKind::Installer,
+        ("windows", false) => DistributionKind::Portable,
+        _ => DistributionKind::Other,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LatestReleaseInfo {
     pub tag: String,
@@ -82,6 +106,13 @@ pub struct LatestReleaseInfo {
     pub release_url: String,
     pub platform: String,
     pub asset_name: Option<String>,
+    pub asset_size: Option<u64>,
+    pub download_url: Option<String>,
+    pub sha256: Option<String>,
+    pub checksum_fetch_failed: bool,
+    pub release_notes: String,
+    pub distribution_kind: DistributionKind,
+    pub in_app_supported: bool,
 }
 
 #[derive(Default)]
@@ -346,6 +377,7 @@ fn asset_kind_rank(lower_name: &str, platform: &str) -> u32 {
 pub fn match_best_asset<'a>(
     assets: &'a [GithubAsset],
     target: &UpdateTarget,
+    kind: DistributionKind,
 ) -> Option<&'a GithubAsset> {
     let mut best: Option<((u32, u32), &'a GithubAsset)> = None;
     for asset in assets {
@@ -354,6 +386,12 @@ pub fn match_best_asset<'a>(
             continue;
         }
         let detected = detect_explicit_arches(&target.platform, &lower);
+        match kind {
+            DistributionKind::Portable if !lower.ends_with(".zip")
+                || !target.arches.iter().any(|arch| detected.contains(arch)) => continue,
+            DistributionKind::Installer if !lower.ends_with(".exe") && !lower.ends_with(".msi") => continue,
+            _ => {}
+        }
         let arch_rank = if detected.is_empty() {
             10
         } else if let Some(index) = target
@@ -367,7 +405,8 @@ pub fn match_best_asset<'a>(
         } else {
             continue;
         };
-        let score = (arch_rank, asset_kind_rank(&lower, &target.platform));
+        let score = (arch_rank, asset_kind_rank(&lower, &target.platform)
+            + u32::from(kind == DistributionKind::Installer && lower.ends_with("-installer.exe")));
         if best.as_ref().is_none_or(|(best_score, _)| score > *best_score) {
             best = Some((score, asset));
         }
@@ -379,6 +418,7 @@ pub fn select_latest_release(
     releases: &[GithubRelease],
     current_version: &str,
     target: &UpdateTarget,
+    kind: DistributionKind,
 ) -> Result<Option<LatestReleaseInfo>, String> {
     let (current, _) =
         parse_semver(current_version).ok_or_else(|| format!("Invalid installed version: {current_version}"))?;
@@ -399,7 +439,7 @@ pub fn select_latest_release(
                 continue;
             }
         }
-        let Some(asset) = match_best_asset(&release.assets, target) else {
+        let Some(asset) = match_best_asset(&release.assets, target, kind) else {
             continue;
         };
         let Some(release_url) = build_release_tag_url(&parsed.raw_tag) else {
@@ -409,12 +449,22 @@ pub fn select_latest_release(
             continue;
         }
         let is_platform_scoped = parsed.platform.is_some();
+        let download_url = asset.browser_download_url.as_deref()
+            .filter(|url| protocol::is_release_asset_url(url, &parsed.raw_tag, &asset.name))
+            .map(str::to_owned);
         let candidate = LatestReleaseInfo {
             tag: parsed.raw_tag,
             version: parsed.version.display(),
             release_url,
             platform: target.platform.clone(),
             asset_name: Some(asset.name.clone()),
+            asset_size: asset.size,
+            download_url,
+            sha256: asset.digest.as_deref().and_then(|digest| digest.strip_prefix("sha256:"))
+                .and_then(protocol::normalized_sha256),
+            release_notes: protocol::clean_release_notes(release.body.as_deref().unwrap_or_default()),
+            distribution_kind: kind,
+            ..Default::default()
         };
         let replaces = match &best {
             None => true,
@@ -455,6 +505,8 @@ pub fn evaluate_head_fallback_tag(
                 release_url,
                 platform: target.platform.clone(),
                 asset_name: None,
+                distribution_kind: distribution_kind(&target.platform, cfg!(feature = "dynamic-core")),
+                ..Default::default()
             }))
         }
         None if parsed.version <= current => Ok(None),
@@ -487,8 +539,17 @@ async fn fetch_head_latest_tag(client: &reqwest::Client) -> Result<String, Strin
 pub async fn check_latest_release(
     current_version: String,
 ) -> Result<Option<LatestReleaseInfo>, String> {
+    #[cfg(windows)]
+    let _check = package::begin_check()?;
+    let result = fetch_latest_release(&current_version).await?;
+    package::remember_release(result.as_ref().filter(|release| release.in_app_supported))?;
+    Ok(result)
+}
+
+async fn fetch_latest_release(current_version: &str) -> Result<Option<LatestReleaseInfo>, String> {
     let target = current_target();
-    let client = reqwest::Client::builder()
+    let kind = distribution_kind(&target.platform, cfg!(feature = "dynamic-core"));
+    let client = protocol::client_builder().await?
         .timeout(Duration::from_secs(10))
         .user_agent(format!("RePKG-GUI/{current_version}"))
         .build()
@@ -515,7 +576,7 @@ pub async fn check_latest_release(
             .map_err(|_| "Release cache lock poisoned".to_owned())?
             .releases
             .clone();
-        return select_latest_release(&cached, &current_version, &target);
+        return enrich_release(&client, &cached, current_version, &target, kind).await;
     }
 
     if status.is_success() {
@@ -531,7 +592,7 @@ pub async fn check_latest_release(
             guard.etag = new_etag;
             guard.releases = releases.clone();
         }
-        return select_latest_release(&releases, &current_version, &target);
+        return enrich_release(&client, &releases, current_version, &target, kind).await;
     }
 
     if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
@@ -541,13 +602,46 @@ pub async fn check_latest_release(
             .map(|guard| guard.releases.clone())
             .unwrap_or_default();
         if !cached.is_empty() {
-            return select_latest_release(&cached, &current_version, &target);
+            return enrich_release(&client, &cached, current_version, &target, kind).await;
         }
         let head_tag = fetch_head_latest_tag(&client).await?;
-        return evaluate_head_fallback_tag(&head_tag, &current_version, &target);
+        return evaluate_head_fallback_tag(&head_tag, current_version, &target);
     }
 
     Err(format!("GitHub Releases returned {}", status.as_u16()))
+}
+
+async fn enrich_release(
+    client: &reqwest::Client,
+    releases: &[GithubRelease],
+    current_version: &str,
+    target: &UpdateTarget,
+    kind: DistributionKind,
+) -> Result<Option<LatestReleaseInfo>, String> {
+    let Some(mut release) = select_latest_release(releases, current_version, target, kind)? else {
+        return Ok(None);
+    };
+    if release.sha256.is_none() && release.download_url.is_some() {
+        if let Some(url) = releases.iter().filter(|item| item.tag_name == release.tag)
+            .flat_map(|item| &item.assets)
+            .find(|asset| asset.name == "SHA256SUMS.txt")
+            .and_then(|asset| asset.browser_download_url.as_deref())
+            .filter(|url| protocol::is_release_asset_url(url, &release.tag, "SHA256SUMS.txt"))
+        {
+            match protocol::fetch_checksum_manifest(client, url).await {
+                Ok(manifest) => {
+                    release.sha256 = protocol::manifest_sha256(
+                        &manifest,
+                        release.asset_name.as_deref().unwrap_or_default(),
+                    );
+                }
+                Err(_) => release.checksum_fetch_failed = true,
+            }
+        }
+    }
+    release.in_app_supported = kind != DistributionKind::Other
+        && release.download_url.is_some() && release.sha256.is_some();
+    Ok(Some(release))
 }
 
 #[cfg(test)]
@@ -557,6 +651,7 @@ mod tests {
     fn asset(name: &str) -> GithubAsset {
         GithubAsset {
             name: name.to_owned(),
+            ..Default::default()
         }
     }
 
@@ -566,6 +661,7 @@ mod tests {
             draft: false,
             prerelease: false,
             assets: assets.iter().map(|n| asset(n)).collect(),
+            body: None,
         }
     }
 
@@ -627,7 +723,8 @@ mod tests {
             release("windows-v1.2.5", &["repkg-gui_1.2.5_x64.zip"]),
         ];
 
-        let info = select_latest_release(&releases, "v1.2.0", &target("windows", &["x64"]))
+        let win = target("windows", &["x64"]);
+        let info = select_latest_release(&releases, "v1.2.0", &win, distribution_kind("windows", true))
             .unwrap()
             .unwrap();
         assert_eq!(info.tag, "v1.3.0");
@@ -637,6 +734,12 @@ mod tests {
             info.release_url,
             "https://github.com/naiheeeee/repkg-gui/releases/tag/v1.3.0"
         );
+        let portable = select_latest_release(&releases, "v1.2.0", &win, distribution_kind("windows", false))
+            .unwrap().unwrap();
+        assert_eq!(portable.tag, "v1.3.0");
+        assert_eq!(portable.asset_name.as_deref(), Some("repkg-gui_1.3.0_x64.zip"));
+        assert!(match_best_asset(&[asset("repkg-gui.zip"), asset("repkg-gui_arm64.zip")], &win, DistributionKind::Portable).is_none());
+        assert!(match_best_asset(&[asset("repkg-gui_x64.zip")], &win, DistributionKind::Installer).is_none());
     }
 
     #[test]
@@ -659,17 +762,17 @@ mod tests {
             ),
         ];
 
-        let mac = select_latest_release(&releases, "1.2.0", &target("macos", &["arm64"]))
+        let mac = select_latest_release(&releases, "1.2.0", &target("macos", &["arm64"]), DistributionKind::Other)
             .unwrap()
             .unwrap();
         assert_eq!(mac.tag, "v1.4.0");
         assert_eq!(mac.asset_name.as_deref(), Some("repkg-gui_1.4.0_macos-arm64.dmg"));
 
-        assert!(select_latest_release(&releases, "1.2.0", &target("macos", &["x64"]))
+        assert!(select_latest_release(&releases, "1.2.0", &target("macos", &["x64"]), DistributionKind::Other)
             .unwrap()
             .is_none());
 
-        let linux = select_latest_release(&releases, "1.2.0", &target("linux", &["x64"]))
+        let linux = select_latest_release(&releases, "1.2.0", &target("linux", &["x64"]), DistributionKind::Other)
             .unwrap()
             .unwrap();
         assert_eq!(linux.asset_name.as_deref(), Some("repkg-gui_1.4.0_linux-x64.AppImage"));
@@ -678,6 +781,7 @@ mod tests {
             &releases,
             "1.2.0",
             &target("android", &["arm64-v8a", "armeabi-v7a"]),
+            DistributionKind::Other,
         )
         .unwrap()
         .unwrap();

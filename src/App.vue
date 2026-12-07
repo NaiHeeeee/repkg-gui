@@ -48,12 +48,13 @@
         class="fixed bottom-4 right-4 z-40 settings-glass rounded-xl shadow-lg px-4 py-2.5 flex items-center gap-3 text-sm">
         <span class="w-2 h-2 rounded-full bg-[var(--accent-color)] shrink-0" aria-hidden="true"></span>
         <span>{{ t('about.update_available', { latest: availableVersion }) }}</span>
-        <a :href="releaseUrl" target="_blank" rel="noopener noreferrer" @click="openRelease"
+        <button type="button" @click="openUpdateDialog"
             class="font-medium text-[var(--accent-fg)] hover:underline whitespace-nowrap"
-            >{{ t('about.view_release') }}</a>
+            >{{ t('update.details') }}</button>
         <button type="button" @click="dismissUpdate" :aria-label="t('window.close')" :title="t('window.close')"
             class="w-6 h-6 -mr-1 flex items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] transition-colors">×</button>
     </aside>
+    <UpdateDialog />
     <dialog id="import-conflict" ref="conflictDialog" class="rounded-xl p-5 shadow-2xl"
         aria-labelledby="import-conflict-message" @close="finishConflict">
         <p id="import-conflict-message">{{ t('messages.project_exists', { path: importConflict?.path ?? '' }) }}</p>
@@ -104,13 +105,14 @@ import { drawerOpen } from './lib/details';
 import { closeUnsavedPrompt, initializeSettings, legacyMigrationPrompt, settings } from './lib/settings';
 import { notification } from './lib/notifications';
 import { importConflict, restoreExtractPaths } from './lib/extraction';
-import { availableVersion, checkForUpdates, dismissUpdate, openRelease, releaseUrl, updateDismissed } from './lib/updates';
+import { availableVersion, checkForUpdates, dismissUpdate, openUpdateDialog, updateDismissed } from './lib/updates';
 import { loadWallpapers } from './lib/workshop';
 import TitleBar from './components/TitleBar.vue';
 import ManualExtract from './components/ManualExtract.vue';
 import SettingsPage from './components/SettingsPage.vue';
 import WallpaperLibrary from './components/WallpaperLibrary.vue';
 import WallpaperDetails from './components/WallpaperDetails.vue';
+import UpdateDialog from './components/UpdateDialog.vue';
 
 type Page = 'home' | 'manual' | 'settings';
 const page = ref<Page>('home');

@@ -1,8 +1,10 @@
 import { ref, shallowRef } from 'vue';
 import { getVersion } from '@tauri-apps/api/app';
+import { listen } from '@tauri-apps/api/event';
 import { version as packageVersion } from '../../package.json';
 import type { TranslationKey, TranslationParams } from '../i18n';
-import { call, isDesktop, type LatestReleaseInfo } from './desktop';
+import { call, isDesktop, type LatestReleaseInfo, type UpdateDownloadProgress } from './desktop';
+import { createUpdateFlow } from './update-flow';
 
 const releasePage = 'https://github.com/naiheeeee/repkg-gui/releases';
 const releasesApiUrl = 'https://api.github.com/repos/naiheeeee/repkg-gui/releases?per_page=20';
@@ -51,7 +53,10 @@ export interface GithubReleasePayload {
   draft?: boolean;
   prerelease?: boolean;
   assets?: GithubReleaseAsset[];
+  body?: string | null;
 }
+
+type BrowserReleaseInfo = Pick<LatestReleaseInfo, 'tag' | 'version' | 'releaseUrl' | 'platform' | 'assetName'>;
 
 export const version = ref('v' + packageVersion);
 export const checking = ref(false);
@@ -59,6 +64,29 @@ export const availableVersion = ref('');
 export const updateDismissed = ref(false);
 export const releaseUrl = ref('');
 export const updateStatus = shallowRef<{ key: TranslationKey; params?: TranslationParams }>();
+export const updateDialogOpen = ref(false);
+const flow = createUpdateFlow({
+  listen: callback => listen<UpdateDownloadProgress>('update-download-progress', event => callback(event.payload)),
+  download: ({ tag, assetName, sha256 }, downloadId) =>
+    call('download_update_package', { release: { tag, assetName, sha256, downloadId } }),
+  cancel: downloadId => call('cancel_update_download', { downloadId }),
+  isChecking: () => checking.value,
+  async install(release, stagedPath) {
+    if (await call('has_active_tasks')) throw new Error('update_active_tasks');
+    await call('install_downloaded_update', {
+      stagedPath, tag: release.tag, assetName: release.assetName,
+      expectedSha256: release.sha256, distributionKind: release.distributionKind,
+    });
+  },
+});
+export const updateState = flow.state;
+export const updateRelease = flow.release;
+export const runUpdateAction = flow.primaryAction;
+export const cancelUpdateDownload = flow.cancel;
+
+export function openUpdateDialog() {
+  if (updateRelease.value) updateDialogOpen.value = true;
+}
 
 const installedVersion = isDesktop()
   ? getVersion().then(value => {
@@ -318,11 +346,11 @@ export function selectLatestRelease(
   releases: readonly GithubReleasePayload[],
   currentVersion: string,
   target: UpdateTarget,
-): LatestReleaseInfo | null {
+): BrowserReleaseInfo | null {
   const current = parseSemver(currentVersion);
   if (!current) throw new Error('Invalid installed version');
 
-  let best: { version: SemVer; scoped: boolean; info: LatestReleaseInfo } | null = null;
+  let best: { version: SemVer; scoped: boolean; info: BrowserReleaseInfo } | null = null;
   for (const release of releases) {
     if (release.draft || release.prerelease) continue;
     const parsed = parseReleaseTag(release.tag_name);
@@ -385,7 +413,7 @@ async function fetchBrowserLatestRelease(currentVersion: string): Promise<Latest
   });
 
   if (response.status === 304) {
-    return selectLatestRelease(cachedReleases, currentVersion, detectBrowserTarget());
+    return selectBrowserRelease(currentVersion);
   }
   if (response.ok) {
     const etag = response.headers.get('etag');
@@ -393,16 +421,41 @@ async function fetchBrowserLatestRelease(currentVersion: string): Promise<Latest
     if (!Array.isArray(payload)) throw new Error('Invalid releases payload');
     cachedEtag = etag ?? '';
     cachedReleases = payload as GithubReleasePayload[];
-    return selectLatestRelease(cachedReleases, currentVersion, detectBrowserTarget());
+    return selectBrowserRelease(currentVersion);
   }
   if ((response.status === 403 || response.status === 429) && cachedReleases.length > 0) {
-    return selectLatestRelease(cachedReleases, currentVersion, detectBrowserTarget());
+    return selectBrowserRelease(currentVersion);
   }
   throw new Error('GitHub Releases returned ' + response.status);
 }
 
+function selectBrowserRelease(currentVersion: string): LatestReleaseInfo | null {
+  const release = selectLatestRelease(cachedReleases, currentVersion, detectBrowserTarget());
+  if (!release) return null;
+  const body = cachedReleases.find(candidate => candidate.tag_name === release.tag)?.body;
+  return {
+    ...release, assetSize: null, downloadUrl: null, sha256: null, checksumFetchFailed: false,
+    releaseNotes: cleanReleaseNotes(typeof body === 'string' ? body : ''),
+    distributionKind: 'other', inAppSupported: false,
+  };
+}
+
+export function cleanReleaseNotes(body: string): string {
+  const lines = body
+    .replace(/<div align="center"[^>]*>[\s\S]*?(?:<\/div>|$)/gi, '')
+    .replace(/<table\b[^>]*>[\s\S]*?(?:<\/table>|$)/gi, '')
+    .replace(/<\/?(?:details|summary)\b[^>]*>/gi, '')
+    .split(/\r?\n/)
+    .map(line => line.trimEnd())
+    .filter(line => !/full changelog/i.test(line) && !(/shields\.io/i.test(line) && /download/i.test(line)));
+  for (let last = lines.at(-1)?.trim(); last === '' || last === '---'; last = lines.at(-1)?.trim()) {
+    lines.pop();
+  }
+  return Array.from(lines.join('\n').trim()).slice(0, 8_000).join('');
+}
+
 export async function checkForUpdates(silent = false) {
-  if (checking.value) return;
+  if (checking.value || ['downloading', 'installing'].includes(updateState.value.kind)) return;
   checking.value = true;
   if (!silent) {
     releaseUrl.value = '';
@@ -414,6 +467,7 @@ export async function checkForUpdates(silent = false) {
       ? await call('check_latest_release', { currentVersion: version.value })
       : await fetchBrowserLatestRelease(version.value);
 
+    flow.setRelease(latest);
     if (latest) {
       availableVersion.value = latest.version;
       releaseUrl.value = latest.releaseUrl;
@@ -421,6 +475,7 @@ export async function checkForUpdates(silent = false) {
       if (!silent) updateDismissed.value = false;
     } else {
       availableVersion.value = '';
+      updateDialogOpen.value = false;
       if (!silent) updateStatus.value = { key: 'about.no_update' };
     }
   } catch {
@@ -440,7 +495,7 @@ export function dismissUpdate() {
 export async function openRelease(event: MouseEvent) {
   if (!isDesktop()) return;
   event.preventDefault();
-  const path = releaseUrl.value;
+  const path = event.currentTarget instanceof HTMLAnchorElement ? event.currentTarget.href : releaseUrl.value;
   if (!path) return;
   try {
     await call('open_shell', { path });

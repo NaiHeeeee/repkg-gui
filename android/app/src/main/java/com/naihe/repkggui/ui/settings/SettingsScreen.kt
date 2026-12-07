@@ -80,6 +80,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.naihe.repkggui.BuildConfig
@@ -90,6 +92,7 @@ import com.naihe.repkggui.core.ExtractFilterMode
 import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.core.ThemeMode
 import com.naihe.repkggui.core.UpdateChecker
+import com.naihe.repkggui.core.UpdateDownloadState
 import com.naihe.repkggui.root.RootStatus
 import com.naihe.repkggui.ui.MainViewModel
 import com.naihe.repkggui.ui.components.IosConfirmation
@@ -120,6 +123,8 @@ fun SettingsScreen(
     val linkOpenFailed = stringResource(R.string.settings_link_open_failed)
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
+    val availableUpdate = updateState.available
     val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
     val managedStats by viewModel.managedLibraryStats.collectAsStateWithLifecycle()
     val managedBusy by viewModel.managedStorageBusy.collectAsStateWithLifecycle()
@@ -135,6 +140,7 @@ fun SettingsScreen(
     LaunchedEffect(viewModel) { viewModel.refreshManagedLibraryStats() }
 
     var showLanguageSheet by rememberSaveable { mutableStateOf(false) }
+    var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
     var showColorPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     var showClearManagedDialog by rememberSaveable { mutableStateOf(false) }
@@ -541,15 +547,21 @@ fun SettingsScreen(
                                 icon = Icons.Rounded.SystemUpdate,
                                 title = stringResource(R.string.settings_check_update),
                                 subtitle = updateSubtitle,
-                                trailingText = if (updateState is UpdateChecker.CheckResult.UpdateAvailable) {
-                                    stringResource(R.string.settings_open_release)
-                                } else {
-                                    null
+                                trailingText = availableUpdate?.let {
+                                    when (val current = updateDownloadState) {
+                                        is UpdateDownloadState.Ready, is UpdateDownloadState.PermissionRequired ->
+                                            stringResource(R.string.update_install_short)
+                                        is UpdateDownloadState.Installing ->
+                                            stringResource(R.string.update_installing)
+                                        is UpdateDownloadState.Downloading -> updateFraction(current)?.let { fraction ->
+                                            stringResource(R.string.update_percent_fmt, (fraction * 100).toInt())
+                                        } ?: stringResource(R.string.update_downloading)
+                                        else -> stringResource(R.string.update_details)
+                                    }
                                 },
                                 onClick = {
-                                    val current = updateState
-                                    if (current is UpdateChecker.CheckResult.UpdateAvailable) {
-                                        openUrl(current.releaseUrl)
+                                    if (availableUpdate != null) {
+                                        showUpdateSheet = true
                                     } else {
                                         viewModel.checkForUpdates()
                                     }
@@ -636,6 +648,22 @@ fun SettingsScreen(
 
     if (showColorPickerSheet) {
         AccentColorSheet(settings, { viewModel.updateSettings(it) }) { showColorPickerSheet = false }
+    }
+    if (showUpdateSheet && availableUpdate != null) {
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshUpdateInstallPermission() }
+        UpdateSheet(
+            release = availableUpdate,
+            state = updateDownloadState,
+            checking = updateState is UpdateChecker.CheckResult.Checking,
+            checkError = (updateState as? UpdateChecker.CheckResult.Failed)?.reason,
+            onCheck = viewModel::checkForUpdates,
+            onDownload = viewModel::startUpdateDownload,
+            onCancel = viewModel::cancelUpdateDownload,
+            onInstall = { viewModel.installDownloadedUpdate(context) },
+            onPermission = { viewModel.requestUpdateInstallPermission(context) },
+            onOpenRelease = { openUrl(availableUpdate.releaseUrl) },
+            onDismiss = { showUpdateSheet = false }
+        )
     }
     if (showLanguageSheet) {
         LanguageSheet(settings, { viewModel.updateSettings(it) }) { showLanguageSheet = false }

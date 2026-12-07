@@ -130,9 +130,218 @@ test('desktop checkForUpdates delegates to check_latest_release command', async 
       params: { latest: 'v1.3.0' },
     });
     assert.equal(calls.some(entry => entry.command === 'check_latest_release'), true);
+    updates.openUpdateDialog();
+    assert.equal(updates.updateDialogOpen.value, true);
   } finally {
     delete globalThis.window;
     delete globalThis.isTauri;
+    await server.close();
+  }
+});
+
+const portableRelease = {
+  checksumFetchFailed: false,
+  tag: 'windows-v1.3.0',
+  version: 'v1.3.0',
+  assetName: 'repkg-gui_1.3.0_x64.zip',
+  assetSize: 100,
+  sha256: '0'.repeat(64),
+  distributionKind: 'portable',
+  inAppSupported: true,
+};
+
+test('update flow downloads once, reports progress, and installs only on an explicit action', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  try {
+    const { createUpdateFlow } = await server.ssrLoadModule('/lib/update-flow.ts');
+    const path = String.raw`C:\updates\windows-v1.3.0_repkg-gui_1.3.0_x64.zip`;
+    const calls = [];
+    let report;
+    let finish;
+    let downloadId;
+    let installAttempts = 0;
+    const transfer = new Promise(resolve => { finish = resolve; });
+    const flow = createUpdateFlow({
+      async listen(callback) { report = callback; return () => calls.push('unlisten'); },
+      async download(release, id) { downloadId = id; calls.push(['download', release.tag]); return transfer; },
+      async install(release, stagedPath) {
+        calls.push(['install', release.sha256, stagedPath]);
+        if (++installAttempts === 1) throw 'update_active_tasks';
+      },
+    });
+    assert.deepEqual(flow.state.value, { kind: 'idle' });
+    flow.setRelease({ ...portableRelease, inAppSupported: false, sha256: null });
+    await flow.primaryAction();
+    assert.deepEqual(flow.state.value, { kind: 'available' });
+    assert.deepEqual(calls, []);
+
+    flow.setRelease(portableRelease);
+    const download = flow.primaryAction();
+    await flow.primaryAction();
+    report({ downloadId, downloaded: 25, total: 100, percent: 25, stage: 'downloading' });
+    assert.deepEqual(flow.state.value, {
+      kind: 'downloading', downloadId, downloaded: 25, total: 100, percent: 25, stage: 'downloading', cancelling: false,
+    });
+    finish(path);
+    await download;
+    assert.deepEqual(flow.state.value, { kind: 'ready', stagedPath: path, release: portableRelease });
+    assert.deepEqual(calls, [['download', portableRelease.tag], 'unlisten']);
+
+    await flow.primaryAction();
+    assert.equal(flow.state.value.kind, 'error');
+    assert.equal(flow.state.value.reason, 'update_active_tasks');
+    await flow.primaryAction();
+    assert.equal(flow.state.value.kind, 'installing');
+    assert.deepEqual(calls.slice(2), [
+      ['install', portableRelease.sha256, path], ['install', portableRelease.sha256, path],
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('cancel before listener registration uses the same ID and ignores stale progress during retry', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  try {
+    const { createUpdateFlow } = await server.ssrLoadModule('/lib/update-flow.ts');
+    let report;
+    let register;
+    let finishRetry;
+    let unlistens = 0;
+    const ids = [];
+    const cancellations = [];
+    const registered = new Promise(resolve => { register = resolve; });
+    const retry = new Promise(resolve => { finishRetry = resolve; });
+    const flow = createUpdateFlow({
+      async listen(callback) {
+        report = callback;
+        await registered;
+        return () => { unlistens++; };
+      },
+      async download(_release, id) {
+        ids.push(id);
+        if (cancellations.includes(id)) throw 'update_cancelled';
+        return retry;
+      },
+      async cancel(id) { cancellations.push(id); },
+    });
+    flow.setRelease(portableRelease);
+    const first = flow.primaryAction();
+    const firstId = flow.state.value.downloadId;
+    flow.cancel();
+    assert.equal(flow.state.value.cancelling, true);
+    assert.deepEqual(cancellations, [firstId]);
+    assert.deepEqual(ids, []);
+    register();
+    await first;
+    assert.deepEqual(ids, [firstId]);
+    assert.deepEqual(flow.state.value, { kind: 'available' });
+
+    const second = flow.primaryAction();
+    const secondId = flow.state.value.downloadId;
+    assert.notEqual(secondId, firstId);
+    report({ downloadId: firstId, downloaded: 99, total: 100, percent: 99, stage: 'verifying' });
+    assert.equal(flow.state.value.downloaded, 0);
+    assert.equal(flow.state.value.stage, 'downloading');
+    finishRetry('verified.zip');
+    await second;
+    assert.deepEqual(ids, [firstId, secondId]);
+    assert.deepEqual(flow.state.value, { kind: 'ready', stagedPath: 'verified.zip', release: portableRelease });
+    assert.equal(unlistens, 2);
+  } finally {
+    await server.close();
+  }
+});
+
+test('desktop rechecks missing checksums and excludes concurrent checks, downloads, and installs', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  let checks = 0;
+  let downloads = 0;
+  let finishCheck;
+  let finishDownload;
+  let finishInstall;
+  const check = new Promise(resolve => { finishCheck = resolve; });
+  const download = new Promise(resolve => { finishDownload = resolve; });
+  const install = new Promise(resolve => { finishInstall = resolve; });
+  globalThis.isTauri = true;
+  globalThis.window = {
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+    __TAURI_INTERNALS__: {
+      transformCallback() { return 1; },
+      async invoke(command, args) {
+        if (command === 'plugin:app|version') return '1.2.0';
+        if (command === 'check_latest_release') {
+          if (++checks === 1) {
+            return { ...portableRelease, sha256: null, checksumFetchFailed: true, inAppSupported: false };
+          }
+          if (checks === 2) return portableRelease;
+          return check;
+        }
+        if (command === 'plugin:event|listen') return 1;
+        if (command === 'plugin:event|unlisten') return;
+        if (command === 'download_update_package') {
+          downloads++;
+          assert.equal(args.release.sha256, portableRelease.sha256);
+          assert.match(args.release.downloadId, /^[0-9a-f-]{36}$/);
+          return download;
+        }
+        if (command === 'has_active_tasks') return false;
+        if (command === 'install_downloaded_update') return install;
+        throw new Error('Unexpected command ' + command);
+      },
+    },
+  };
+  try {
+    const updates = await server.ssrLoadModule('/lib/updates.ts');
+    await updates.checkForUpdates();
+    assert.equal(updates.updateRelease.value.sha256, null);
+    assert.equal(updates.updateRelease.value.checksumFetchFailed, true);
+    await updates.checkForUpdates();
+    assert.equal(updates.updateRelease.value.sha256, portableRelease.sha256);
+    assert.equal(updates.updateRelease.value.checksumFetchFailed, false);
+
+    const checking = updates.checkForUpdates();
+    await updates.runUpdateAction();
+    assert.equal(updates.updateState.value.kind, 'available');
+    assert.equal(downloads, 0);
+    finishCheck(portableRelease);
+    await checking;
+
+    const downloading = updates.runUpdateAction();
+    await updates.checkForUpdates();
+    assert.equal(checks, 3);
+    finishDownload('verified.zip');
+    await downloading;
+    assert.equal(downloads, 1);
+
+    const installing = updates.runUpdateAction();
+    await updates.checkForUpdates();
+    assert.equal(checks, 3);
+    assert.equal(updates.updateState.value.kind, 'installing');
+    finishInstall();
+    await installing;
+  } finally {
+    delete globalThis.window;
+    delete globalThis.isTauri;
+    await server.close();
+  }
+});
+
+test('release notes preserve changes and remove GitHub release presentation markup', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  try {
+    const { cleanReleaseNotes } = await server.ssrLoadModule('/lib/updates.ts');
+    const body = [
+      '<div align="center">Banner</div>', '## Changes', '- Fix extraction',
+      '<table><tr><td>Downloads</td></tr></table>',
+      '<details open><summary>More</summary>', '- Add a setting', '</details>',
+      '[![Download count](https://img.shields.io/github/downloads/org/repo/total)](release)',
+      '---', '**Full Changelog**: https://github.com/example/compare',
+    ].join('\r\n');
+    assert.equal(cleanReleaseNotes(body), '## Changes\n- Fix extraction\n\nMore\n- Add a setting');
+    const longNotes = '🌿'.repeat(8_001);
+    assert.equal(cleanReleaseNotes(longNotes), '🌿'.repeat(8_000));
+  } finally {
     await server.close();
   }
 });

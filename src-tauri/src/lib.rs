@@ -396,13 +396,32 @@ pub(crate) struct ActiveTasks(Arc<AtomicUsize>);
 pub(crate) struct TaskGuard(Arc<AtomicUsize>);
 
 impl ActiveTasks {
-    pub(crate) fn start(&self) -> TaskGuard {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        TaskGuard(Arc::clone(&self.0))
+    pub(crate) fn start(&self) -> Result<TaskGuard, String> {
+        self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+            (count != usize::MAX).then(|| count + 1)
+        }).map_err(|_| "update_installing".to_owned())?;
+        Ok(TaskGuard(Arc::clone(&self.0)))
+    }
+
+    #[cfg(windows)]
+    fn begin_update(&self) -> Result<UpdateTaskGuard, String> {
+        self.0.compare_exchange(0, usize::MAX, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|_| "update_active_tasks".to_owned())?;
+        Ok(UpdateTaskGuard(Arc::clone(&self.0)))
     }
 
     pub(crate) fn is_busy(&self) -> bool {
         self.0.load(Ordering::SeqCst) > 0
+    }
+}
+
+#[cfg(windows)]
+struct UpdateTaskGuard(Arc<AtomicUsize>);
+
+#[cfg(windows)]
+impl Drop for UpdateTaskGuard {
+    fn drop(&mut self) {
+        self.0.store(0, Ordering::SeqCst);
     }
 }
 
@@ -675,6 +694,9 @@ pub fn run() {
             open_folder,
             open_shell,
             check_latest_release,
+            updates::package::download_update_package,
+            updates::package::cancel_update_download,
+            updates::package::install_downloaded_update,
             minimize_window,
             maximize_window,
             unmaximize_window,
@@ -991,14 +1013,27 @@ mod settings_tests {
         let tasks = ActiveTasks::default();
         assert!(!tasks.is_busy());
         {
-            let _first = tasks.start();
+            let _first = tasks.start().unwrap();
             assert!(tasks.is_busy());
+            #[cfg(windows)]
+            assert!(tasks.begin_update().is_err());
             {
-                let _second = tasks.start();
+                let _second = tasks.start().unwrap();
                 assert!(tasks.is_busy());
             }
             assert!(tasks.is_busy());
         }
         assert!(!tasks.is_busy());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn update_install_gate_blocks_new_extraction_until_released() {
+        let tasks = ActiveTasks::default();
+        let update = tasks.begin_update().unwrap();
+        assert!(tasks.start().is_err());
+        assert!(tasks.begin_update().is_err());
+        drop(update);
+        assert!(tasks.start().is_ok());
     }
 }

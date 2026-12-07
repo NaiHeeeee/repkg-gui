@@ -63,6 +63,21 @@ export interface LatestReleaseInfo {
   releaseUrl: string;
   platform: string;
   assetName: string | null;
+  assetSize: number | null;
+  downloadUrl: string | null;
+  sha256: string | null;
+  checksumFetchFailed: boolean;
+  releaseNotes: string;
+  distributionKind: 'installer' | 'portable' | 'other';
+  inAppSupported: boolean;
+}
+
+export interface UpdateDownloadProgress {
+  downloadId: string;
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+  stage: 'downloading' | 'verifying';
 }
 
 interface CommandResults {
@@ -88,6 +103,9 @@ interface CommandResults {
   refresh_background_webview: boolean;
   has_active_tasks: boolean;
   check_latest_release: LatestReleaseInfo | null;
+  download_update_package: string;
+  cancel_update_download: void;
+  install_downloaded_update: void;
   is_window_maximized: boolean;
   minimize_window: void;
   maximize_window: void;

@@ -1,14 +1,15 @@
 package com.naihe.repkggui.core
 
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
 import java.util.Locale
 
 object UpdateChecker {
@@ -47,7 +48,10 @@ object UpdateChecker {
     private val PLATFORM_SLUG_REGEX = Regex("^[a-z][a-z0-9]*$")
     private val TOKEN_SPLIT_REGEX = Regex("[^a-z0-9]+")
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
     private val cacheLock = Any()
     private var cachedEtag: String? = null
     private var cachedReleases: List<GithubReleaseDto> = emptyList()
@@ -81,7 +85,9 @@ object UpdateChecker {
     @Serializable
     data class GithubAssetDto(
         val name: String = "",
-        @SerialName("browser_download_url") val browserDownloadUrl: String = ""
+        @SerialName("browser_download_url") val browserDownloadUrl: String = "",
+        val size: Long = 0L,
+        val digest: String? = null
     )
 
     @Serializable
@@ -89,20 +95,37 @@ object UpdateChecker {
         @SerialName("tag_name") val tagName: String = "",
         val draft: Boolean = false,
         val prerelease: Boolean = false,
-        val assets: List<GithubAssetDto> = emptyList()
+        val assets: List<GithubAssetDto> = emptyList(),
+        val body: String = ""
     )
 
     sealed class CheckResult {
         data object Idle : CheckResult()
-        data object Checking : CheckResult()
+        data class Checking(val previous: UpdateAvailable?) : CheckResult()
         data class UpToDate(val currentVersion: String) : CheckResult()
         data class UpdateAvailable(
             val latestTag: String,
             val releaseUrl: String,
             val displayVersion: String = latestTag,
-            val assetName: String? = null
-        ) : CheckResult()
-        data class Failed(val reason: String) : CheckResult()
+            val assetName: String? = null,
+            val assetSize: Long = 0L,
+            val downloadUrl: String? = null,
+            val sha256: String? = null,
+            val releaseNotes: String = "",
+            val checksumFetchFailed: Boolean = false
+        ) : CheckResult() {
+            val tag: String get() = latestTag
+            val version: String get() = displayVersion
+        }
+        data class Failed(val reason: String, val previous: UpdateAvailable? = null) : CheckResult()
+
+        val available: UpdateAvailable?
+            get() = when (this) {
+                is UpdateAvailable -> this
+                is Checking -> previous
+                is Failed -> previous
+                else -> null
+            }
     }
 
     fun defaultAndroidTarget(): UpdateTarget {
@@ -123,21 +146,19 @@ object UpdateChecker {
     ): CheckResult = withContext(Dispatchers.IO) {
         runCatching {
             val etag = synchronized(cacheLock) { cachedEtag }
-            val conn = (URL(API_RELEASES_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "RePKG-GUI-Android/$currentVersion")
+            val headers = buildMap {
+                put("Accept", "application/vnd.github+json")
+                put("User-Agent", "RePKG-GUI-Android/$currentVersion")
                 if (!etag.isNullOrBlank()) {
-                    setRequestProperty("If-None-Match", etag)
+                    put("If-None-Match", etag)
                 }
             }
+            val conn = UpdateProtocol.open(API_RELEASES_URL, headers = headers)
             try {
                 val code = conn.responseCode
                 if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
                     val snapshot = synchronized(cacheLock) { cachedReleases }
-                    return@withContext resolveResult(snapshot, currentVersion, target)
+                    return@withContext enrichResult(snapshot, currentVersion, target)
                 }
                 if (code in 200..299) {
                     val newEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
@@ -147,12 +168,12 @@ object UpdateChecker {
                         cachedEtag = newEtag
                         cachedReleases = releases
                     }
-                    return@withContext resolveResult(releases, currentVersion, target)
+                    return@withContext enrichResult(releases, currentVersion, target)
                 }
                 if (code == HttpURLConnection.HTTP_FORBIDDEN || code == 429) {
                     val snapshot = synchronized(cacheLock) { cachedReleases }
                     if (snapshot.isNotEmpty()) {
-                        return@withContext resolveResult(snapshot, currentVersion, target)
+                        return@withContext enrichResult(snapshot, currentVersion, target)
                     }
                     val headTag = fetchHeadLatestTag(currentVersion)
                     if (headTag != null) {
@@ -164,6 +185,7 @@ object UpdateChecker {
                 conn.disconnect()
             }
         }.getOrElse { err ->
+            if (err is CancellationException) throw err
             CheckResult.Failed(err.message ?: "Network error")
         }
     }
@@ -375,7 +397,14 @@ object UpdateChecker {
                     latestTag = parsed.rawTag,
                     releaseUrl = url,
                     displayVersion = parsed.version.display(),
-                    assetName = asset.name
+                    assetName = asset.name,
+                    assetSize = asset.size.coerceAtLeast(0L),
+                    downloadUrl = asset.browserDownloadUrl.takeIf {
+                        UpdateProtocol.isReleaseAssetUrl(it, parsed.rawTag, asset.name)
+                    },
+                    sha256 = asset.digest?.takeIf { it.startsWith("sha256:") }?.substring(7)
+                        ?.let(UpdateProtocol::normalizeSha256),
+                    releaseNotes = UpdateProtocol.cleanReleaseNotes(release.body)
                 )
             }
         }
@@ -388,6 +417,27 @@ object UpdateChecker {
         target: UpdateTarget = defaultAndroidTarget()
     ): CheckResult = selectLatestRelease(releases, currentVersion, target)
         ?: CheckResult.UpToDate(currentVersion)
+
+    private fun enrichResult(
+        releases: List<GithubReleaseDto>,
+        currentVersion: String,
+        target: UpdateTarget
+    ): CheckResult {
+        val result = resolveResult(releases, currentVersion, target)
+        if (result !is CheckResult.UpdateAvailable || result.sha256 != null || result.downloadUrl == null) {
+            return result
+        }
+        val manifest = releases.firstOrNull { it.tagName == result.tag }?.assets
+            ?.firstOrNull { it.name == "SHA256SUMS.txt" } ?: return result
+        val url = manifest.browserDownloadUrl
+        if (!UpdateProtocol.isReleaseAssetUrl(url, result.tag, manifest.name)) return result
+        return try {
+            val manifestText = UpdateProtocol.fetchManifest(url)
+            result.copy(sha256 = UpdateProtocol.manifestSha256(manifestText, result.assetName.orEmpty()))
+        } catch (_: IOException) {
+            result.copy(checksumFetchFailed = true)
+        }
+    }
 
     internal fun evaluateHeadFallbackTag(
         redirectedTag: String,
@@ -420,13 +470,11 @@ object UpdateChecker {
     }
 
     private fun fetchHeadLatestTag(currentVersion: String): String? = runCatching {
-        val conn = (URL(RELEASES_LATEST_URL).openConnection() as HttpURLConnection).apply {
-            requestMethod = "HEAD"
-            instanceFollowRedirects = true
-            connectTimeout = 8_000
-            readTimeout = 8_000
-            setRequestProperty("User-Agent", "RePKG-GUI-Android/$currentVersion")
-        }
+        val conn = UpdateProtocol.open(
+            RELEASES_LATEST_URL,
+            method = "HEAD",
+            headers = mapOf("User-Agent" to "RePKG-GUI-Android/$currentVersion")
+        )
         try {
             if (conn.responseCode !in 200..399) return@runCatching null
             val finalUri = URI(conn.url.toString())
