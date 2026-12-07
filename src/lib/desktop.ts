@@ -57,6 +57,14 @@ export interface ExtractionResult extends ExtractionRecovery {
   publishedFiles: number;
 }
 
+export interface LatestReleaseInfo {
+  tag: string;
+  version: string;
+  releaseUrl: string;
+  platform: string;
+  assetName: string | null;
+}
+
 interface CommandResults {
   read_settings_file: { status: 'missing' } | { status: 'ready'; value: Record<string, unknown> }
     | { status: 'invalid'; revision: string } | { status: 'migration_blocked'; path: string; message: string };
@@ -79,7 +87,7 @@ interface CommandResults {
   resolve_background_file: string | null;
   refresh_background_webview: boolean;
   has_active_tasks: boolean;
-  get_latest_release_tag: string;
+  check_latest_release: LatestReleaseInfo | null;
   is_window_maximized: boolean;
   minimize_window: void;
   maximize_window: void;

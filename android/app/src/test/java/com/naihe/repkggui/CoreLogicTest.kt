@@ -474,11 +474,126 @@ class CoreLogicTest {
     @Test
     fun updateChecker_semverComparisonHandlesTagPrefixesAndPatchNumbers() {
         assertTrue(UpdateChecker.isNewerVersion("1.1.0", "v1.2.0"))
+        assertTrue(UpdateChecker.isNewerVersion("1.1.0", "android-v1.2.0"))
         assertTrue(UpdateChecker.isNewerVersion("1.1.0", "1.1.1"))
         assertTrue(UpdateChecker.isNewerVersion("1.1.0", "v2.0.0"))
         assertFalse(UpdateChecker.isNewerVersion("1.1.0", "v1.1.0"))
         assertFalse(UpdateChecker.isNewerVersion("1.2.0", "v1.1.9"))
         assertFalse(UpdateChecker.isNewerVersion("1.1.0", "1.1.0-beta.1"))
+        assertFalse(UpdateChecker.isNewerVersion("1.1.0", "android-v1.2.0-rc.1"))
+        assertFalse(UpdateChecker.isNewerVersion("1.1.0", "nightly"))
+    }
+
+    @Test
+    fun updateChecker_filtersPlatformTagsArchitecturesDraftsAndPrereleases() {
+        val releases = listOf(
+            UpdateChecker.GithubReleaseDto(
+                tagName = "v1.5.0",
+                assets = listOf(UpdateChecker.GithubAssetDto("repkg-gui_1.5.0_x64-installer.exe"))
+            ),
+            UpdateChecker.GithubReleaseDto(
+                tagName = "windows-v1.6.0",
+                assets = listOf(UpdateChecker.GithubAssetDto("repkg-gui_1.6.0_x64.zip"))
+            ),
+            UpdateChecker.GithubReleaseDto(
+                tagName = "android-v1.4.0",
+                prerelease = true,
+                assets = listOf(UpdateChecker.GithubAssetDto("repkg-gui_1.4.0_android-arm64-v8a.apk"))
+            ),
+            UpdateChecker.GithubReleaseDto(
+                tagName = "android-v1.3.9",
+                draft = true,
+                assets = listOf(UpdateChecker.GithubAssetDto("repkg-gui_1.3.9_android-arm64-v8a.apk"))
+            ),
+            UpdateChecker.GithubReleaseDto(
+                tagName = "android-v1.3.8",
+                assets = listOf(UpdateChecker.GithubAssetDto("repkg-gui_1.3.8_android-x86_64.apk"))
+            ),
+            UpdateChecker.GithubReleaseDto(
+                tagName = "android-v1.3.5",
+                assets = listOf(
+                    UpdateChecker.GithubAssetDto("repkg-gui_1.3.5_android-arm64-v8a.apk.sha256"),
+                    UpdateChecker.GithubAssetDto("repkg-gui_1.3.5_android-universal.apk"),
+                    UpdateChecker.GithubAssetDto("repkg-gui_1.3.5_android-arm64-v8a.apk")
+                )
+            ),
+            UpdateChecker.GithubReleaseDto(
+                tagName = "v1.3.0",
+                assets = listOf(
+                    UpdateChecker.GithubAssetDto("repkg-gui_1.3.0_x64-installer.exe"),
+                    UpdateChecker.GithubAssetDto("repkg-gui_1.3.0_macos-arm64.dmg"),
+                    UpdateChecker.GithubAssetDto("repkg-gui_1.3.0_linux-x64.AppImage")
+                )
+            )
+        )
+
+        val androidArm64 = UpdateChecker.selectLatestRelease(
+            releases,
+            currentVersion = "1.2.0",
+            target = UpdateChecker.UpdateTarget("android", listOf("arm64-v8a", "armeabi-v7a"))
+        )
+        assertNotNull(androidArm64)
+        assertEquals("android-v1.3.5", androidArm64!!.latestTag)
+        assertEquals("v1.3.5", androidArm64.displayVersion)
+        assertEquals("repkg-gui_1.3.5_android-arm64-v8a.apk", androidArm64.assetName)
+        assertEquals(
+            "https://github.com/naiheeeee/repkg-gui/releases/tag/android-v1.3.5",
+            androidArm64.releaseUrl
+        )
+
+        // armeabi-v7a falls back to universal APK and skips x86_64-only release
+        val androidArm32 = UpdateChecker.selectLatestRelease(
+            releases,
+            currentVersion = "1.2.0",
+            target = UpdateChecker.UpdateTarget("android", listOf("armeabi-v7a"))
+        )
+        assertEquals("repkg-gui_1.3.5_android-universal.apk", androidArm32?.assetName)
+
+        // Future macOS and Linux targets match their own platform assets without cross-platform noise
+        val macArm = UpdateChecker.selectLatestRelease(
+            releases,
+            currentVersion = "1.2.0",
+            target = UpdateChecker.UpdateTarget("macos", listOf("arm64"))
+        )
+        assertEquals("repkg-gui_1.3.0_macos-arm64.dmg", macArm?.assetName)
+        assertNull(
+            UpdateChecker.selectLatestRelease(
+                releases,
+                currentVersion = "1.2.0",
+                target = UpdateChecker.UpdateTarget("macos", listOf("x64"))
+            )
+        )
+        val linux = UpdateChecker.selectLatestRelease(
+            releases,
+            currentVersion = "1.2.0",
+            target = UpdateChecker.UpdateTarget("linux", listOf("x64"))
+        )
+        assertEquals("repkg-gui_1.3.0_linux-x64.AppImage", linux?.assetName)
+    }
+
+    @Test
+    fun updateChecker_headFallbackAndTagUrlValidationAreStrict() {
+        val android = UpdateChecker.UpdateTarget("android", listOf("arm64-v8a"))
+
+        val samePlatform = UpdateChecker.evaluateHeadFallbackTag("android-v1.4.0", "1.2.0", android)
+        assertTrue(samePlatform is UpdateChecker.CheckResult.UpdateAvailable)
+        samePlatform as UpdateChecker.CheckResult.UpdateAvailable
+        assertEquals("android-v1.4.0", samePlatform.latestTag)
+        assertEquals("v1.4.0", samePlatform.displayVersion)
+
+        val sameVersionUnified = UpdateChecker.evaluateHeadFallbackTag("v1.2.0", "1.2.0", android)
+        assertTrue(sameVersionUnified is UpdateChecker.CheckResult.UpToDate)
+
+        // Foreign platform tag or unverified newer unified tag must not produce a false update prompt
+        assertTrue(UpdateChecker.evaluateHeadFallbackTag("windows-v1.5.0", "1.2.0", android) is UpdateChecker.CheckResult.Failed)
+        assertTrue(UpdateChecker.evaluateHeadFallbackTag("v1.5.0", "1.2.0", android) is UpdateChecker.CheckResult.Failed)
+
+        assertNull(UpdateChecker.buildReleaseTagUrl(".."))
+        assertNull(UpdateChecker.buildReleaseTagUrl("v1.2.0/evil"))
+        assertEquals(
+            "https://github.com/naiheeeee/repkg-gui/releases/tag/android-v1.3.0",
+            UpdateChecker.buildReleaseTagUrl("android-v1.3.0")
+        )
     }
 
     @Test

@@ -22,6 +22,8 @@ mod workshop_preview;
 use workshop_preview::{
     discover_workshop_paths, read_workshop_directories, resolve_workshop_preview, WorkshopLibrary,
 };
+mod updates;
+use updates::check_latest_release;
 
 // 使用Tauri v2的dialog插件
 use tauri_plugin_dialog::DialogExt;
@@ -445,33 +447,6 @@ fn is_allowed_shell_url(path: &str) -> bool {
 }
 
 #[tauri::command]
-async fn get_latest_release_tag() -> Result<String, String> {
-    let response = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .user_agent("RePKG-GUI")
-        .build()
-        .map_err(|error| error.to_string())?
-        .head("https://github.com/naiheeeee/repkg-gui/releases/latest")
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| error.to_string())?;
-
-    // GitHub redirects its latest-release permalink to the published tag page.
-    let url = response.url();
-    if let Some((path, tag)) = url.path().rsplit_once('/') {
-        if url.scheme() == "https"
-            && url.host_str() == Some("github.com")
-            && path.eq_ignore_ascii_case("/naiheeeee/repkg-gui/releases/tag")
-            && !tag.is_empty()
-        {
-            return Ok(tag.to_owned());
-        }
-    }
-    Err("GitHub did not redirect to a RePKG-GUI release tag".into())
-}
-
-#[tauri::command]
 fn is_window_maximized(window: tauri::Window) -> Result<bool, String> {
     window.is_maximized().map_err(|e| e.to_string())
 }
@@ -699,7 +674,7 @@ pub fn run() {
             check_file_exists,
             open_folder,
             open_shell,
-            get_latest_release_tag,
+            check_latest_release,
             minimize_window,
             maximize_window,
             unmaximize_window,

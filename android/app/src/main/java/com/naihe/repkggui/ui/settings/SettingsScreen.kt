@@ -201,7 +201,7 @@ fun SettingsScreen(
     val updateSubtitle = when (val s = updateState) {
         is UpdateChecker.CheckResult.Checking -> stringResource(R.string.settings_checking_update)
         is UpdateChecker.CheckResult.UpToDate -> stringResource(R.string.settings_up_to_date_fmt, s.currentVersion)
-        is UpdateChecker.CheckResult.UpdateAvailable -> stringResource(R.string.settings_update_available_fmt, s.latestTag)
+        is UpdateChecker.CheckResult.UpdateAvailable -> stringResource(R.string.settings_update_available_fmt, s.displayVersion)
         is UpdateChecker.CheckResult.Failed -> stringResource(R.string.settings_update_failed_fmt, s.reason)
         UpdateChecker.CheckResult.Idle -> stringResource(R.string.settings_about_version_fmt, BuildConfig.VERSION_NAME)
     }
