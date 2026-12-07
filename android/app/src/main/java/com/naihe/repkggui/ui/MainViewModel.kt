@@ -8,6 +8,9 @@ import com.naihe.repkggui.BuildConfig
 import com.naihe.repkggui.R
 import com.naihe.repkggui.core.AgeRatingFilter
 import com.naihe.repkggui.core.AppSettings
+import com.naihe.repkggui.core.ExtractedRecordAvailability
+import com.naihe.repkggui.core.ExtractedWallpaperRecord
+import com.naihe.repkggui.core.ExtractedWallpaperStore
 import com.naihe.repkggui.core.LibrarySortMode
 import com.naihe.repkggui.core.ManagedLibraryStats
 import com.naihe.repkggui.core.SettingsStore
@@ -56,6 +59,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val settingsStore = SettingsStore(appContext)
     private val repository = WallpaperRepository(appContext)
+    private val extractedStore = ExtractedWallpaperStore.getInstance(appContext)
 
     val settings: StateFlow<AppSettings> = settingsStore.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -64,6 +68,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val extractionState: StateFlow<ExtractionState> = ExtractionCoordinator.state
+    val extractedRecords: StateFlow<Map<String, ExtractedWallpaperRecord>> = extractedStore.records
     val rootStatus: StateFlow<RootStatus> = RootRepkgClient.status
 
     private val _hasAllFilesAccess = MutableStateFlow(StorageAccess.hasAllFilesAccess())
@@ -135,6 +140,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var queueGeneration = 0L
 
     init {
+        viewModelScope.launch(Dispatchers.IO) { extractedStore.loadIfNeeded() }
         viewModelScope.launch {
             val initial = settingsStore.settingsFlow.first()
             refreshLibraryInternal(initial)
@@ -153,10 +159,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val prev = _hasAllFilesAccess.value
         val now = StorageAccess.hasAllFilesAccess()
         _hasAllFilesAccess.value = now
+        refreshExtractedRecords()
         if (!prev && now) {
             refreshLibrary()
         }
     }
+
+    fun refreshExtractedRecords() {
+        viewModelScope.launch(Dispatchers.IO) {
+            extractedStore.pruneMissing()
+        }
+    }
+
+    internal fun checkExtractedDirectoryAvailability(dirPath: String): ExtractedRecordAvailability =
+        extractedStore.checkDirectoryAvailability(dirPath)
+
+    fun extractedRecordFor(
+        item: WallpaperItem,
+        records: Map<String, ExtractedWallpaperRecord>
+    ): ExtractedWallpaperRecord? = Companion.extractedRecordFor(item, records)
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
@@ -190,6 +211,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val generation = scanGeneration
                 try {
                     val result = repository.scanLibrary(next.scanDirectories, next.managedLibraryDir, next.rootModeEnabled)
+                    withContext(Dispatchers.IO) {
+                        extractedStore.pruneMissing()
+                    }
                     if (generation != scanGeneration) continue
                     _allWallpapers.value = result.items
                     _blockedRootPaths.value = result.blockedRootPaths
@@ -354,6 +378,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val deleted = repository.deleteManagedWallpaper(item, current.managedLibraryDir)
             updateManagedLibraryStats(current)
             if (deleted) {
+                withContext(Dispatchers.IO) { extractedStore.remove(item.filePath) }
                 _allWallpapers.value = _allWallpapers.value.filterNot { it.id == item.id }
                 current
             } else {
@@ -419,7 +444,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val job = ExtractionJobItem(
             path = item.filePath,
             displayName = item.title,
-            fallbackFolderName = File(item.filePath).nameWithoutExtension
+            fallbackFolderName = File(item.filePath).nameWithoutExtension,
+            sourceFingerprint = item.contentFingerprint
         )
         ExtractionCoordinator.startExtraction(appContext, listOf(job), settings.value)
     }
@@ -607,6 +633,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        internal fun extractedRecordFor(
+            item: WallpaperItem,
+            records: Map<String, ExtractedWallpaperRecord>
+        ): ExtractedWallpaperRecord? =
+            records[item.extractedSourceKey]?.takeIf { it.matchesSourceFingerprint(item.contentFingerprint) }
+
         internal fun filterAndSortWallpapers(
             items: List<WallpaperItem>,
             query: String,

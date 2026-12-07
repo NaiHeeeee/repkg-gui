@@ -32,7 +32,8 @@ data class WallpaperItem(
     val isMpkg: Boolean,
     val isManaged: Boolean,
     val requiresRoot: Boolean = false,
-    val contentFingerprint: String? = null
+    val contentFingerprint: String? = null,
+    val extractedSourceKey: String = id
 ) {
     fun normalizedRating(): AgeRatingFilter {
         return when (contentRating.trim().lowercase(Locale.ROOT)) {
@@ -146,7 +147,8 @@ class WallpaperRepository(private val context: Context) {
                                     isMpkg = dto.isMpkg,
                                     isManaged = false,
                                     requiresRoot = true,
-                                    contentFingerprint = dto.contentFingerprint
+                                    contentFingerprint = dto.contentFingerprint,
+                                    extractedSourceKey = ExtractedWallpaperStore.normalizeSourceKey(dto.filePath)
                                 )
                             } catch (error: Exception) {
                                 errors.add(file.path + ": " + (error.message ?: "Root inspection failed"))
@@ -196,7 +198,7 @@ class WallpaperRepository(private val context: Context) {
             embeddedPreviewEntry = inspection?.embeddedPreviewEntry
         )
 
-        val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        val canonical = ExtractedWallpaperStore.normalizeSourceKey(file.absolutePath)
         val isManaged = managedCanonical.isNotBlank() &&
             (canonical.startsWith("$managedCanonical/") || canonical == managedCanonical)
 

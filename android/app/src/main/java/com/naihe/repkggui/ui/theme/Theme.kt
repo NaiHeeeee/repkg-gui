@@ -1,5 +1,6 @@
 package com.naihe.repkggui.ui.theme
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.naihe.repkggui.R
 import com.naihe.repkggui.core.ThemeMode
 import kotlin.math.abs
 import kotlin.math.max
@@ -21,67 +23,202 @@ import kotlin.math.min
 import kotlin.math.pow
 
 // Warm Terracotta tokens mirrored verbatim from desktop src/css/styles.css
-val TerracottaLightBg = Color(0xFFF5F3EC)
-val TerracottaLightSurface = Color(0xFFFCFBF7)
-val TerracottaLightSurfaceVariant = Color(0xFFEBE7DC)
-val TerracottaLightBorder = Color(0xFFDCD6C8)
-val TerracottaLightTextPrimary = Color(0xFF1F1E1B)
-val TerracottaLightTextSecondary = Color(0xFF5C5850)
+val TerracottaLightBg = Color(0xFFF2F2F7)
+val TerracottaLightSurface = Color(0xFFFFFFFF)
+val TerracottaLightSurfaceVariant = Color(0xFFE5E5EA)
+val TerracottaLightBorder = Color(0x293C3C43)
+val TerracottaLightTextPrimary = Color(0xFF1C1C1E)
+val TerracottaLightTextSecondary = Color(0xFF5C5C62)
 val TerracottaLightAccent = Color(0xFFB8502E)
 val TerracottaLightAccentDark = Color(0xFFA84524)
 val TerracottaLightAccentContainer = Color(0xFFF6DFD5)
 val TerracottaLightDanger = Color(0xFFB8332A)
 
-val TerracottaDarkBg = Color(0xFF191817)
-val TerracottaDarkSurface = Color(0xFF22211F)
-val TerracottaDarkSurfaceVariant = Color(0xFF2D2B28)
-val TerracottaDarkBorder = Color(0xFF3A3733)
-val TerracottaDarkTextPrimary = Color(0xFFECE9E2)
-val TerracottaDarkTextSecondary = Color(0xFFA8A39A)
+val TerracottaDarkBg = Color(0xFF000000)
+val TerracottaDarkSurface = Color(0xFF1C1C1E)
+val TerracottaDarkSurfaceVariant = Color(0xFF2C2C2E)
+val TerracottaDarkBorder = Color(0x7A545458)
+val TerracottaDarkTextPrimary = Color(0xFFFFFFFF)
+val TerracottaDarkTextSecondary = Color(0xFF98989D)
 val TerracottaDarkAccent = Color(0xFFD97757)
 val TerracottaDarkAccentBright = Color(0xFFE38B6D)
 val TerracottaDarkAccentContainer = Color(0xFF47271C)
 val TerracottaDarkDanger = Color(0xFFEE7E74)
 
-data class ThemeColorPreset(
-    val id: String,
-    val argb: Int?,
-    val previewColor: Color
+data class AccentTokens(
+    val primary: Color,
+    val onPrimary: Color,
+    val primaryContainer: Color,
+    val onPrimaryContainer: Color
 )
 
+data class ThemeColorPreset(
+    val id: String,
+    @StringRes val labelRes: Int,
+    val argb: Int?,
+    val light: AccentTokens,
+    val dark: AccentTokens
+) {
+    fun tokens(isDark: Boolean): AccentTokens = if (isDark) dark else light
+}
+
 val ThemeColorPresets: List<ThemeColorPreset> = listOf(
-    ThemeColorPreset("terracotta", null, TerracottaLightAccent),
-    ThemeColorPreset("cobalt", 0xFF2B6CB0.toInt(), Color(0xFF2B6CB0)),
-    ThemeColorPreset("sage", 0xFF2F7D57.toInt(), Color(0xFF2F7D57)),
-    ThemeColorPreset("iris", 0xFF6D4CC2.toInt(), Color(0xFF6D4CC2)),
-    ThemeColorPreset("rose", 0xFFC2436B.toInt(), Color(0xFFC2436B)),
-    ThemeColorPreset("amber", 0xFFB7791F.toInt(), Color(0xFFB7791F)),
-    ThemeColorPreset("teal", 0xFF1F7A8C.toInt(), Color(0xFF1F7A8C))
+    ThemeColorPreset(
+        id = "terracotta",
+        labelRes = R.string.settings_accent_default_terracotta,
+        argb = null,
+        light = AccentTokens(
+            primary = TerracottaLightAccent,
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = TerracottaLightAccentContainer,
+            onPrimaryContainer = Color(0xFF3E1406)
+        ),
+        dark = AccentTokens(
+            primary = TerracottaDarkAccent,
+            onPrimary = Color(0xFF1F110C),
+            primaryContainer = TerracottaDarkAccentContainer,
+            onPrimaryContainer = Color(0xFFFFDBD0)
+        )
+    ),
+    ThemeColorPreset(
+        id = "mist_blue",
+        labelRes = R.string.settings_accent_mist_blue,
+        argb = 0xFF446A8E.toInt(),
+        light = AccentTokens(
+            primary = Color(0xFF446A8E),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFDFEAF4),
+            onPrimaryContainer = Color(0xFF152A3D)
+        ),
+        dark = AccentTokens(
+            primary = Color(0xFF82A9CE),
+            onPrimary = Color(0xFF0F1D2B),
+            primaryContainer = Color(0xFF22364A),
+            onPrimaryContainer = Color(0xFFD8E8F7)
+        )
+    ),
+    ThemeColorPreset(
+        id = "pine_sage",
+        labelRes = R.string.settings_accent_pine_sage,
+        argb = 0xFF3E6F5E.toInt(),
+        light = AccentTokens(
+            primary = Color(0xFF3E6F5E),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFDCECE5),
+            onPrimaryContainer = Color(0xFF122B22)
+        ),
+        dark = AccentTokens(
+            primary = Color(0xFF7EB5A0),
+            onPrimary = Color(0xFF0E2019),
+            primaryContainer = Color(0xFF203930),
+            onPrimaryContainer = Color(0xFFD4ECE2)
+        )
+    ),
+    ThemeColorPreset(
+        id = "dusk_iris",
+        labelRes = R.string.settings_accent_dusk_iris,
+        argb = 0xFF67578D.toInt(),
+        light = AccentTokens(
+            primary = Color(0xFF67578D),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFE8E3F4),
+            onPrimaryContainer = Color(0xFF231B36)
+        ),
+        dark = AccentTokens(
+            primary = Color(0xFFA696CC),
+            onPrimary = Color(0xFF1B1529),
+            primaryContainer = Color(0xFF342B47),
+            onPrimaryContainer = Color(0xFFE6DFF7)
+        )
+    ),
+    ThemeColorPreset(
+        id = "dusty_rose",
+        labelRes = R.string.settings_accent_dusty_rose,
+        argb = 0xFFA65165.toInt(),
+        light = AccentTokens(
+            primary = Color(0xFFA65165),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFF5E1E6),
+            onPrimaryContainer = Color(0xFF3B151F)
+        ),
+        dark = AccentTokens(
+            primary = Color(0xFFD6899B),
+            onPrimary = Color(0xFF240E14),
+            primaryContainer = Color(0xFF46242D),
+            onPrimaryContainer = Color(0xFFFADCE3)
+        )
+    ),
+    ThemeColorPreset(
+        id = "warm_graphite",
+        labelRes = R.string.settings_accent_warm_graphite,
+        argb = 0xFF504C46.toInt(),
+        light = AccentTokens(
+            primary = Color(0xFF504C46),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFEAE7E1),
+            onPrimaryContainer = Color(0xFF1E1C19)
+        ),
+        dark = AccentTokens(
+            primary = Color(0xFFC4BEB5),
+            onPrimary = Color(0xFF1A1815),
+            primaryContainer = Color(0xFF35322D),
+            onPrimaryContainer = Color(0xFFEFECE6)
+        )
+    )
 )
+
+internal fun findThemeColorPreset(customAccentArgb: Int?): ThemeColorPreset? {
+    if (customAccentArgb == null) return ThemeColorPresets.first()
+    val opaque = customAccentArgb or 0xFF000000.toInt()
+    return ThemeColorPresets.firstOrNull { it.argb == opaque }
+}
+
+internal fun resolveThemeColorScheme(
+    customAccentArgb: Int?,
+    isDark: Boolean
+): ColorScheme {
+    val base = if (isDark) WarmTerracottaDarkScheme else WarmTerracottaLightScheme
+    val preset = findThemeColorPreset(customAccentArgb)
+    if (preset != null) {
+        val tokens = preset.tokens(isDark)
+        return base.copy(
+            primary = tokens.primary,
+            onPrimary = tokens.onPrimary,
+            primaryContainer = tokens.primaryContainer,
+            onPrimaryContainer = tokens.onPrimaryContainer
+        )
+    }
+    return deriveSeedColorScheme(
+        seed = Color((customAccentArgb ?: 0) or 0xFF000000.toInt()),
+        isDark = isDark,
+        fallback = base
+    )
+}
 
 private val WarmTerracottaLightScheme = lightColorScheme(
     primary = TerracottaLightAccent,
-    onPrimary = Color(0xFFFCFBF7),
+    onPrimary = Color(0xFFFFFFFF),
     primaryContainer = TerracottaLightAccentContainer,
     onPrimaryContainer = Color(0xFF3E1406),
-    secondary = Color(0xFF7B5749),
-    onSecondary = Color(0xFFFCFBF7),
+    secondary = TerracottaLightTextPrimary,
+    onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = TerracottaLightSurfaceVariant,
     onSecondaryContainer = TerracottaLightTextPrimary,
-    tertiary = TerracottaLightAccentDark,
+    tertiary = TerracottaLightTextPrimary,
     background = TerracottaLightBg,
     onBackground = TerracottaLightTextPrimary,
     surface = TerracottaLightBg,
+    surfaceTint = TerracottaLightBg,
     onSurface = TerracottaLightTextPrimary,
     surfaceContainerLowest = Color(0xFFFFFFFF),
     surfaceContainerLow = TerracottaLightSurface,
     surfaceContainer = TerracottaLightSurface,
     surfaceContainerHigh = TerracottaLightSurfaceVariant,
-    surfaceContainerHighest = Color(0xFFE2DDD0),
+    surfaceContainerHighest = Color(0xFFE5E5EA),
     surfaceVariant = TerracottaLightSurfaceVariant,
     onSurfaceVariant = TerracottaLightTextSecondary,
     outline = TerracottaLightBorder,
-    outlineVariant = Color(0xFFE6E1D5),
+    outlineVariant = Color(0x293C3C43),
     error = TerracottaLightDanger,
     onError = Color.White
 )
@@ -91,39 +228,40 @@ private val WarmTerracottaDarkScheme = darkColorScheme(
     onPrimary = Color(0xFF1F110C),
     primaryContainer = TerracottaDarkAccentContainer,
     onPrimaryContainer = Color(0xFFFFDBD0),
-    secondary = TerracottaDarkAccentBright,
-    onSecondary = Color(0xFF291710),
+    secondary = TerracottaDarkTextPrimary,
+    onSecondary = TerracottaDarkBg,
     secondaryContainer = TerracottaDarkSurfaceVariant,
     onSecondaryContainer = TerracottaDarkTextPrimary,
-    tertiary = TerracottaDarkAccentBright,
+    tertiary = TerracottaDarkTextPrimary,
     background = TerracottaDarkBg,
     onBackground = TerracottaDarkTextPrimary,
     surface = TerracottaDarkBg,
+    surfaceTint = TerracottaDarkBg,
     onSurface = TerracottaDarkTextPrimary,
-    surfaceContainerLowest = Color(0xFF141312),
+    surfaceContainerLowest = Color(0xFF000000),
     surfaceContainerLow = TerracottaDarkSurface,
     surfaceContainer = TerracottaDarkSurface,
     surfaceContainerHigh = TerracottaDarkSurfaceVariant,
-    surfaceContainerHighest = Color(0xFF35322F),
+    surfaceContainerHighest = Color(0xFF2C2C2E),
     surfaceVariant = TerracottaDarkSurfaceVariant,
     onSurfaceVariant = TerracottaDarkTextSecondary,
     outline = TerracottaDarkBorder,
-    outlineVariant = Color(0xFF2E2C28),
+    outlineVariant = Color(0x7A545458),
     error = TerracottaDarkDanger,
     onError = Color(0xFF3C0E0A)
 )
 
 private val RePkgTypography = Typography(
     headlineMedium = TextStyle(
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 41.sp,
         letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
         letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
@@ -133,17 +271,17 @@ private val RePkgTypography = Typography(
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
+        fontSize = 15.sp,
         lineHeight = 20.sp
     ),
     bodySmall = TextStyle(
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
+        fontSize = 13.sp,
         lineHeight = 16.sp
     ),
     labelMedium = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
+        fontSize = 13.sp,
         lineHeight = 16.sp
     )
 )
@@ -164,14 +302,7 @@ fun RePkgTheme(
     }
 
     val colorScheme = remember(isDark, customAccentArgb) {
-        when {
-            customAccentArgb != null -> deriveSeedColorScheme(
-                seed = Color(customAccentArgb or 0xFF000000.toInt()),
-                isDark = isDark
-            )
-            isDark -> WarmTerracottaDarkScheme
-            else -> WarmTerracottaLightScheme
-        }
+        resolveThemeColorScheme(customAccentArgb = customAccentArgb, isDark = isDark)
     }
 
     CompositionLocalProvider(LocalIsDarkTheme provides isDark) {
@@ -201,102 +332,19 @@ internal fun deriveSeedColorScheme(
 ): ColorScheme {
     val hsl = rgbToHsl(seed)
     val hue = hsl[0]
-    val accentSat = hsl[1].coerceIn(0.42f, 0.78f)
-    val secondaryHue = (hue + 24f) % 360f
-    val tertiaryHue = (hue + 328f) % 360f
-    val neutralSat = (accentSat * 0.16f).coerceIn(0.05f, 0.12f)
-
-    return if (isDark) {
-        val primary = ensureReadablePrimary(hue, accentSat, 0.73f, isDark = true)
-        val onPrimary = bestContrastInk(primary, hslToColor(hue, 0.45f, 0.11f), Color.White)
-        val primaryContainer = hslToColor(hue, (accentSat * 0.72f).coerceIn(0.30f, 0.58f), 0.27f)
-        val onPrimaryContainer = hslToColor(hue, 0.80f, 0.92f)
-        val secondary = hslToColor(secondaryHue, (accentSat * 0.60f).coerceIn(0.24f, 0.52f), 0.76f)
-        val onSecondary = bestContrastInk(secondary, hslToColor(secondaryHue, 0.40f, 0.12f), Color.White)
-        val secondaryContainer = hslToColor(secondaryHue, (neutralSat * 1.8f).coerceIn(0.10f, 0.24f), 0.23f)
-        val onSecondaryContainer = hslToColor(hue, 0.18f, 0.92f)
-        val tertiary = hslToColor(tertiaryHue, (accentSat * 0.65f).coerceIn(0.28f, 0.58f), 0.74f)
-        val bg = hslToColor(hue, neutralSat, 0.09f)
-        val surfaceLow = hslToColor(hue, neutralSat, 0.13f)
-        val surfaceMid = hslToColor(hue, neutralSat, 0.16f)
-        val surfaceHigh = hslToColor(hue, neutralSat, 0.20f)
-        val surfaceHighest = hslToColor(hue, neutralSat, 0.24f)
-        val onSurface = hslToColor(hue, 0.12f, 0.92f)
-        val onSurfaceVariant = hslToColor(hue, 0.12f, 0.72f)
-        darkColorScheme(
-            primary = primary,
-            onPrimary = onPrimary,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = onPrimaryContainer,
-            secondary = secondary,
-            onSecondary = onSecondary,
-            secondaryContainer = secondaryContainer,
-            onSecondaryContainer = onSecondaryContainer,
-            tertiary = tertiary,
-            background = bg,
-            onBackground = onSurface,
-            surface = bg,
-            onSurface = onSurface,
-            surfaceContainerLowest = hslToColor(hue, neutralSat, 0.06f),
-            surfaceContainerLow = surfaceLow,
-            surfaceContainer = surfaceMid,
-            surfaceContainerHigh = surfaceHigh,
-            surfaceContainerHighest = surfaceHighest,
-            surfaceVariant = surfaceHigh,
-            onSurfaceVariant = onSurfaceVariant,
-            outline = hslToColor(hue, neutralSat, 0.34f),
-            outlineVariant = hslToColor(hue, neutralSat, 0.23f),
-            error = fallback.error,
-            onError = fallback.onError,
-            errorContainer = fallback.errorContainer,
-            onErrorContainer = fallback.onErrorContainer
-        )
+    val accentSat = hsl[1].coerceIn(0f, 0.78f)
+    val primary = ensureReadablePrimary(hue, accentSat, if (isDark) 0.72f else 0.43f, isDark)
+    val primaryContainer = if (isDark) {
+        hslToColor(hue, (accentSat * 0.68f).coerceAtMost(0.55f), 0.25f)
     } else {
-        val primary = ensureReadablePrimary(hue, accentSat, 0.43f, isDark = false)
-        val onPrimary = bestContrastInk(primary, Color(0xFF141316), Color.White)
-        val primaryContainer = hslToColor(hue, (accentSat * 0.78f).coerceIn(0.34f, 0.70f), 0.90f)
-        val onPrimaryContainer = hslToColor(hue, (accentSat * 0.85f).coerceIn(0.36f, 0.74f), 0.17f)
-        val secondary = hslToColor(secondaryHue, (accentSat * 0.56f).coerceIn(0.24f, 0.48f), 0.42f)
-        val onSecondary = bestContrastInk(secondary, Color(0xFF141316), Color.White)
-        val secondaryContainer = hslToColor(secondaryHue, (neutralSat * 2.0f).coerceIn(0.12f, 0.28f), 0.90f)
-        val onSecondaryContainer = hslToColor(hue, 0.20f, 0.16f)
-        val tertiary = hslToColor(tertiaryHue, (accentSat * 0.62f).coerceIn(0.26f, 0.54f), 0.44f)
-        val bg = hslToColor(hue, neutralSat, 0.96f)
-        val surfaceLow = hslToColor(hue, (neutralSat * 0.8f).coerceAtLeast(0.04f), 0.985f)
-        val surfaceMid = hslToColor(hue, neutralSat, 0.95f)
-        val surfaceHigh = hslToColor(hue, neutralSat, 0.92f)
-        val surfaceHighest = hslToColor(hue, neutralSat, 0.885f)
-        val onSurface = hslToColor(hue, 0.14f, 0.12f)
-        val onSurfaceVariant = hslToColor(hue, 0.12f, 0.36f)
-        lightColorScheme(
-            primary = primary,
-            onPrimary = onPrimary,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = onPrimaryContainer,
-            secondary = secondary,
-            onSecondary = onSecondary,
-            secondaryContainer = secondaryContainer,
-            onSecondaryContainer = onSecondaryContainer,
-            tertiary = tertiary,
-            background = bg,
-            onBackground = onSurface,
-            surface = bg,
-            onSurface = onSurface,
-            surfaceContainerLowest = Color.White,
-            surfaceContainerLow = surfaceLow,
-            surfaceContainer = surfaceMid,
-            surfaceContainerHigh = surfaceHigh,
-            surfaceContainerHighest = surfaceHighest,
-            surfaceVariant = surfaceHigh,
-            onSurfaceVariant = onSurfaceVariant,
-            outline = hslToColor(hue, neutralSat, 0.72f),
-            outlineVariant = hslToColor(hue, neutralSat, 0.84f),
-            error = fallback.error,
-            onError = fallback.onError,
-            errorContainer = fallback.errorContainer,
-            onErrorContainer = fallback.onErrorContainer
-        )
+        hslToColor(hue, (accentSat * 0.78f).coerceAtMost(0.68f), 0.90f)
     }
+    return fallback.copy(
+        primary = primary,
+        onPrimary = bestContrastInk(primary, Color.Black, Color.White),
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = bestContrastInk(primaryContainer, Color.Black, Color.White)
+    )
 }
 
 internal fun colorSaturation(color: Color): Float {
@@ -370,11 +418,16 @@ private fun ensureReadablePrimary(
     isDark: Boolean,
     minContrast: Float = 4.6f
 ): Color {
-    val targetInk = if (isDark) hslToColor(hue, 0.45f, 0.11f) else Color.White
+    val targetInk = if (isDark) hslToColor(hue, (saturation * 0.6f).coerceIn(0f, 0.45f), 0.11f) else Color.White
+    val referenceSurface = if (isDark) TerracottaDarkSurface else TerracottaLightSurface
     var lightness = initialLightness
     var candidate = hslToColor(hue, saturation, lightness)
-    repeat(16) {
-        if (contrastRatio(candidate, targetInk) >= minContrast) return candidate
+    repeat(18) {
+        if (contrastRatio(candidate, targetInk) >= minContrast &&
+            contrastRatio(candidate, referenceSurface) >= minContrast
+        ) {
+            return candidate
+        }
         lightness = if (isDark) (lightness + 0.02f).coerceAtMost(0.88f) else (lightness - 0.02f).coerceAtLeast(0.22f)
         candidate = hslToColor(hue, saturation, lightness)
     }

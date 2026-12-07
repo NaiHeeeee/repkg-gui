@@ -1,10 +1,26 @@
 package com.naihe.repkggui.ui.library
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.unit.sp
+import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
+import com.naihe.repkggui.ui.components.IosNavigationBarHeight
+import com.naihe.repkggui.ui.components.IosActionGroupTitleInset
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +39,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,6 +48,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterList
@@ -43,39 +61,35 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -93,6 +107,10 @@ import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.core.WallpaperItem
 import com.naihe.repkggui.ui.MainViewModel
 import com.naihe.repkggui.ui.components.AllFilesPermissionCard
+import com.naihe.repkggui.ui.components.IosConfirmation
+import com.naihe.repkggui.ui.components.IosLargeTitle
+import com.naihe.repkggui.ui.components.IosNavigationBar
+import com.naihe.repkggui.ui.components.IosSheet
 import com.naihe.repkggui.ui.components.RootAccessHintCard
 import com.naihe.repkggui.ui.dock.LiquidGlassSegmentedSelector
 import java.io.File
@@ -103,15 +121,17 @@ import kotlinx.coroutines.launch
 @Composable
 fun LibraryScreen(
     viewModel: MainViewModel,
-    extraBottomInset: Dp = 0.dp,
+    bottomInset: Dp,
     hiddenWallpaperId: String? = null,
     onOpenWallpaperDetail: (WallpaperItem, Rect, () -> Rect?) -> Unit,
+    onOpenExtractedFolder: (String) -> Unit,
     onBeforeExtract: () -> Unit
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val wallpapers by viewModel.filteredWallpapers.collectAsStateWithLifecycle()
+    val extractedRecords by viewModel.extractedRecords.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanningLibrary.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val sortMode by viewModel.sortMode.collectAsStateWithLifecycle()
@@ -126,6 +146,7 @@ fun LibraryScreen(
     val pullRefreshScope = rememberCoroutineScope()
 
     var showFilterSheet by remember { mutableStateOf(false) }
+    var pendingExtractItem by remember { mutableStateOf<WallpaperItem?>(null) }
 
     val hasActiveFilters = sortMode != LibrarySortMode.MODIFIED ||
         sortDirection != SortDirection.DESCENDING ||
@@ -140,62 +161,33 @@ fun LibraryScreen(
     }
 
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = Color.Transparent,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.library_title),
-                            modifier = Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!isScanning && wallpapers.isNotEmpty()) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                            ) {
-                                Text(
-                                    text = wallpapers.size.toString(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { viewModel.refreshLibrary() }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.library_refresh)
-                        )
-                    }
-                    IconButton(onClick = { importPicker.launch(arrayOf("*/*")) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = stringResource(R.string.library_import_mpkg)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
+    val listState = rememberLazyGridState()
+    val latestBg by rememberUpdatedState(MaterialTheme.colorScheme.background)
+    val screenBackdrop = rememberLayerBackdrop {
+        drawRect(latestBg)
+        drawContent()
+    }
+    val collapseDistance = with(LocalDensity.current) { 44.dp.toPx() }
+    val collapse by remember(listState, collapseDistance) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / collapseDistance).coerceIn(0f, 1f)
         }
-    ) { innerPadding ->
+    }
+    val title = stringResource(R.string.library_title)
+    val statusBarsTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(Modifier.fillMaxSize()) {
         var gridCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        val refreshState = rememberPullToRefreshState()
         PullToRefreshBox(
+            state = refreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = refreshState,
+                    isRefreshing = isPullRefreshing,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = statusBarsTop + IosNavigationBarHeight)
+                )
+            },
             isRefreshing = isPullRefreshing,
             onRefresh = {
                 if (!isPullRefreshing) {
@@ -209,33 +201,25 @@ fun LibraryScreen(
                 }
             },
             modifier = Modifier
-                .padding(top = innerPadding.calculateTopPadding())
                 .fillMaxSize()
         ) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
+                state = listState,
                 modifier = Modifier
+                    .layerBackdrop(screenBackdrop)
                     .onGloballyPositioned { gridCoordinates = it }
                     .fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 4.dp,
-                    bottom = 112.dp + extraBottomInset
+                    top = statusBarsTop + 8.dp,
+                    bottom = bottomInset
                 ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (isScanning && !isPullRefreshing) {
-                    item(span = { GridItemSpan(2) }) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(CircleShape)
-                        )
-                    }
-                }
+                item(span = { GridItemSpan(2) }) { IosLargeTitle(title, collapse, endInset = IosActionGroupTitleInset) }
 
                 // Single-line compact search capsule with integrated sort/filter button
                 item(span = { GridItemSpan(2) }) {
@@ -245,6 +229,17 @@ fun LibraryScreen(
                         hasActiveFilters = hasActiveFilters,
                         onOpenFilterSheet = { showFilterSheet = true }
                     )
+                }
+
+                if (isScanning && !isPullRefreshing) {
+                    item(span = { GridItemSpan(2) }) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(CircleShape)
+                        )
+                    }
                 }
 
                 if (!hasAllFiles) {
@@ -278,8 +273,7 @@ fun LibraryScreen(
                                 .fillMaxWidth()
                                 .padding(top = 12.dp),
                             shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                            color = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
                             Column(
                                 modifier = Modifier.padding(28.dp),
@@ -342,30 +336,92 @@ fun LibraryScreen(
                     }
                 } else {
                     items(wallpapers, key = { it.id }) { item ->
+                        val isExtracted = viewModel.extractedRecordFor(item, extractedRecords) != null
                         ImmersiveWallpaperCard(
                             item = item,
                             isLifted = hiddenWallpaperId == item.id,
+                            isExtracted = isExtracted,
                             canQuickExtract = !extractionState.isRunning,
                             viewport = { gridCoordinates },
                             onCardClick = { bounds, liveBounds -> onOpenWallpaperDetail(item, bounds, liveBounds) },
-                            onQuickExtract = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onBeforeExtract()
-                                viewModel.extractWallpaper(item)
-                            }
+                            onQuickExtract = { pendingExtractItem = item }
                         )
                     }
                 }
             }
         }
+        IosNavigationBar(
+            title, collapse, screenBackdrop,
+            actionsInset = IosActionGroupTitleInset,
+            scrollState = listState
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { viewModel.refreshLibrary() },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.library_refresh),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { importPicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.library_import_mpkg),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    pendingExtractItem?.let { target ->
+        val existingRecord = viewModel.extractedRecordFor(target, extractedRecords)
+        IosConfirmation(
+            title = stringResource(
+                if (existingRecord != null) R.string.library_extract_already_title
+                else R.string.library_extract_confirm_title
+            ),
+            message = if (existingRecord != null) {
+                stringResource(R.string.library_extract_already_desc, target.title, existingRecord.outputDir)
+            } else {
+                stringResource(R.string.library_extract_confirm_desc, target.title, settings.outputDir)
+            },
+            confirm = stringResource(
+                if (existingRecord != null) R.string.library_extract_reextract_action
+                else R.string.library_extract_confirm_action
+            ),
+            cancel = stringResource(R.string.action_cancel),
+            alternative = existingRecord?.let { record ->
+                stringResource(R.string.detail_open_extracted_folder) to {
+                    pendingExtractItem = null
+                    onOpenExtractedFolder(record.outputDir)
+                }
+            },
+            onConfirm = {
+                pendingExtractItem = null
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onBeforeExtract()
+                viewModel.extractWallpaper(target)
+            },
+            onDismiss = { pendingExtractItem = null }
+        )
     }
 
     if (showFilterSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showFilterSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        IosSheet(
+            title = stringResource(R.string.library_filter_sort_title),
+            onDismissRequest = { showFilterSheet = false }
         ) {
             LibraryFilterSortSheet(
                 sortMode = sortMode,
@@ -396,9 +452,8 @@ private fun CompactSearchFilterBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Row(
             modifier = Modifier
@@ -488,6 +543,7 @@ private fun CompactSearchFilterBar(
 private fun ImmersiveWallpaperCard(
     item: WallpaperItem,
     isLifted: Boolean,
+    isExtracted: Boolean,
     canQuickExtract: Boolean,
     viewport: () -> LayoutCoordinates?,
     onCardClick: (Rect, () -> Rect?) -> Unit,
@@ -499,166 +555,137 @@ private fun ImmersiveWallpaperCard(
     fun visibleBounds(): Rect? {
         val grid = viewport()?.takeIf { it.isAttached } ?: return null
         val card = cardCoordinates?.takeIf { it.isAttached } ?: return null
-        return card.boundsInRoot().intersect(grid.boundsInRoot())
-            .takeIf { it.width > 1f && it.height > 1f }
+        val visible = card.boundsInRoot().intersect(grid.boundsInRoot())
+        if (visible.width <= 1f || visible.height <= 1f) return null
+        return Rect(
+            offset = card.localToRoot(Offset.Zero),
+            size = Size(card.size.width.toFloat(), card.size.height.toFloat())
+        )
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .onGloballyPositioned { cardCoordinates = it }
-            .alpha(if (isLifted) 0f else 1f)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(enabled = !isLifted) {
-                val gridSize = viewport()?.takeIf { it.isAttached }?.size
-                onCardClick(visibleBounds() ?: Rect.Zero) {
-                    if (gridSize == viewport()?.takeIf { it.isAttached }?.size) visibleBounds() else null
+    val coverShape = com.kyant.shapes.RoundedRectangle(20.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && !isLifted) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        label = "card-press-scale"
+    )
+    Column {
+        Surface(
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                .onGloballyPositioned { cardCoordinates = it }
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                    alpha = if (isLifted) 0f else 1f
                 }
-            },
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (item.previewPath != null) {
-                AsyncImage(
-                    model = File(item.previewPath),
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center
+                .clip(coverShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = !isLifted
                 ) {
+                    val gridSize = viewport()?.takeIf { it.isAttached }?.size
+                    onCardClick(visibleBounds() ?: Rect.Zero) {
+                        if (gridSize == viewport()?.takeIf { it.isAttached }?.size) visibleBounds() else null
+                    }
+                },
+            shape = coverShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (item.previewPath != null) {
+                    AsyncImage(
+                        model = File(item.previewPath),
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
                     Icon(
-                        imageVector = Icons.Rounded.Image,
+                        Icons.Rounded.Image,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(36.dp)
                     )
                 }
-            }
-
-            // Bottom gradient scrim for crisp title contrast regardless of cover brightness
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(86.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.36f),
-                                Color.Black.copy(alpha = 0.80f)
-                            )
-                        )
-                    )
-            )
-
-            // Unified compact frosted top-start format badge (includes Root shield icon when from /data/user/0/)
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.48f),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (item.requiresRoot) {
+                if (isExtracted) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .background(Color.Black.copy(alpha = 0.56f), CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primaryContainer,
+                            tint = Color(0xFF9BE7B8),
                             modifier = Modifier.size(12.dp)
                         )
+                        Text(
+                            text = stringResource(R.string.library_extracted_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 1
+                        )
                     }
-                    Text(
-                        text = if (item.isMpkg) "MPKG" else "PKG",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
-                    )
                 }
             }
+        }
 
-            // Bottom title/meta + refined quick-extract circular action button
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(bottom = 2.dp)
-                ) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (item.requiresRoot) {
+                        Icon(
+                            Icons.Rounded.AdminPanelSettings,
+                            stringResource(R.string.settings_root_mode),
+                            Modifier.size(12.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    val size = StorageAccess.formatFileSize(item.fileSize)
+                    val tex = item.texCount
                     Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "${StorageAccess.formatFileSize(item.fileSize)} · ${item.texCount} TEX",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.84f),
+                        "$size · $tex TEX",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
+            }
+            val quickExtractEnabled = canQuickExtract && !isLifted
+            val colors = MaterialTheme.colorScheme
+            val isDark = LocalIsDarkTheme.current
+            Box(
+                Modifier.size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = quickExtractEnabled, role = Role.Button, onClick = onQuickExtract),
+                contentAlignment = Alignment.Center
+            ) {
                 Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .semantics { contentDescription = quickExtractCd }
-                        .clip(CircleShape)
-                        .clickable(enabled = canQuickExtract, onClick = onQuickExtract),
+                    Modifier.size(32.dp).background(
+                        colors.primaryContainer.copy(alpha = if (isDark) 0.72f else 0.78f),
+                        CircleShape
+                    ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (canQuickExtract) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.96f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
-                        },
-                        border = BorderStroke(
-                            width = 1.2.dp,
-                            color = if (canQuickExtract) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                            } else {
-                                Color.White.copy(alpha = 0.22f)
-                            }
-                        ),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = if (canQuickExtract) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
+                    Icon(
+                        Icons.Rounded.Download,
+                        quickExtractCd,
+                        Modifier.size(17.dp),
+                        tint = colors.primary.copy(alpha = if (quickExtractEnabled) 1f else 0.45f)
+                    )
                 }
             }
         }
@@ -676,7 +703,7 @@ private fun LibraryFilterSortSheet(
     onRatingChange: (AgeRatingFilter) -> Unit,
     onReset: () -> Unit
 ) {
-    val sheetBg = MaterialTheme.colorScheme.surfaceContainerLow
+    val sheetBg = MaterialTheme.colorScheme.background
     val sheetBackdrop = rememberLayerBackdrop {
         drawRect(sheetBg)
         drawContent()
@@ -703,15 +730,7 @@ private fun LibraryFilterSortSheet(
             modifier = Modifier
                 .matchParentSize()
                 .layerBackdrop(sheetBackdrop)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.surfaceContainerLow,
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f),
-                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
-                        )
-                    )
-                )
+                .background(sheetBg)
         )
 
         Column(
@@ -721,19 +740,9 @@ private fun LibraryFilterSortSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 26.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.library_filter_sort_title),
-                    style = MaterialTheme.typography.titleLarge
-                )
-                if (hasActiveFilters) {
-                    TextButton(onClick = onReset) {
-                        Text(stringResource(R.string.library_filter_reset))
-                    }
+            if (hasActiveFilters) {
+                TextButton(onClick = onReset, modifier = Modifier.align(Alignment.End)) {
+                    Text(stringResource(R.string.library_filter_reset))
                 }
             }
 

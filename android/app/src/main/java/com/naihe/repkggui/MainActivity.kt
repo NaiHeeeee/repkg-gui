@@ -1,5 +1,8 @@
 package com.naihe.repkggui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
+import com.naihe.repkggui.service.ExtractionState
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -22,15 +25,20 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -42,12 +50,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -56,16 +69,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.naihe.repkggui.core.AppLanguage
+import com.naihe.repkggui.core.ExtractedRecordAvailability
 import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.ui.MainViewModel
 import com.naihe.repkggui.ui.components.FloatingExtractionPill
 import com.naihe.repkggui.ui.dock.DockDestination
 import com.naihe.repkggui.ui.dock.LiquidGlassDock
+import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
 import com.naihe.repkggui.ui.dock.LiquidGlassNotificationPill
 import com.naihe.repkggui.ui.extract.ExtractScreen
 import com.naihe.repkggui.ui.library.LibraryScreen
 import com.naihe.repkggui.ui.library.WallpaperDetailOverlay
 import com.naihe.repkggui.ui.library.WallpaperLaunchOrigin
+import com.naihe.repkggui.ui.settings.SettingsPage
 import com.naihe.repkggui.ui.settings.SettingsScreen
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
 import com.naihe.repkggui.ui.theme.RePkgTheme
@@ -205,16 +221,41 @@ private data class TopNoticeBanner(
     val isError: Boolean = false
 )
 
+private sealed interface ExtractionSlot {
+    data class Start(val count: Int) : ExtractionSlot
+    data class Progress(val state: ExtractionState, val startCount: Int) : ExtractionSlot
+}
+
 @Composable
 private fun RePkgAppScaffold(
     viewModel: MainViewModel,
     onEnsureNotificationPermission: () -> Unit
 ) {
     val context = LocalContext.current
+    val openFolderUnavailable = stringResource(R.string.extract_no_app_for_folder)
+    val extractedFolderMissing = stringResource(R.string.detail_extracted_folder_missing)
+    val extractedFolderUnavailable = stringResource(R.string.detail_extracted_folder_unavailable)
+    val shareZipFailed = stringResource(R.string.extract_share_zip_failed)
+    val pathCopiedMessage = stringResource(R.string.detail_path_copied)
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val extractionState by viewModel.extractionState.collectAsStateWithLifecycle()
-    val showExtractionPill =
-        extractionState.isRunning || extractionState.completed || extractionState.cancelled
+    val extractedRecords by viewModel.extractedRecords.collectAsStateWithLifecycle()
+    val queue by viewModel.extractQueue.collectAsStateWithLifecycle()
+    val showStartPill = selectedTab == 1 && queue.isNotEmpty() && !extractionState.isRunning
+    val extractionSlot = when {
+        extractionState.isRunning -> ExtractionSlot.Progress(extractionState, startCount = 0)
+        extractionState.completed || extractionState.cancelled ->
+            ExtractionSlot.Progress(extractionState, startCount = if (showStartPill) queue.size else 0)
+        showStartPill -> ExtractionSlot.Start(queue.size)
+        else -> null
+    }
+    var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    val showDock = selectedTab != 2 || settingsPage == null
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    var bottomChromeHeight by remember { mutableStateOf(0.dp) }
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+        bottomChromeHeight + 12.dp
     var nextNoticeId by remember { mutableLongStateOf(1L) }
     var activeNotice by remember { mutableStateOf<TopNoticeBanner?>(null) }
 
@@ -229,7 +270,30 @@ private fun RePkgAppScaffold(
         drawRect(latestBackgroundColor)
         drawContent()
     }
+    val detailNoticeBackdrop = rememberLayerBackdrop {
+        drawRect(latestBackgroundColor)
+        drawContent()
+    }
     val coroutineScope = rememberCoroutineScope()
+    fun openExtractedFolder(dirPath: String) {
+        coroutineScope.launch {
+            val availability = withContext(Dispatchers.IO) {
+                viewModel.checkExtractedDirectoryAvailability(dirPath)
+            }
+            when (availability) {
+                ExtractedRecordAvailability.VALID -> {
+                    if (!StorageAccess.openFolder(context, dirPath)) {
+                        postTopNotice(openFolderUnavailable, isError = true)
+                    }
+                }
+                ExtractedRecordAvailability.UNAVAILABLE -> postTopNotice(extractedFolderUnavailable, isError = true)
+                ExtractedRecordAvailability.MISSING -> {
+                    viewModel.refreshExtractedRecords()
+                    postTopNotice(extractedFolderMissing, isError = true)
+                }
+            }
+        }
+    }
     var isPreparingShareZip by remember { mutableStateOf(false) }
     var activeDetailOrigin by remember { mutableStateOf<WallpaperLaunchOrigin?>(null) }
 
@@ -283,110 +347,136 @@ private fun RePkgAppScaffold(
                     when (tab) {
                         0 -> LibraryScreen(
                             viewModel = viewModel,
-                            extraBottomInset = if (showExtractionPill) 84.dp else 0.dp,
+                            bottomInset = bottomInset,
                             hiddenWallpaperId = activeDetailOrigin?.item?.id,
                             onOpenWallpaperDetail = { item, bounds, liveBounds ->
                                 activeDetailOrigin = WallpaperLaunchOrigin(item, bounds, liveBounds)
                             },
+                            onOpenExtractedFolder = ::openExtractedFolder,
                             onBeforeExtract = onEnsureNotificationPermission
                         )
                         1 -> ExtractScreen(
                             viewModel = viewModel,
-                            hasGlobalExtractionPill = showExtractionPill,
-                            onBeforeExtract = onEnsureNotificationPermission
+                            bottomInset = bottomInset
                         )
                         else -> SettingsScreen(
                             viewModel = viewModel,
-                            extraBottomInset = if (showExtractionPill) 84.dp else 0.dp
+                            bottomInset = bottomInset,
+                            page = settingsPage,
+                            onNavigate = { settingsPage = it },
+                            isActive = selectedTab == 2 && activeDetailOrigin == null
                         )
                     }
                 }
             }
 
-            // Soft bottom edge fade behind Dock so scrolling content glides cleanly without clashing with Dock icons
             Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(104.dp)
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(bottomChromeHeight + if (bottomChromeHeight > 0.dp) 16.dp else 0.dp)
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
-                            )
+                            listOf(Color.Transparent, backgroundColor.copy(alpha = 0.90f))
                         )
                     )
             )
-
-            // Cross-tab floating extraction progress / completion capsule perched above the Dock
-            AnimatedVisibility(
-                visible = showExtractionPill,
-                enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 84.dp)
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                    .onSizeChanged { bottomChromeHeight = with(density) { it.height.toDp() } },
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                FloatingExtractionPill(
-                    state = extractionState,
-                    isPreparingShareZip = isPreparingShareZip,
-                    onCancel = { viewModel.cancelExtraction() },
-                    onDismiss = { viewModel.dismissExtractionResult() },
-                    onOpenFolder = { dir ->
-                        if (!StorageAccess.openFolder(context, dir)) {
-                            postTopNotice(context.getString(R.string.extract_no_app_for_folder), isError = true)
+                AnimatedContent(
+                    targetState = extractionSlot,
+                    contentKey = { it?.javaClass },
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    contentAlignment = Alignment.BottomCenter,
+                    label = "extraction-slot"
+                ) { slot ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (slot is ExtractionSlot.Progress) {
+                            FloatingExtractionPill(
+                                state = slot.state,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                                backdrop = backdrop,
+                                isPreparingShareZip = isPreparingShareZip,
+                                onCancel = { viewModel.cancelExtraction() },
+                                onDismiss = { viewModel.dismissExtractionResult() },
+                                onOpenFolder = ::openExtractedFolder,
+                                onShareZip = { outputDir, files ->
+                                    if (isPreparingShareZip) return@FloatingExtractionPill
+                                    isPreparingShareZip = true
+                                    coroutineScope.launch {
+                                        val zipFile = withContext(Dispatchers.IO) {
+                                            StorageAccess.createZipArchive(
+                                                cacheRootDir = context.cacheDir,
+                                                baseOutputDir = outputDir,
+                                                filePaths = files
+                                            )
+                                        }
+                                        isPreparingShareZip = false
+                                        if (zipFile == null || !StorageAccess.shareZipArchive(context, zipFile)) {
+                                            postTopNotice(shareZipFailed, isError = true)
+                                        }
+                                    }
+                                }
+                            )
                         }
-                    },
-                    onShareZip = { outputDir, files ->
-                        if (isPreparingShareZip) return@FloatingExtractionPill
-                        isPreparingShareZip = true
-                        coroutineScope.launch {
-                            val zipFile = withContext(Dispatchers.IO) {
-                                StorageAccess.createZipArchive(
-                                    cacheRootDir = context.cacheDir,
-                                    baseOutputDir = outputDir,
-                                    filePaths = files
-                                )
-                            }
-                            isPreparingShareZip = false
-                            if (zipFile == null || !StorageAccess.shareZipArchive(context, zipFile)) {
-                                postTopNotice(context.getString(R.string.extract_share_zip_failed), isError = true)
-                            }
+                        val startCount = when (slot) {
+                            is ExtractionSlot.Start -> slot.count
+                            is ExtractionSlot.Progress -> slot.startCount
+                            null -> 0
+                        }
+                        if (startCount > 0) {
+                            LiquidGlassFloatingButton(
+                                text = stringResource(R.string.extract_start_count_fmt, startCount),
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                                icon = Icons.Rounded.PlayArrow,
+                                backdrop = backdrop,
+                                enabled = showStartPill,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onEnsureNotificationPermission()
+                                    viewModel.startQueueExtraction()
+                                }
+                            )
                         }
                     }
-                )
+                }
+                AnimatedVisibility(
+                    visible = showDock,
+                    enter = slideInVertically { it / 2 } + fadeIn(),
+                    exit = slideOutVertically { it / 2 } + fadeOut()
+                ) {
+                    LiquidGlassDock(
+                        destinations = destinations,
+                        selectedIndex = selectedTab,
+                        onSelect = { viewModel.selectTab(it) },
+                        backdrop = backdrop,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                    )
+                }
             }
-
-            // Floating minimalist pure-icon Liquid Glass Dock (236dp × 58dp)
-            LiquidGlassDock(
-                destinations = destinations,
-                selectedIndex = selectedTab,
-                onSelect = { viewModel.selectTab(it) },
-                backdrop = backdrop,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 14.dp)
-            )
 
             // Full-screen Hero Container Transform wallpaper detail overlay expanding from clicked card bounds
             val detailOrigin = activeDetailOrigin
             if (detailOrigin != null) {
-                WallpaperDetailOverlay(
-                    origin = detailOrigin,
-                    isExtracting = extractionState.isRunning,
-                    onDismissFinished = { activeDetailOrigin = null },
-                    onExtract = { item ->
-                        onEnsureNotificationPermission()
-                        viewModel.extractWallpaper(item)
-                    },
-                    onDeleteManaged = { item ->
-                        viewModel.deleteManagedWallpaper(item)
-                    }
-                )
+                Box(Modifier.fillMaxSize().layerBackdrop(detailNoticeBackdrop)) {
+                    WallpaperDetailOverlay(
+                        origin = detailOrigin,
+                        extractedDir = viewModel.extractedRecordFor(detailOrigin.item, extractedRecords)?.outputDir,
+                        isExtracting = extractionState.isRunning,
+                        onDismissFinished = { activeDetailOrigin = null },
+                        onPathCopied = { postTopNotice(pathCopiedMessage) },
+                        onOpenExtractedFolder = ::openExtractedFolder,
+                        onExtract = { item ->
+                            onEnsureNotificationPermission()
+                            viewModel.extractWallpaper(item)
+                        },
+                        onDeleteManaged = { item ->
+                            viewModel.deleteManagedWallpaper(item)
+                        }
+                    )
+                }
             }
 
             // Top floating Liquid Glass in-app notification capsule (never obstructs bottom Dock/actions)
@@ -404,7 +494,7 @@ private fun RePkgAppScaffold(
                     LiquidGlassNotificationPill(
                         message = currentNotice.message,
                         isError = currentNotice.isError,
-                        backdrop = backdrop,
+                        backdrop = if (detailOrigin != null) detailNoticeBackdrop else backdrop,
                         dismissDescription = stringResource(R.string.notice_dismiss_cd),
                         onDismiss = { activeNotice = null }
                     )

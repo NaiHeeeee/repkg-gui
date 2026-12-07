@@ -5,6 +5,9 @@
  */
 package com.naihe.repkggui.ui.dock
 
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
@@ -33,9 +36,6 @@ import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -64,6 +65,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
@@ -82,11 +86,11 @@ import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
+import kotlin.math.abs
+import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.sign
 
 data class DockDestination(
     val icon: ImageVector,
@@ -96,11 +100,11 @@ data class DockDestination(
 private val LocalDockTabScale = staticCompositionLocalOf { { 1f } }
 
 /**
- * Pure-icon floating capsule bottom Dock built on Kyant0/AndroidLiquidGlass (`backdrop:1.0.6`).
+ * Floating capsule tab bar with icons and labels built on Kyant0/AndroidLiquidGlass (`backdrop:1.0.6`).
  *
  * - Android 13+ (API 33+): full AGSL vibrancy + blur + refractive lens + chromatic aberration.
  * - Android 12 (API 31-32): `lens()` safely no-ops inside `backdrop`, yielding smooth hardware
- *   `RenderEffect` vibrancy + blur + frosted warm surface tint.
+ *   `RenderEffect` vibrancy + blur + frosted neutral surface tint.
  */
 @Composable
 fun LiquidGlassDock(
@@ -125,7 +129,7 @@ fun LiquidGlassDock(
     val tabsBackdrop = rememberLayerBackdrop()
 
     BoxWithConstraints(
-        modifier = modifier.widthIn(max = 236.dp),
+        modifier = modifier.widthIn(max = 280.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         val density = LocalDensity.current
@@ -244,7 +248,7 @@ fun LiquidGlassDock(
                     onDrawSurface = { drawRect(containerColor) }
                 )
                 .then(interactiveHighlight.modifier)
-                .height(58f.dp)
+                .height(62f.dp)
                 .fillMaxWidth()
                 .padding(4f.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -276,7 +280,7 @@ fun LiquidGlassDock(
                         onDrawSurface = { drawRect(containerColor) }
                     )
                     .then(interactiveHighlight.modifier)
-                    .height(50f.dp)
+                    .height(54f.dp)
                     .fillMaxWidth()
                     .padding(horizontal = 4f.dp)
                     .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
@@ -337,7 +341,7 @@ fun LiquidGlassDock(
                         drawRect(Color.Black.copy(alpha = 0.03f * progress))
                     }
                 )
-                .height(50f.dp)
+                .height(54f.dp)
                 .fillMaxWidth(1f / tabsCount)
         )
     }
@@ -355,7 +359,6 @@ private fun RowScope.DockIconTab(
     Column(
         modifier = Modifier
             .semantics {
-                contentDescription = label
                 this.selected = selected
             }
             .clip(Capsule())
@@ -379,7 +382,15 @@ private fun RowScope.DockIconTab(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(21.dp)
+        )
+        Text(
+            text = label,
+            color = tint,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -722,6 +733,79 @@ fun LiquidGlassFloatingButton(
     }
 }
 
+internal data class LiquidGlassAction(
+    val icon: ImageVector,
+    val description: String,
+    val onClick: () -> Unit,
+    val enabled: Boolean = true,
+    val destructive: Boolean = false
+)
+
+@Composable
+internal fun LiquidGlassActionGroup(
+    backdrop: Backdrop,
+    action: LiquidGlassAction,
+    modifier: Modifier = Modifier,
+    leadingAction: LiquidGlassAction? = null,
+    showLeading: Boolean = leadingAction != null
+) {
+    val isDark = LocalIsDarkTheme.current
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
+    Box(modifier) {
+        Box(
+            Modifier.matchParentSize()
+                .padding(horizontal = 2.dp, vertical = 2.dp)
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { Capsule() },
+                    effects = {
+                        vibrancy()
+                        blur(8.dp.toPx())
+                        lens(7.dp.toPx(), 9.dp.toPx(), chromaticAberration = true)
+                    },
+                    highlight = { Highlight.Default.copy(alpha = if (isDark) 0.45f else 0.65f) },
+                    shadow = { Shadow(radius = 8.dp, alpha = if (isDark) 0.28f else 0.08f) },
+                    onDrawSurface = { drawRect(surfaceColor.copy(alpha = if (isDark) 0.65f else 0.58f)) }
+                )
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (leadingAction != null) {
+                AnimatedVisibility(
+                    visible = showLeading,
+                    enter = expandHorizontally(expandFrom = Alignment.End),
+                    exit = shrinkHorizontally(shrinkTowards = Alignment.End)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        GlassActionButton(leadingAction.copy(enabled = showLeading && leadingAction.enabled))
+                        Box(
+                            Modifier.size(width = 0.5.dp, height = 18.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant)
+                        )
+                    }
+                }
+            }
+            GlassActionButton(action)
+        }
+    }
+}
+
+@Composable
+private fun GlassActionButton(action: LiquidGlassAction) {
+    val tint = if (action.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier.size(44.dp)
+            .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = action.icon,
+            contentDescription = action.description,
+            tint = tint.copy(alpha = if (action.enabled) 1f else 0.45f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
 @Composable
 fun LiquidGlassCircleIconButton(
     icon: ImageVector,
@@ -731,12 +815,15 @@ fun LiquidGlassCircleIconButton(
     modifier: Modifier = Modifier,
     tintColor: Color = MaterialTheme.colorScheme.errorContainer,
     iconTint: Color = MaterialTheme.colorScheme.error,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    size: Dp = 54.dp,
+    label: String? = null
 ) {
     val isDark = LocalIsDarkTheme.current
-    Box(
+    Row(
         modifier = modifier
-            .size(54.dp)
+            .height(size)
+            .widthIn(min = size)
             .semantics { this.contentDescription = contentDescription }
             .drawBackdrop(
                 backdrop = backdrop,
@@ -751,15 +838,28 @@ fun LiquidGlassCircleIconButton(
                 onDrawSurface = { drawRect(tintColor.copy(alpha = 0.72f)) }
             )
             .clip(Capsule())
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = if (label == null) 0.dp else 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = iconTint,
+            tint = iconTint.copy(alpha = if (enabled) 1f else 0.45f),
             modifier = Modifier.size(22.dp)
         )
+        if (label != null) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                label,
+                color = iconTint.copy(alpha = if (enabled) 1f else 0.45f),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clearAndSetSemantics {}
+            )
+        }
     }
 }
 

@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.MainThread
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -19,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.naihe.repkggui.MainActivity
 import com.naihe.repkggui.R
 import com.naihe.repkggui.core.AppSettings
+import com.naihe.repkggui.core.ExtractedWallpaperStore
 import com.naihe.repkggui.core.MobileExtractRequest
 import com.naihe.repkggui.core.MobileExtractResponse
 import com.naihe.repkggui.core.NativeRepkg
@@ -41,8 +43,13 @@ import java.util.concurrent.atomic.AtomicLong
 data class ExtractionJobItem(
     val path: String,
     val displayName: String,
-    val fallbackFolderName: String? = null
-)
+    val fallbackFolderName: String? = null,
+    val sourceFingerprint: String? = null
+) {
+    internal fun computeSourceFingerprint(needsRoot: Boolean): String? =
+        StorageAccess.computeQuickContentFingerprint(File(path))
+            ?: sourceFingerprint?.takeIf { needsRoot && it.isNotBlank() }
+}
 
 data class ExtractionState(
     val isRunning: Boolean = false,
@@ -155,6 +162,7 @@ class ExtractionForegroundService : Service() {
         const val ACTION_START = "com.naihe.repkggui.action.START_EXTRACTION"
         const val ACTION_CANCEL = "com.naihe.repkggui.action.CANCEL_EXTRACTION"
         internal const val EXTRA_BATCH = "batchId"
+        private const val TAG = "ExtractionService"
         private const val CHANNEL_ID = "repkg_extraction_progress"
         private const val NOTIF_ID_RUNNING = 1001
         private const val NOTIF_ID_RESULT = 1002
@@ -233,8 +241,13 @@ class ExtractionForegroundService : Service() {
                             currentEntryIndex = 0, totalEntries = 0, currentEntryPath = "")
                     }
 
+                    val (needsRoot, sourceFingerprint) = withContext(Dispatchers.IO) {
+                        val needsRoot = StorageAccess.isRootProtectedPath(item.path, applicationContext.dataDir.absolutePath) ||
+                            !File(item.path).canRead()
+                        needsRoot to item.computeSourceFingerprint(needsRoot)
+                    }
                     val response = try {
-                        extractItem(run, item, index)
+                        extractItem(run, item, index, needsRoot)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
@@ -254,6 +267,27 @@ class ExtractionForegroundService : Service() {
                             failedCount = state.failedCount + if (failed) 1 else 0,
                             errors = if (failed) state.errors + (item.displayName + ": " + error) else state.errors
                         )
+                    }
+                    if (response.extractedFiles.isNotEmpty() || (response.ok && response.skippedCount > 0)) {
+                        // Indexing is best effort. Extraction results have already been published.
+                        withContext(Dispatchers.IO) {
+                            val store = ExtractedWallpaperStore.getInstance(applicationContext)
+                            if (!response.ok || response.outputDir.isBlank()) {
+                                store.invalidateOverwrittenSamples(item.path, response.extractedFiles)
+                                return@withContext
+                            }
+                            val record = store.recordExtraction(
+                                sourcePath = item.path,
+                                outputDir = response.outputDir,
+                                baseOutputDir = batch.settings.outputDir,
+                                extractedFiles = response.extractedFiles,
+                                skippedCount = response.skippedCount,
+                                sourceFingerprint = sourceFingerprint
+                            )
+                            if (record == null && response.extractedFiles.isNotEmpty()) {
+                                Log.w(TAG, "Files were extracted but the wallpaper index was not updated: ${item.path}")
+                            }
+                        }
                     }
                     if (response.extractedFiles.isNotEmpty()) {
                         StorageAccess.scanMediaFiles(applicationContext, response.extractedFiles)
@@ -275,12 +309,13 @@ class ExtractionForegroundService : Service() {
         }
     }
 
-    private suspend fun extractItem(run: ActiveBatch, item: ExtractionJobItem, index: Int): MobileExtractResponse {
+    private suspend fun extractItem(
+        run: ActiveBatch,
+        item: ExtractionJobItem,
+        index: Int,
+        needsRoot: Boolean
+    ): MobileExtractResponse {
         val batch = run.batch
-        val needsRoot = withContext(Dispatchers.IO) {
-            StorageAccess.isRootProtectedPath(item.path, applicationContext.dataDir.absolutePath) ||
-                !File(item.path).canRead()
-        }
         val rootService = if (needsRoot) {
             if (!batch.settings.rootModeEnabled) {
                 return MobileExtractResponse(ok = false, error = getString(R.string.root_required_error))

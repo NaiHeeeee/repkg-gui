@@ -1,10 +1,15 @@
 package com.naihe.repkggui.ui.library
 
+import com.naihe.repkggui.ui.dock.LiquidGlassActionGroup
+import com.naihe.repkggui.ui.dock.LiquidGlassAction
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -20,52 +25,59 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import coil3.compose.AsyncImage
@@ -74,11 +86,14 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.naihe.repkggui.R
 import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.core.WallpaperItem
+import com.naihe.repkggui.ui.components.IosConfirmation
+import com.naihe.repkggui.ui.components.SettingsGroupCard
+import com.naihe.repkggui.ui.components.SettingsGroupDivider
+import com.naihe.repkggui.ui.components.SettingsNavRow
 import com.naihe.repkggui.ui.dock.LiquidGlassCircleIconButton
 import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
-import kotlinx.coroutines.launch
 import java.io.File
-import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 data class WallpaperLaunchOrigin(
     val item: WallpaperItem,
@@ -96,12 +111,16 @@ data class WallpaperLaunchOrigin(
 @Composable
 fun WallpaperDetailOverlay(
     origin: WallpaperLaunchOrigin,
+    extractedDir: String?,
     isExtracting: Boolean,
     onDismissFinished: () -> Unit,
+    onPathCopied: () -> Unit,
+    onOpenExtractedFolder: (String) -> Unit,
     onExtract: (WallpaperItem) -> Unit,
     onDeleteManaged: (WallpaperItem) -> Unit
 ) {
     val item = origin.item
+    val context = LocalContext.current
     var descriptionExpanded by remember(item.id) { mutableStateOf(false) }
     var descriptionOverflows by remember(item.id) { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -109,32 +128,125 @@ fun WallpaperDetailOverlay(
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
-    val progress = remember(origin.item.id) { Animatable(0f) }
+    val progress = remember(origin.item.id) { Animatable(0f, visibilityThreshold = 0.001f) }
     var isClosing by remember(origin.item.id) { mutableStateOf(false) }
+    var showDeleteConfirmation by remember(item.id) { mutableStateOf(false) }
     var closeBounds by remember(origin.item.id) { mutableStateOf<Rect?>(null) }
+    var closeStartRect by remember(origin.item.id) { mutableStateOf<Rect?>(null) }
+    var closeStartCornerPx by remember(origin.item.id) { mutableFloatStateOf(0f) }
     var overlayPosition by remember { mutableStateOf(Offset.Zero) }
+    var containerSizePx by remember { mutableStateOf(Size.Zero) }
 
-    fun triggerClose(afterClose: (() -> Unit)? = null) {
+    var dragDistance by remember { mutableFloatStateOf(0f) }
+    val pullThreshold = with(density) { 104.dp.toPx() }
+    val flingThreshold = with(density) { 1100.dp.toPx() }
+    val flingMinimum = with(density) { 18.dp.toPx() }
+    val cardCornerPx = with(density) { 20.dp.toPx() }
+    val pulledMaxCornerPx = with(density) { 28.dp.toPx() }
+    val shadowMinPx = with(density) { 4.dp.toPx() }
+    val shadowMaxPx = with(density) { 18.dp.toPx() }
+    val metadataShiftPx = with(density) { 18.dp.toPx() }
+    val topChromeShiftPx = with(density) { 8.dp.toPx() }
+    val bottomChromeShiftPx = with(density) { 18.dp.toPx() }
+    val fadeOutShiftPx = with(density) { 24.dp.toPx() }
+    var returning by remember { mutableStateOf(false) }
+
+    fun pulledGeometry(rootW: Float, rootH: Float, drag: Float): Pair<Rect, Float> {
+        val pullFraction = (drag / (pullThreshold * 2f)).coerceIn(0f, 1f)
+        val pullScale = 1f - 0.14f * pullFraction
+        val w = rootW * pullScale
+        val h = rootH * pullScale
+        val left = (rootW - w) * 0.5f
+        val top = drag * 0.52f + (rootH - h) * 0.12f
+        return Rect(left, top, left + w, top + h) to (pulledMaxCornerPx * pullFraction)
+    }
+
+    fun triggerClose(flingVelocityY: Float = 0f) {
         if (isClosing) return
         closeBounds = origin.currentBoundsInRoot()
+        if (dragDistance > 0.5f && containerSizePx.width > 1f && containerSizePx.height > 1f) {
+            val (pulledRect, pulledCorner) = pulledGeometry(containerSizePx.width, containerSizePx.height, dragDistance)
+            closeStartRect = pulledRect
+            closeStartCornerPx = pulledCorner
+            dragDistance = 0f
+        }
         isClosing = true
+        val initialVelocity = if (flingVelocityY > 0f && containerSizePx.height > 1f) {
+            -((flingVelocityY / containerSizePx.height).coerceIn(0f, 4.2f))
+        } else {
+            0f
+        }
         scope.launch {
             if (scrollState.value > 0) {
-                scrollState.scrollTo(0)
+                launch {
+                    scrollState.animateScrollTo(
+                        value = 0,
+                        animationSpec = spring(dampingRatio = 1f, stiffness = 560f)
+                    )
+                }
             }
             progress.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 480f)
+                initialVelocity = initialVelocity,
+                animationSpec = spring(
+                    dampingRatio = 0.96f,
+                    stiffness = 460f,
+                    visibilityThreshold = 0.001f
+                )
             )
-            afterClose?.invoke()
             onDismissFinished()
+        }
+    }
+
+    val dismissOnPull = remember(scrollState, pullThreshold, flingThreshold, flingMinimum) {
+        object : NestedScrollConnection {
+            private var canPull: Boolean? = null
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || isClosing || returning || progress.value < 0.96f) {
+                    return Offset.Zero
+                }
+                if (canPull == null && available.y != 0f) {
+                    canPull = scrollState.value == 0 && available.y > 0f
+                }
+                if (canPull != true || scrollState.value != 0) return Offset.Zero
+                val previous = dragDistance
+                dragDistance = (dragDistance + available.y).coerceAtLeast(0f)
+                return Offset(0f, dragDistance - previous)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                canPull = null
+                if (dragDistance == 0f) return Velocity.Zero
+                if (dragDistance >= pullThreshold || (dragDistance >= flingMinimum && available.y >= flingThreshold)) {
+                    triggerClose(flingVelocityY = available.y)
+                } else {
+                    returning = true
+                    try {
+                        Animatable(dragDistance).animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+                        ) {
+                            dragDistance = value.coerceAtLeast(0f)
+                        }
+                    } finally {
+                        returning = false
+                        dragDistance = 0f
+                    }
+                }
+                return Velocity(0f, available.y)
+            }
         }
     }
 
     LaunchedEffect(origin.item.id) {
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f)
+            animationSpec = spring(
+                dampingRatio = 0.88f,
+                stiffness = 380f,
+                visibilityThreshold = 0.001f
+            )
         )
     }
 
@@ -142,11 +254,10 @@ fun WallpaperDetailOverlay(
         triggerClose()
     }
 
-    val animationProgress = progress.value.coerceIn(0f, 1f)
+    val isInteractive by remember {
+        derivedStateOf { progress.value > 0.92f && !isClosing }
+    }
     val fadeOut = isClosing && closeBounds == null
-    val p = if (fadeOut) 1f else animationProgress
-    val contentAlpha = ((p - 0.58f) / 0.42f).coerceIn(0f, 1f)
-    val chromeAlpha = ((p - 0.50f) / 0.50f).coerceIn(0f, 1f)
 
     val pageBg = MaterialTheme.colorScheme.background
     val latestPageBg by rememberUpdatedState(pageBg)
@@ -157,6 +268,7 @@ fun WallpaperDetailOverlay(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().onGloballyPositioned {
         overlayPosition = it.localToRoot(Offset.Zero)
+        containerSizePx = Size(it.size.width.toFloat(), it.size.height.toFloat())
     }) {
         val rootWidthDp = maxWidth
         val rootWidthPx = with(density) { maxWidth.toPx() }
@@ -172,19 +284,16 @@ fun WallpaperDetailOverlay(
                 bottom = rootHeightPx * 0.35f + rootWidthPx * 0.5f
             )
 
-        val currentLeft = lerp(src.left, 0f, p)
-        val currentTop = lerp(src.top, 0f, p)
-        val currentWidthPx = lerp(src.width, rootWidthPx, p)
-        val currentHeightPx = lerp(src.height, rootHeightPx, p)
-        val currentWidthDp = with(density) { currentWidthPx.toDp() }
-        val currentHeightDp = with(density) { currentHeightPx.toDp() }
-        val cornerRadius = lerp(20f, 0f, p).dp
-
-        // Dimmed backdrop scrim behind the expanding card
+        // Dimmed backdrop scrim — opacity driven purely in GPU layer without per-frame recomposition
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.38f * animationProgress))
+                .graphicsLayer {
+                    val p = progress.value.coerceIn(0f, 1f)
+                    val pull = if (isClosing) 0f else (dragDistance / (pullThreshold * 2f)).coerceIn(0f, 1f)
+                    alpha = (0.36f * p * (1f - pull)).coerceIn(0f, 1f)
+                }
+                .background(Color.Black)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -192,42 +301,71 @@ fun WallpaperDetailOverlay(
                 )
         )
 
-        // Hero container interpolating directly from clicked card bounds -> full screen
-        Surface(
+        // Full-screen Hero container transformed purely in GPU graphicsLayer (zero per-frame re-layout or backdrop resize)
+        Box(
             modifier = Modifier
-                .align(AbsoluteAlignment.TopLeft)
-                .absoluteOffset { IntOffset(currentLeft.roundToInt(), currentTop.roundToInt()) }
-                .alpha(if (fadeOut) animationProgress else 1f)
-                .width(currentWidthDp)
-                .height(currentHeightDp),
-            shape = RoundedCornerShape(cornerRadius),
-            color = pageBg,
-            shadowElevation = lerp(4f, 18f, p).dp
+                .fillMaxSize()
+                .graphicsLayer {
+                    val animP = progress.value.coerceIn(0f, 1f)
+                    if (fadeOut) {
+                        val s = lerp(0.92f, 1f, animP)
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                        scaleX = s
+                        scaleY = s
+                        translationY = fadeOutShiftPx * (1f - animP)
+                        alpha = animP
+                        clip = true
+                        shape = RoundedClipShape(size.height, lerp(cardCornerPx, 0f, animP))
+                        shadowElevation = lerp(shadowMinPx, shadowMaxPx, animP)
+                    } else {
+                        val (targetRect, targetCornerPx) = when {
+                            isClosing && closeStartRect != null -> closeStartRect!! to closeStartCornerPx
+                            !isClosing && dragDistance > 0.5f -> pulledGeometry(rootWidthPx, rootHeightPx, dragDistance)
+                            else -> Rect(0f, 0f, rootWidthPx, rootHeightPx) to 0f
+                        }
+                        val currentLeft = lerp(src.left, targetRect.left, animP)
+                        val currentTop = lerp(src.top, targetRect.top, animP)
+                        val currentWidth = lerp(src.width, targetRect.width, animP)
+                        val currentHeight = lerp(src.height, targetRect.height, animP)
+                        val currentCorner = lerp(cardCornerPx, targetCornerPx, animP)
+                        val scale = (currentWidth / rootWidthPx).coerceAtLeast(0.01f)
+                        val clipHeight = (currentHeight / scale).coerceIn(1f, rootHeightPx)
+                        val unscaledCorner = (currentCorner / scale).coerceAtLeast(0f)
+
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = currentLeft
+                        translationY = currentTop
+                        alpha = 1f
+                        clip = true
+                        shape = RoundedClipShape(clipHeight, unscaledCorner)
+                        shadowElevation = lerp(shadowMinPx, shadowMaxPx, animP)
+                    }
+                }
+                .background(pageBg)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Scrollable detail content recorded into detailBackdrop for top-left Back & bottom Extract glass refraction.
-                // Metadata stays locked to full screen width and final screen position (zero reflow / zero slide during transform).
+                // Scrollable detail content recorded once at stable full-screen dimensions for Liquid Glass refraction.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .layerBackdrop(detailBackdrop)
                         .background(pageBg)
-                        .verticalScroll(scrollState, enabled = p > 0.96f && !isClosing)
+                        .nestedScroll(dismissOnPull)
+                        .verticalScroll(scrollState, enabled = isInteractive)
                 ) {
-                    // Metadata body pinned at its exact final full-screen geometry (screen x=0, y=rootWidthDp)
+                    // Metadata body revealed cleanly below the 1:1 cover as the container expands
                     Column(
                         modifier = Modifier
-                            .wrapContentWidth(align = AbsoluteAlignment.Left, unbounded = true)
-                            .width(rootWidthDp)
-                            .absoluteOffset {
-                                if (p < 0.999f) {
-                                    IntOffset((-currentLeft).roundToInt(), (-currentTop).roundToInt())
-                                } else {
-                                    IntOffset.Zero
-                                }
-                            }
+                            .fillMaxWidth()
                             .padding(top = rootWidthDp)
-                            .alpha(contentAlpha)
+                            .graphicsLayer {
+                                val p = progress.value.coerceIn(0f, 1f)
+                                val reveal = ((p - 0.30f) / 0.58f).coerceIn(0f, 1f)
+                                alpha = reveal
+                                translationY = (1f - reveal) * metadataShiftPx
+                            }
                             .navigationBarsPadding()
                             .padding(horizontal = 20.dp)
                             .padding(top = 18.dp, bottom = 104.dp)
@@ -241,7 +379,11 @@ fun WallpaperDetailOverlay(
                         if (!item.description.isNullOrBlank()) {
                             Spacer(Modifier.height(8.dp))
                             val canToggle = descriptionOverflows || descriptionExpanded
-                            Column(Modifier.animateContentSize()) {
+                            Column(
+                                Modifier.animateContentSize(
+                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f)
+                                )
+                            ) {
                                 Text(
                                     text = item.description,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -258,15 +400,17 @@ fun WallpaperDetailOverlay(
                                     } else Modifier
                                 )
                                 if (canToggle) {
-                                    TextButton(
-                                        onClick = { descriptionExpanded = !descriptionExpanded },
-                                        enabled = !isClosing
-                                    ) {
-                                        Text(stringResource(
+                                    Text(
+                                        stringResource(
                                             if (descriptionExpanded) R.string.wallpaper_description_collapse
                                             else R.string.wallpaper_description_expand
-                                        ))
-                                    }
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.clickable(enabled = !isClosing, role = androidx.compose.ui.semantics.Role.Button) {
+                                            descriptionExpanded = !descriptionExpanded
+                                        }.padding(vertical = 10.dp)
+                                    )
                                 }
                             }
                         }
@@ -278,66 +422,88 @@ fun WallpaperDetailOverlay(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 item.tags.take(12).forEach { tag ->
-                                    AssistChip(onClick = {}, enabled = !isClosing, label = { Text(tag) })
+                                    Text(
+                                        tag,
+                                        Modifier.background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
 
                         Spacer(Modifier.height(16.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            DetailSpecTile(
-                                label = stringResource(R.string.detail_size),
-                                value = StorageAccess.formatFileSize(item.fileSize),
-                                modifier = Modifier.weight(1f)
-                            )
-                            DetailSpecTile(
-                                label = stringResource(R.string.detail_entries),
+                        SettingsGroupCard {
+                            DetailSpecRow(
+                                label = stringResource(R.string.detail_extracted_status),
                                 value = stringResource(
-                                    R.string.detail_entries_fmt,
-                                    item.entryCount,
-                                    item.texCount
+                                    if (extractedDir != null) R.string.detail_extracted_yes
+                                    else R.string.detail_extracted_no
                                 ),
-                                modifier = Modifier.weight(1f)
+                                valueColor = if (extractedDir != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            DetailSpecTile(
-                                label = stringResource(R.string.detail_type),
-                                value = item.type ?: stringResource(R.string.detail_unknown),
-                                modifier = Modifier.weight(1f)
-                            )
-                            DetailSpecTile(
-                                label = stringResource(R.string.detail_rating),
-                                value = item.contentRating,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = stringResource(R.string.detail_path),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (extractedDir != null) {
+                                SettingsGroupDivider(hasIcon = false)
+                                Column(
+                                    Modifier.fillMaxWidth().clickable(
+                                        enabled = !isClosing,
+                                        role = androidx.compose.ui.semantics.Role.Button
+                                    ) {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText(item.title, extractedDir))
+                                        onPathCopied()
+                                    }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        stringResource(R.string.detail_extracted_path),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        extractedDir,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                SettingsGroupDivider(hasIcon = false)
+                                SettingsNavRow(
+                                    icon = Icons.Rounded.FolderOpen,
+                                    title = stringResource(R.string.detail_open_extracted_folder),
+                                    enabled = !isClosing,
+                                    onClick = { onOpenExtractedFolder(extractedDir) }
                                 )
-                                Spacer(Modifier.height(3.dp))
+                            }
+                            SettingsGroupDivider(hasIcon = false)
+                            DetailSpecRow(stringResource(R.string.detail_size), StorageAccess.formatFileSize(item.fileSize))
+                            SettingsGroupDivider(hasIcon = false)
+                            DetailSpecRow(
+                                stringResource(R.string.detail_entries),
+                                stringResource(R.string.detail_entries_fmt, item.entryCount, item.texCount)
+                            )
+                            SettingsGroupDivider(hasIcon = false)
+                            DetailSpecRow(stringResource(R.string.detail_type), item.type ?: stringResource(R.string.detail_unknown))
+                            SettingsGroupDivider(hasIcon = false)
+                            DetailSpecRow(stringResource(R.string.detail_rating), item.contentRating)
+                            SettingsGroupDivider(hasIcon = false)
+                            Column(
+                                Modifier.fillMaxWidth().clickable(enabled = !isClosing, role = androidx.compose.ui.semantics.Role.Button) {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText(item.title, item.filePath))
+                                    onPathCopied()
+                                }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(stringResource(R.string.detail_path), style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = item.filePath,
+                                    item.filePath,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -373,7 +539,9 @@ fun WallpaperDetailOverlay(
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
                                 .height(108.dp)
-                                .alpha(chromeAlpha)
+                                .graphicsLayer {
+                                    alpha = ((progress.value - 0.45f) / 0.45f).coerceIn(0f, 1f)
+                                }
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
@@ -386,113 +554,156 @@ fun WallpaperDetailOverlay(
                     }
                 }
 
-                // Top-left Liquid Glass Back button
-                if (chromeAlpha > 0.01f) {
-                    LiquidGlassCircleIconButton(
+                // Top-left Liquid Glass Back button — always composed to prevent mid-animation hitch
+                LiquidGlassActionGroup(
+                    backdrop = detailBackdrop,
+                    action = LiquidGlassAction(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.action_back),
-                        backdrop = detailBackdrop,
-                        tintColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        description = stringResource(R.string.action_back),
                         enabled = !isClosing,
-                        onClick = { triggerClose() },
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .statusBarsPadding()
-                            .padding(start = 16.dp, top = 12.dp)
-                            .size(46.dp)
-                            .alpha(chromeAlpha)
-                    )
-                }
+                        onClick = { triggerClose() }
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(start = 16.dp, top = 5.dp)
+                        .graphicsLayer {
+                            val c = ((progress.value - 0.55f) / 0.40f).coerceIn(0f, 1f)
+                            alpha = c
+                            translationY = (1f - c) * (-topChromeShiftPx)
+                        }
+                )
 
                 // Soft bottom fade + Floating Liquid Glass "Extract Wallpaper" capsule button
-                if (chromeAlpha > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(92.dp)
-                            .alpha(chromeAlpha)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        pageBg.copy(alpha = 0.78f)
-                                    )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(92.dp)
+                        .graphicsLayer {
+                            alpha = ((progress.value - 0.62f) / 0.38f).coerceIn(0f, 1f)
+                        }
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    pageBg.copy(alpha = 0.78f)
                                 )
                             )
-                    )
+                        )
+                )
 
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 16.dp)
-                            .alpha(chromeAlpha),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
-                    ) {
-                        if (item.isManaged) {
-                            LiquidGlassCircleIconButton(
-                                icon = Icons.Rounded.DeleteOutline,
-                                contentDescription = stringResource(R.string.detail_delete_managed),
-                                backdrop = detailBackdrop,
-                                enabled = !isClosing,
-                                onClick = {
-                                    triggerClose { onDeleteManaged(item) }
-                                }
-                            )
-                        }
-                        LiquidGlassFloatingButton(
-                            text = stringResource(R.string.detail_extract_now),
-                            icon = Icons.Rounded.Download,
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                        .graphicsLayer {
+                            val c = ((progress.value - 0.62f) / 0.38f).coerceIn(0f, 1f)
+                            alpha = c
+                            translationY = (1f - c) * bottomChromeShiftPx
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+                ) {
+                    if (item.isManaged) {
+                        LiquidGlassCircleIconButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.detail_delete_managed),
                             backdrop = detailBackdrop,
-                            enabled = !isExtracting && !isClosing,
-                            onClick = {
-                                if (!isClosing) {
-                                    triggerClose()
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onExtract(item)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
+                            enabled = isInteractive,
+                            onClick = { showDeleteConfirmation = true }
                         )
                     }
+                    if (extractedDir != null) {
+                        LiquidGlassCircleIconButton(
+                            icon = Icons.Rounded.FolderOpen,
+                            contentDescription = stringResource(R.string.detail_open_extracted_folder),
+                            backdrop = detailBackdrop,
+                            tintColor = MaterialTheme.colorScheme.primaryContainer,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            enabled = isInteractive,
+                            onClick = { onOpenExtractedFolder(extractedDir) }
+                        )
+                    }
+                    LiquidGlassFloatingButton(
+                        text = stringResource(
+                            if (extractedDir != null) R.string.library_extract_reextract_action
+                            else R.string.detail_extract_now
+                        ),
+                        icon = Icons.Rounded.Download,
+                        backdrop = detailBackdrop,
+                        enabled = !isExtracting && isInteractive,
+                        onClick = {
+                            if (!isClosing) {
+                                triggerClose()
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onExtract(item)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
     }
+
+    if (showDeleteConfirmation) {
+        IosConfirmation(
+            title = stringResource(R.string.detail_delete_confirm_title),
+            message = stringResource(R.string.detail_delete_confirm_message, item.title.ifBlank { item.fileName }),
+            confirm = stringResource(R.string.action_delete),
+            cancel = stringResource(R.string.action_cancel),
+            onConfirm = {
+                showDeleteConfirmation = false
+                triggerClose()
+                onDeleteManaged(item)
+            },
+            onDismiss = { showDeleteConfirmation = false },
+            destructive = true
+        )
+    }
+}
+
+private class RoundedClipShape(
+    private val clipHeightPx: Float,
+    private val cornerRadiusPx: Float
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val height = clipHeightPx.coerceIn(1f, size.height)
+        val radius = cornerRadiusPx.coerceAtLeast(0f)
+        return Outline.Rounded(
+            RoundRect(
+                left = 0f,
+                top = 0f,
+                right = size.width,
+                bottom = height,
+                cornerRadius = CornerRadius(radius, radius)
+            )
+        )
+    }
 }
 
 @Composable
-private fun DetailSpecTile(
+private fun DetailSpecRow(
     label: String,
     value: String,
-    modifier: Modifier = Modifier
+    valueColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(label, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium)
+        Text(
+            value,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = valueColor,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

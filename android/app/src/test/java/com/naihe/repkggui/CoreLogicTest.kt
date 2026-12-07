@@ -1,9 +1,13 @@
 package com.naihe.repkggui
 
+import android.os.Environment
 import com.naihe.repkggui.core.AgeRatingFilter
 import com.naihe.repkggui.core.AppLanguage
 import com.naihe.repkggui.core.AppSettings
 import com.naihe.repkggui.core.ExtractFilterMode
+import com.naihe.repkggui.core.ExtractedRecordAvailability
+import com.naihe.repkggui.core.ExtractedWallpaperRecord
+import com.naihe.repkggui.core.ExtractedWallpaperStore
 import com.naihe.repkggui.core.LibrarySortMode
 import com.naihe.repkggui.core.ManagedLibraryStats
 import com.naihe.repkggui.core.ManagedWallpaperFiles
@@ -19,25 +23,35 @@ import com.naihe.repkggui.root.requireAbsolutePath
 import com.naihe.repkggui.service.ExtractionCoordinator
 import com.naihe.repkggui.service.ExtractionJobItem
 import com.naihe.repkggui.ui.MainViewModel
+import com.naihe.repkggui.ui.settings.resolveAccentSelection
+import com.naihe.repkggui.ui.theme.TerracottaLightAccent
+import com.naihe.repkggui.ui.theme.ThemeColorPresets
 import com.naihe.repkggui.ui.theme.colorSaturation
 import com.naihe.repkggui.ui.theme.contrastRatio
 import com.naihe.repkggui.ui.theme.deriveSeedColorScheme
+import com.naihe.repkggui.ui.theme.findThemeColorPreset
 import com.naihe.repkggui.ui.theme.formatHexRgb
 import com.naihe.repkggui.ui.theme.parseHexColorOrNull
+import com.naihe.repkggui.ui.theme.resolveThemeColorScheme
 import com.naihe.repkggui.ui.theme.rgbToHsl
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNoException
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.zip.ZipFile
@@ -364,10 +378,66 @@ class CoreLogicTest {
             val light = deriveSeedColorScheme(seed, isDark = false)
             assertTrue(colorSaturation(light.primary) >= 0.40f)
             assertTrue(contrastRatio(light.primary, light.onPrimary) >= 4.5f)
+            assertTrue(contrastRatio(light.primaryContainer, light.onPrimaryContainer) >= 4.5f)
+            assertEquals(Color(0xFFF2F2F7), light.background)
+            assertEquals(Color.White, light.surfaceContainerLow)
+            assertEquals(Color(0xFFE5E5EA), light.surfaceVariant)
+            assertEquals(Color(0xFF1C1C1E), light.onSurface)
+            assertEquals(Color(0xFF5C5C62), light.onSurfaceVariant)
+            assertEquals(Color(0x293C3C43), light.outlineVariant)
 
             val dark = deriveSeedColorScheme(seed, isDark = true)
             assertTrue(rgbToHsl(dark.primary)[1] >= 0.40f)
             assertTrue(contrastRatio(dark.primary, dark.onPrimary) >= 4.5f)
+            assertTrue(contrastRatio(dark.primaryContainer, dark.onPrimaryContainer) >= 4.5f)
+            assertEquals(Color.Black, dark.background)
+            assertEquals(Color(0xFF1C1C1E), dark.surfaceContainerLow)
+            assertEquals(Color(0xFF2C2C2E), dark.surfaceVariant)
+            assertEquals(Color.White, dark.onSurface)
+            assertEquals(Color(0xFF98989D), dark.onSurfaceVariant)
+            assertEquals(Color(0x7A545458), dark.outlineVariant)
+        }
+    }
+
+    @Test
+    fun curatedMorandiPresetsAndLowSaturationCustomSeedsMeetContrast() {
+        assertEquals(6, ThemeColorPresets.size)
+        assertEquals("terracotta", findThemeColorPreset(null)?.id)
+        assertNull(findThemeColorPreset(0xFF2B6CB0.toInt()))
+
+        for (preset in ThemeColorPresets) {
+            assertEquals(preset.id, findThemeColorPreset(preset.argb)?.id)
+            for (isDark in listOf(false, true)) {
+                val scheme = resolveThemeColorScheme(preset.argb, isDark = isDark)
+                val expected = preset.tokens(isDark)
+                assertEquals(expected.primary, scheme.primary)
+                assertEquals(expected.onPrimary, scheme.onPrimary)
+                assertEquals(expected.primaryContainer, scheme.primaryContainer)
+                assertEquals(expected.onPrimaryContainer, scheme.onPrimaryContainer)
+                assertTrue(
+                    "${preset.id} isDark=$isDark primary/onPrimary contrast",
+                    contrastRatio(scheme.primary, scheme.onPrimary) >= 4.5f
+                )
+                assertTrue(
+                    "${preset.id} isDark=$isDark primary/surface contrast",
+                    contrastRatio(scheme.primary, scheme.surfaceContainerLow) >= 4.5f
+                )
+                assertTrue(
+                    "${preset.id} isDark=$isDark container contrast",
+                    contrastRatio(scheme.primaryContainer, scheme.onPrimaryContainer) >= 4.5f
+                )
+            }
+        }
+
+        val mutedCustomSeeds = listOf(Color(0xFF6E6A63), Color(0xFF808080))
+        for (seed in mutedCustomSeeds) {
+            for (isDark in listOf(false, true)) {
+                val scheme = deriveSeedColorScheme(seed, isDark = isDark)
+                assertTrue(rgbToHsl(scheme.primary)[1] <= 0.15f)
+                assertTrue(contrastRatio(scheme.primary, scheme.onPrimary) >= 4.5f)
+                assertTrue(contrastRatio(scheme.primary, scheme.surfaceContainerLow) >= 4.5f)
+                assertTrue(contrastRatio(scheme.primaryContainer, scheme.onPrimaryContainer) >= 4.5f)
+            }
         }
     }
 
@@ -722,6 +792,621 @@ class CoreLogicTest {
             ExtractionCoordinator.batch?.let { ExtractionCoordinator.fail(it, IllegalStateException("test cleanup")) }
             ExtractionCoordinator.dismissResult()
         }
+    }
+
+    @Test
+    fun extractedWallpaperStorePreservesPathWhitespace() {
+        val root = createTempDirectory("repkg-extracted-whitespace").toFile()
+        try {
+            val snapshot = File(root, "records.json")
+            val source = File(root, "scene.pkg\u2003").apply { writeText("pkg") }
+            val base = File(root, "output\u2003").apply { mkdir() }
+            val output = File(base, "Scene ")
+            // Use the filesystem's canonical spelling for the fixture on Windows.
+            val outputDirectory = output.canonicalFile.apply { mkdir() }
+            val sample = File(outputDirectory, "preview.png").apply { writeText("img") }
+            val store = ExtractedWallpaperStore(snapshot)
+            val record = requireNotNull(store.recordExtraction(
+                source.path, output.path, base.path, listOf(sample.path)
+            ))
+
+            assertEquals(output.path, record.outputDir)
+            assertTrue(record.dedicatedFolder)
+            assertEquals(sample.canonicalPath, record.sampleFilePath)
+            val reloaded = ExtractedWallpaperStore(snapshot)
+            assertEquals(record, reloaded.resolveValidRecord(source.path))
+            assertNull(reloaded.resolveValidRecord(source.path.trimEnd()))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun extractedWallpaperStorePersistsValidatesAndPrunesPaths() {
+        val root = createTempDirectory("repkg-extracted-store").toFile()
+        try {
+            val storageFile = File(root, "extracted_wallpapers.json")
+            val baseOut = File(root, "out").apply { mkdirs() }
+            val dedicatedOut = File(baseOut, "Sakura").apply { mkdirs() }
+            val extractedImage = File(dedicatedOut, "preview.png").apply { writeText("img") }
+            val sourcePkg = File(root, "sakura.mpkg").apply { writeText("pkg") }
+
+            val store = ExtractedWallpaperStore(storageFile)
+            val saved = store.recordExtraction(
+                sourcePath = sourcePkg.absolutePath,
+                outputDir = dedicatedOut.absolutePath,
+                baseOutputDir = baseOut.absolutePath,
+                extractedFiles = listOf(extractedImage.absolutePath)
+            )
+            assertNotNull(saved)
+            assertEquals(dedicatedOut.absolutePath, saved!!.outputDir)
+            assertTrue(saved.dedicatedFolder)
+
+            // Reload from disk in a fresh store instance
+            val reloaded = ExtractedWallpaperStore(storageFile)
+            assertEquals(dedicatedOut.absolutePath, reloaded.resolveValidRecord(sourcePkg.absolutePath)?.outputDir)
+
+            // Re-extraction with overwrite=false (skippedCount > 0, empty extractedFiles) preserves valid record
+            val reExtracted = reloaded.recordExtraction(
+                sourcePath = sourcePkg.absolutePath,
+                outputDir = dedicatedOut.absolutePath,
+                baseOutputDir = baseOut.absolutePath,
+                extractedFiles = emptyList(),
+                skippedCount = 3
+            )
+            assertEquals(extractedImage.absolutePath, reExtracted?.sampleFilePath)
+            assertNotNull(reloaded.resolveValidRecord(sourcePkg.absolutePath))
+
+            // Deleting all files in dedicated subfolder invalidates and prunes the record
+            assertTrue(extractedImage.delete())
+            assertNull(reloaded.resolveValidRecord(sourcePkg.absolutePath))
+            assertTrue(reloaded.pruneMissing().isEmpty())
+
+            // Shared base output dir (createFolderPerWallpaper=false) relies on sampleFilePath
+            val sharedSource = File(root, "shared.pkg").apply { writeText("pkg2") }
+            val sharedSample = File(baseOut, "scene.png").apply { writeText("png") }
+            val unrelatedFile = File(baseOut, "other.png").apply { writeText("other") }
+            val sharedRecord = reloaded.recordExtraction(
+                sourcePath = sharedSource.absolutePath,
+                outputDir = baseOut.absolutePath,
+                baseOutputDir = baseOut.absolutePath,
+                extractedFiles = listOf(sharedSample.absolutePath)
+            )
+            assertNotNull(sharedRecord)
+            assertFalse(sharedRecord!!.dedicatedFolder)
+            assertNotNull(reloaded.resolveValidRecord(sharedSource.absolutePath))
+
+            assertTrue(sharedSample.delete())
+            assertTrue(unrelatedFile.isFile)
+            assertNull(reloaded.resolveValidRecord(sharedSource.absolutePath))
+            reloaded.remove(sharedSource.absolutePath)
+            assertTrue(reloaded.records.value.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun skippedExtractionRetainsOnlyTheSameSourceInTheSameOutput() {
+        val root = createTempDirectory("repkg-skipped-extraction").toFile()
+        try {
+            val snapshot = File(root, "records.json")
+            val output = File(root, "out").apply { mkdir() }
+            val sample = File(output, "scene.png").apply { writeText("first wallpaper") }
+            val first = File(root, "first/scene.pkg").absolutePath
+            val second = File(root, "second/scene.pkg").absolutePath
+            val initial = ExtractedWallpaperStore(snapshot)
+                .recordExtraction(first, output.path, output.path, listOf(sample.path))
+            assertNotNull(initial)
+
+            val store = ExtractedWallpaperStore(snapshot)
+            assertNull(store.recordExtraction(second, output.path, output.path, emptyList(), skippedCount = 1))
+            assertEquals(
+                initial,
+                store.recordExtraction(first, File(output, ".").path, output.path, emptyList(), skippedCount = 1)
+            )
+            val dedicated = File(output, "scene").apply { mkdir() }
+            File(dedicated, "leftover.png").writeText("unrelated wallpaper")
+            assertNull(store.recordExtraction(first, dedicated.path, output.path, emptyList(), skippedCount = 1))
+            assertEquals(initial, store.resolveValidRecord(first))
+            assertNull(store.resolveValidRecord(second))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun indexRequiresAContainedSampleEvenWhenDedicatedOutputHasOtherFiles() {
+        val root = createTempDirectory("repkg-extraction-sample").toFile()
+        try {
+            val output = File(root, "out").apply { mkdir() }
+            val nested = File(output, "nested").apply { mkdir() }
+            val sample = File(nested, "scene.png").apply { writeText("wallpaper") }
+            val sibling = File(root, "out2").apply { mkdir() }
+            val unrelated = File(sibling, "scene.png").apply { writeText("other wallpaper") }
+            val store = ExtractedWallpaperStore(File(root, "records.json"))
+            val source = File(root, "scene.pkg").path
+
+            assertNull(store.recordExtraction(source, output.path, root.path, listOf(unrelated.path)))
+            assertNull(store.recordExtraction(source, output.path, root.path, listOf(File(nested, "missing.png").path)))
+            assertNotNull(store.recordExtraction(source, output.path, root.path, listOf(sample.path)))
+            assertTrue(sample.delete())
+            File(output, "leftover.png").writeText("unrelated")
+            assertNull(store.recordExtraction(source, output.path, root.path, emptyList(), skippedCount = 1))
+            assertTrue(store.pruneMissing().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unavailableStorageRetainsHistoryUntilDeletionCanBeConfirmed() {
+        val root = createTempDirectory("repkg-unavailable-storage").toFile()
+        try {
+            val output = File(root, "volume/out").apply { mkdirs() }
+            val sample = File(output, "scene.png").apply { writeText("wallpaper") }
+            val source = File(root, "scene.pkg").path
+            val snapshot = File(root, "records.json")
+            var mounted = true
+            var permissionGranted = true
+            val store = ExtractedWallpaperStore(
+                snapshot,
+                storageAvailable = {
+                    if (!permissionGranted) throw AccessDeniedException(it.path)
+                    mounted
+                }
+            )
+            val record = store.recordExtraction(source, output.path, output.path, listOf(sample.path))
+            assertNotNull(record)
+            val original = snapshot.readText()
+
+            assertEquals(ExtractedRecordAvailability.VALID, store.checkDirectoryAvailability(output.path))
+            mounted = false
+            assertTrue(sample.delete())
+            assertTrue(output.delete())
+            assertEquals(ExtractedRecordAvailability.UNAVAILABLE, store.checkDirectoryAvailability(output.path))
+            assertNull(store.resolveValidRecord(source))
+            assertEquals(record, store.pruneMissing().values.single())
+            assertEquals(original, snapshot.readText())
+
+            mounted = true
+            permissionGranted = false
+            assertEquals(ExtractedRecordAvailability.UNAVAILABLE, store.checkDirectoryAvailability(output.path))
+            assertEquals(record, store.pruneMissing().values.single())
+            assertEquals(original, snapshot.readText())
+
+            permissionGranted = true
+            assertEquals(ExtractedRecordAvailability.MISSING, store.checkDirectoryAvailability(output.path))
+            assertTrue(store.pruneMissing().isEmpty())
+            val reloaded = ExtractedWallpaperStore(snapshot)
+            reloaded.loadIfNeeded()
+            assertTrue(reloaded.records.value.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun appOwnedExternalDirectoriesNeedNoAllFilesAccessWhenMounted() {
+        val appDataDir = File("/data/user/0/com.naihe.repkggui").canonicalPath
+        val appFiles = File("/storage/emulated/0/Android/data/com.naihe.repkggui/files").canonicalFile
+        val appCache = File(appFiles.parentFile, "cache").canonicalFile
+        val roots = listOf(appFiles.toPath(), appCache.toPath())
+
+        for (state in listOf(Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY)) {
+            assertTrue(ExtractedWallpaperStore.isAndroidStorageAvailable(
+                File(appFiles, "output"), appDataDir, roots, state, hasAllFilesAccess = { false }
+            ))
+            assertTrue(ExtractedWallpaperStore.isAndroidStorageAvailable(
+                appCache, appDataDir, roots, state, hasAllFilesAccess = { false }
+            ))
+            assertFalse(ExtractedWallpaperStore.isAndroidStorageAvailable(
+                File("/storage/emulated/0/Download"), appDataDir, roots, state, hasAllFilesAccess = { false }
+            ))
+            assertFalse(ExtractedWallpaperStore.isAndroidStorageAvailable(
+                File(appFiles.parentFile, "files-other"), appDataDir, roots, state, hasAllFilesAccess = { false }
+            ))
+        }
+        assertFalse(ExtractedWallpaperStore.isAndroidStorageAvailable(
+            appFiles, appDataDir, roots, Environment.MEDIA_UNMOUNTED, hasAllFilesAccess = { false }
+        ))
+    }
+
+    @Test
+    fun invalidUtf8ExtractionSnapshotIsBackedUpAndCanBeRewritten() {
+        val root = createTempDirectory("repkg-invalid-utf8-snapshot").toFile()
+        try {
+            val invalidUtf8 = byteArrayOf(0xFF.toByte())
+            val snapshot = File(root, "records.json").apply { writeBytes(invalidUtf8) }
+            val sample = File(root, "preview.png").apply { writeText("image") }
+            val source = File(root, "scene.pkg").path
+            val store = ExtractedWallpaperStore(snapshot)
+            store.loadIfNeeded()
+
+            assertTrue(store.records.value.isEmpty())
+            assertArrayEquals(invalidUtf8, File(root, "records.json.corrupt").readBytes())
+            val record = requireNotNull(store.recordExtraction(source, root.path, root.path, listOf(sample.path)))
+            assertEquals(record, ExtractedWallpaperStore(snapshot).resolveValidRecord(source))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun corruptExtractionSnapshotIsBackedUpAndCanBeRewritten() {
+        val root = createTempDirectory("repkg-corrupt-snapshot").toFile()
+        try {
+            val corrupt = "{invalid json"
+            val snapshot = File(root, "records.json").apply { writeText(corrupt) }
+            val sample = File(root, "preview.png").apply { writeText("image") }
+            val source = File(root, "scene.pkg").path
+            val store = ExtractedWallpaperStore(snapshot)
+            store.loadIfNeeded()
+
+            assertTrue(store.records.value.isEmpty())
+            assertEquals(corrupt, File(root, "records.json.corrupt").readText())
+            val record = requireNotNull(store.recordExtraction(source, root.path, root.path, listOf(sample.path)))
+            assertEquals(record, ExtractedWallpaperStore(snapshot).resolveValidRecord(source))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun corruptExtractionSnapshotCanBeRewrittenWhenBackupFails() {
+        val root = createTempDirectory("repkg-corrupt-backup-blocked").toFile()
+        try {
+            val snapshot = File(root, "records.json").apply { writeText("{invalid json") }
+            val backupDir = File(root, "records.json.corrupt").apply { mkdir() }
+            val blocker = File(backupDir, "existing.txt").apply { writeText("previous backup") }
+            val sample = File(root, "preview.png").apply { writeText("image") }
+            val source = File(root, "scene.pkg").path
+            val store = ExtractedWallpaperStore(snapshot)
+            val record = requireNotNull(store.recordExtraction(source, root.path, root.path, listOf(sample.path)))
+            assertEquals("previous backup", blocker.readText())
+            assertEquals(record, ExtractedWallpaperStore(snapshot).resolveValidRecord(source))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun extractionSnapshotReadFailureRetriesWithoutDiscardingExistingHistory() {
+        val root = createTempDirectory("repkg-snapshot-retry").toFile()
+        try {
+            val snapshot = File(root, "records.json").apply { mkdir() }
+            val sample = File(root, "preview.png").apply { writeText("image") }
+            val source = File(root, "scene.pkg").path
+            val store = ExtractedWallpaperStore(snapshot)
+            assertNull(store.recordExtraction(source, root.path, root.path, listOf(sample.path)))
+            assertTrue(snapshot.isDirectory)
+            assertFalse(File(root, "records.json.corrupt").exists())
+
+            assertTrue(snapshot.delete())
+            val saved = requireNotNull(ExtractedWallpaperStore(snapshot)
+                .recordExtraction(source, root.path, root.path, listOf(sample.path)))
+            assertEquals(saved, store.resolveValidRecord(source))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun samePathReplacementWithDifferentFingerprintDoesNotReuseExtractionRecord() {
+        val root = createTempDirectory("repkg-source-replacement").toFile()
+        try {
+            val source = File(root, "scene.pkg").apply { writeText("original package") }
+            val sample = File(root, "preview.png").apply { writeText("image") }
+            val snapshot = File(root, "records.json")
+            val store = ExtractedWallpaperStore(snapshot)
+            val oldFingerprint = requireNotNull(StorageAccess.computeQuickContentFingerprint(source))
+            val saved = requireNotNull(store.recordExtraction(
+                source.path, root.path, root.path, listOf(sample.path), sourceFingerprint = oldFingerprint
+            ))
+            val reloaded = ExtractedWallpaperStore(snapshot).apply { loadIfNeeded() }
+            val key = reloaded.records.value.keys.single()
+            val original = WallpaperItem(
+                id = key, filePath = source.path, fileName = source.name, title = "Scene",
+                description = null, type = null, contentRating = "", tags = emptyList(),
+                previewPath = null, fileSize = source.length(), lastModified = source.lastModified(),
+                entryCount = 1, texCount = 0, isMpkg = false, isManaged = false,
+                contentFingerprint = oldFingerprint
+            )
+            assertEquals(saved, MainViewModel.extractedRecordFor(original, reloaded.records.value))
+
+            val job = ExtractionJobItem(source.path, "Scene", sourceFingerprint = oldFingerprint)
+            source.writeText("replaced package")
+            val newFingerprint = requireNotNull(StorageAccess.computeQuickContentFingerprint(source))
+            assertFalse(oldFingerprint == newFingerprint)
+            assertEquals(newFingerprint, job.computeSourceFingerprint(needsRoot = false))
+            val replacement = original.copy(contentFingerprint = newFingerprint)
+            assertNull(MainViewModel.extractedRecordFor(replacement, reloaded.records.value))
+            assertNull(reloaded.recordExtraction(
+                source.path, root.path, root.path, emptyList(), skippedCount = 1, sourceFingerprint = newFingerprint
+            ))
+            assertNull(MainViewModel.extractedRecordFor(
+                replacement.copy(contentFingerprint = null), reloaded.records.value
+            ))
+            assertNull(reloaded.recordExtraction(
+                source.path, root.path, root.path, emptyList(), skippedCount = 1
+            ))
+            val legacy = saved.copy(sourceFingerprint = null, sampleFilePaths = emptyList())
+            assertEquals(legacy, MainViewModel.extractedRecordFor(replacement, mapOf(key to legacy)))
+            assertEquals(legacy, MainViewModel.extractedRecordFor(
+                replacement.copy(contentFingerprint = null), mapOf(key to legacy)
+            ))
+
+            assertTrue(source.delete())
+            assertEquals(oldFingerprint, job.computeSourceFingerprint(needsRoot = true))
+            assertNull(job.computeSourceFingerprint(needsRoot = false))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun extractionRecordRetainsUpToEightSamplesAndSurvivesFirstSampleDeletion() {
+        val root = createTempDirectory("repkg-multiple-samples").toFile()
+        try {
+            val output = File(root, "out").apply { mkdir() }
+            val outside = File(root, "outside.png").apply { writeText("outside") }
+            val samples = (1..10).map { File(output, "$it.png").apply { writeText("image") } }
+            val source = File(root, "scene.pkg").path
+            val snapshot = File(root, "records.json")
+            val saved = requireNotNull(ExtractedWallpaperStore(snapshot).recordExtraction(
+                source, output.path, root.path, listOf(outside.path) + samples.map { it.path }
+            ))
+            assertEquals(samples.take(8).map { it.canonicalPath }, saved.sampleFilePaths)
+            assertTrue(samples.first().delete())
+            val reloaded = ExtractedWallpaperStore(snapshot)
+            assertEquals(saved, reloaded.resolveValidRecord(source))
+            assertEquals(saved, reloaded.pruneMissing().values.single())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun overlappingExtractionInvalidatesOnlyOverwrittenSamplesFromOtherSources() {
+        val root = createTempDirectory("repkg-overwritten-samples").toFile()
+        try {
+            val snapshot = File(root, "records.json")
+            val output = File(root, "out").apply { mkdir() }
+            val first = File(output, "first.png").apply { writeText("original") }
+            val second = File(output, "second.png").apply { writeText("original") }
+            val source = File(root, "old.pkg").path
+            val other = File(root, "new.pkg").path
+            val store = ExtractedWallpaperStore(snapshot)
+            assertNotNull(store.recordExtraction(source, output.path, output.path, listOf(first.path, second.path)))
+
+            first.writeText("overwritten")
+            val alias = File(File(output, "."), first.name).path
+            assertNotNull(store.recordExtraction(other, output.path, output.path, listOf(alias)))
+            val reloaded = ExtractedWallpaperStore(snapshot)
+            val remaining = requireNotNull(reloaded.resolveValidRecord(source))
+            assertEquals(listOf(second.canonicalPath), remaining.sampleFilePaths)
+            assertEquals(second.canonicalPath, remaining.sampleFilePath)
+
+            second.writeText("overwritten")
+            assertNotNull(reloaded.recordExtraction(other, output.path, output.path, listOf(first.path, second.path)))
+            val finalStore = ExtractedWallpaperStore(snapshot).apply { loadIfNeeded() }
+            assertNull(finalStore.resolveValidRecord(source))
+            assertNotNull(finalStore.resolveValidRecord(other))
+            assertEquals(1, finalStore.records.value.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun partialExtractionInvalidatesOverwrittenLegacyRecordWithoutAddingHistory() {
+        val root = createTempDirectory("repkg-legacy-overwrite").toFile()
+        try {
+            val sample = File(root, "preview.png").apply { writeText("original") }
+            val source = File(root, "old.pkg").canonicalPath
+            val replacement = File(root, "new.pkg").path
+            val legacy = ExtractedWallpaperRecord(outputDir = root.path, sampleFilePath = sample.path)
+            val legacyJson = Json.encodeToString(mapOf(source to legacy))
+            assertFalse(legacyJson.contains("sourceFingerprint"))
+            assertFalse(legacyJson.contains("sampleFilePaths"))
+            val snapshot = File(root, "records.json").apply { writeText(legacyJson) }
+            val store = ExtractedWallpaperStore(snapshot)
+            assertEquals(legacy, store.resolveValidRecord(source))
+
+            sample.writeText("overwritten before cancellation")
+            store.invalidateOverwrittenSamples(replacement, listOf(sample.path))
+            val reloaded = ExtractedWallpaperStore(snapshot).apply { loadIfNeeded() }
+            assertTrue(reloaded.records.value.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedSnapshotReplacementPreservesDiskAndWithdrawsOverwrittenSamples() {
+        val root = createTempDirectory("repkg-extracted-write-failure").toFile()
+        try {
+            val snapshot = File(root, "records.json")
+            val output = File(root, "out").apply { mkdir() }
+            val sample = File(output, "preview.png").apply { writeText("image") }
+            val remaining = File(output, "remaining.png").apply { writeText("remaining image") }
+            val first = File(root, "first.pkg").path
+            val second = File(root, "second.pkg").path
+            val initial = requireNotNull(ExtractedWallpaperStore(snapshot)
+                .recordExtraction(first, output.path, output.path, listOf(sample.path, remaining.path)))
+            val original = snapshot.readText()
+            var replaceAttempts = 0
+            val store = ExtractedWallpaperStore(
+                snapshot,
+                replaceSnapshot = { pending, target ->
+                    assertEquals(snapshot.toPath(), target)
+                    assertEquals(target.parent, pending.parent)
+                    assertTrue(Files.size(pending) > 0)
+                    replaceAttempts++
+                    throw IOException("index replacement failed")
+                }
+            )
+
+            sample.writeText("overwritten")
+            assertNull(store.recordExtraction(second, output.path, output.path, listOf(sample.path)))
+            assertEquals(1, replaceAttempts)
+            val surviving = initial.copy(
+                sampleFilePath = remaining.canonicalPath,
+                sampleFilePaths = listOf(remaining.canonicalPath)
+            )
+            assertEquals(surviving, store.resolveValidRecord(first))
+            assertNull(store.resolveValidRecord(second))
+            assertEquals(original, snapshot.readText())
+            assertEquals(initial, ExtractedWallpaperStore(snapshot).resolveValidRecord(first))
+            assertNull(ExtractedWallpaperStore(snapshot).resolveValidRecord(second))
+            assertFalse(root.listFiles().orEmpty().any { it.name.endsWith(".tmp") })
+
+            remaining.writeText("overwritten before cancellation")
+            store.invalidateOverwrittenSamples(second, listOf(remaining.path))
+            assertEquals(2, replaceAttempts)
+            assertTrue(store.records.value.isEmpty())
+            assertEquals(original, snapshot.readText())
+            assertFalse(root.listFiles().orEmpty().any { it.name.endsWith(".tmp") })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun externalStorageDocumentIdPreservesTrailingSpaceInDirectoryName() {
+        val primary = "/storage/emulated/0"
+        assertEquals(
+            "primary:Download/Scene ",
+            StorageAccess.toExternalStorageDocumentId("$primary/Download/Scene ", primary)
+        )
+        assertEquals(
+            "1A2B-3C4D:Scene ",
+            StorageAccess.toExternalStorageDocumentId("/storage/1A2B-3C4D/Scene ", primary)
+        )
+    }
+
+    @Test
+    fun externalStorageDocumentIdNormalizesNonexistentPathsWithinVolumeBoundaries() {
+        val primary = "/storage/emulated/20/../0/"
+        assertEquals(
+            "primary:Download/new",
+            StorageAccess.toExternalStorageDocumentId("/storage//emulated/0/./Download/missing/../new", primary)
+        )
+        assertEquals(
+            "1A2B-3C4D:Wallpapers",
+            StorageAccess.toExternalStorageDocumentId("/storage/1A2B-3C4D/missing/../Wallpapers", primary)
+        )
+        for (path in listOf(
+            "/storage/emulated/0/missing/../../new",
+            "/storage/emulated/00/new",
+            "/storage/1A2B-3C4D0/new",
+            "/storage/1A2B-3C4D/../new",
+            "/sdcard/missing/../../data/new",
+            "/../sdcard/new",
+            "storage/emulated/0/new"
+        )) {
+            assertNull(path, StorageAccess.toExternalStorageDocumentId(path, primary))
+        }
+        assertNull(StorageAccess.toExternalStorageDocumentId("/storage/emulated/0/new", "storage/emulated/0"))
+    }
+
+    @Test
+    fun externalStorageDocumentIdResolvesSymlinksBeforeParentSegments() {
+        val root = createTempDirectory("repkg-document-id-links").toRealPath().toFile()
+        val volume = File(root, "volume").apply { mkdir() }
+        val a = File(volume, "A").apply { mkdir() }
+        val child = File(volume, "B/child").apply { mkdirs() }
+        val link = File(a, "link").toPath()
+        val escape = File(a, "escape").toPath()
+        try {
+            try {
+                Files.createSymbolicLink(link, child.toPath())
+                Files.createSymbolicLink(escape, root.toPath())
+            } catch (error: IOException) {
+                assumeNoException("Local filesystem does not allow symbolic-link fixtures", error)
+            } catch (error: UnsupportedOperationException) {
+                assumeNoException("Local filesystem does not support symbolic links", error)
+            }
+
+            val primary = "/" + volume.invariantSeparatorsPath.trimStart('/')
+            assertEquals("primary:B/Output", StorageAccess.toExternalStorageDocumentId("$primary/A/link/../Output", primary))
+            assertEquals(
+                "primary:B/Output/nonexistent",
+                StorageAccess.toExternalStorageDocumentId("$primary/A/new/../link/missing/deep/../../../Output/nonexistent", primary)
+            )
+            assertNull(StorageAccess.toExternalStorageDocumentId("$primary/A/escape/Output", primary))
+        } finally {
+            Files.deleteIfExists(escape)
+            Files.deleteIfExists(link)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun uneditedDefaultAccentKeepsTerracottaPreviewAndNullSetting() {
+        val selected = resolveAccentSelection(null, hasEdited = false, seed = TerracottaLightAccent)
+        assertNull(selected)
+        assertNull(AppSettings().copy(customAccentArgb = selected).customAccentArgb)
+        for (isDark in listOf(false, true)) {
+            val expected = resolveThemeColorScheme(null, isDark)
+            val preview = resolveThemeColorScheme(selected, isDark)
+            assertEquals(expected.primary, preview.primary)
+            assertEquals(expected.primaryContainer, preview.primaryContainer)
+            assertEquals(expected.onPrimaryContainer, preview.onPrimaryContainer)
+        }
+    }
+
+    @Test
+    fun lightSecondaryTextMeetsAaOnCardsAndPage() {
+        val scheme = resolveThemeColorScheme(null, isDark = false)
+        assertEquals(Color.White, scheme.surfaceContainerLowest)
+        assertEquals(Color(0xFFF2F2F7), scheme.background)
+        for (background in listOf(scheme.surfaceContainerLowest, scheme.background)) {
+            val ratio = contrastRatio(scheme.onSurfaceVariant, background)
+            assertTrue("Secondary text contrast was $ratio", ratio >= 4.5f)
+        }
+    }
+
+    @Test
+    fun customAccentPreviewMatchesAppliedPresetInLightAndDarkMode() {
+        val accentArgb = requireNotNull(parseHexColorOrNull("#446A8E"))
+        val preset = requireNotNull(findThemeColorPreset(accentArgb))
+        for (isDark in listOf(false, true)) {
+            val applied = resolveThemeColorScheme(accentArgb, isDark)
+            val selected = resolveAccentSelection(null, hasEdited = true, seed = Color(accentArgb))
+            assertEquals(accentArgb, selected)
+            val preview = resolveThemeColorScheme(selected, isDark)
+            val tokens = preset.tokens(isDark)
+            assertEquals(tokens.primary, applied.primary)
+            assertEquals(applied.primary, preview.primary)
+            assertEquals(applied.onPrimary, preview.onPrimary)
+            assertEquals(applied.primaryContainer, preview.primaryContainer)
+            assertEquals(applied.onPrimaryContainer, preview.onPrimaryContainer)
+        }
+    }
+
+    @Test
+    fun externalStorageDocumentIdResolvesSubfoldersAndRejectsPrivatePaths() {
+        val primary = "/storage/emulated/0"
+        assertEquals(
+            "primary:Download/RePKG-GUI",
+            StorageAccess.toExternalStorageDocumentId("/storage/emulated/0/Download/RePKG-GUI/", primary)
+        )
+        assertEquals(
+            "primary:Download/RePKG-GUI/亚托莉 4K",
+            StorageAccess.toExternalStorageDocumentId("/storage/emulated/0/Download/RePKG-GUI/亚托莉 4K", primary)
+        )
+        assertEquals(
+            "primary:Download/RePKG-GUI/Test",
+            StorageAccess.toExternalStorageDocumentId("/sdcard/Download/RePKG-GUI/Test/", primary)
+        )
+        assertEquals(
+            "1A2B-3C4D:Wallpapers/Scene",
+            StorageAccess.toExternalStorageDocumentId("/storage/1A2B-3C4D/Wallpapers/Scene/", primary)
+        )
+        assertNull(
+            StorageAccess.toExternalStorageDocumentId("/data/user/0/io.wallpaperengine.weclient/files", primary)
+        )
     }
 
 }

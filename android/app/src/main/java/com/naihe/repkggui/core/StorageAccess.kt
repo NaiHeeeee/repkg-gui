@@ -14,6 +14,8 @@ import androidx.core.content.FileProvider
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.InputStream
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -375,24 +377,128 @@ object StorageAccess {
         MediaScannerConnection.scanFile(context, mediaPaths.toTypedArray(), mimeTypes, null)
     }
 
-    fun openFolder(context: Context, dirPath: String): Boolean {
-        val dir = File(dirPath)
-        val primaryRoot = Environment.getExternalStorageDirectory().absolutePath
-        val relPath = if (dir.absolutePath.startsWith(primaryRoot)) {
-            dir.absolutePath.removePrefix(primaryRoot).trimStart('/')
-        } else {
-            null
+    internal fun toExternalStorageDocumentId(
+        dirPath: String,
+        primaryRoot: String = Environment.getExternalStorageDirectory().absolutePath
+    ): String? {
+        val rawDir = dirPath
+        val segments = storagePathSegments(rawDir) ?: return null
+        val normalizedPrimary = normalizeAbsoluteStoragePath(primaryRoot.trim())
+            ?.takeUnless { it == "/" } ?: return null
+
+        fun documentId(path: String): String? {
+            for (root in listOf(normalizedPrimary, "/sdcard")) {
+                if (path == root || path.startsWith("$root/")) {
+                    return "primary:" + path.removePrefix(root).trimStart('/')
+                }
+            }
+            if (!path.startsWith("/storage/")) return null
+            val subpath = path.removePrefix("/storage/")
+            val volume = subpath.substringBefore('/')
+            if (!Regex("[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}").matches(volume)) return null
+            return "$volume:" + subpath.substringAfter('/', "")
         }
-        if (relPath != null) {
+
+        val rawId = documentId(segments.joinToString("/", prefix = "/"))
+        val lexicalId by lazy { normalizeAbsoluteStoragePath(rawDir)?.let(::documentId) }
+        val originalId = rawId ?: lexicalId ?: return null
+        val nativePath = if (File.separatorChar == '\\' && Regex("^/[A-Za-z]:/").containsMatchIn(rawDir)) {
+            rawDir.drop(1)
+        } else rawDir
+        val candidate = File(nativePath)
+        if (!candidate.isAbsolute) {
+            // Android-style paths have no local filesystem on Windows.
+            return lexicalId?.takeIf { it.substringBefore(':') == originalId.substringBefore(':') }
+        }
+
+        val resolved = runCatching {
+            val path = candidate.toPath()
+            var current = path.root ?: return null
+            var missingDepth = 0
+            for (part in path) {
+                when (part.toString()) {
+                    "." -> Unit
+                    ".." -> {
+                        current = current.parent ?: return null
+                        if (missingDepth > 0) missingDepth--
+                    }
+                    else -> {
+                        val next = current.resolve(part)
+                        current = if (missingDepth > 0) {
+                            missingDepth++
+                            next
+                        } else {
+                            val attributes = try {
+                                Files.readAttributes(next, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                            } catch (_: NoSuchFileException) {
+                                null
+                            }
+                            if (attributes == null) {
+                                missingDepth = 1
+                                next
+                            } else {
+                                next.toRealPath().also {
+                                    if (!Files.isDirectory(it)) return null
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            current.toFile().invariantSeparatorsPath.let { if (it.startsWith('/')) it else "/$it" }
+        }.getOrNull() ?: return null
+        val resolvedId = documentId(resolved) ?: return null
+        return resolvedId.takeIf { it.substringBefore(':') == originalId.substringBefore(':') }
+    }
+
+    private fun storagePathSegments(path: String): List<String>? {
+        if (!path.startsWith('/') || '\\' in path || '\u0000' in path) return null
+        return path.split('/').filter { it.isNotEmpty() && it != "." }
+    }
+
+    private fun normalizeAbsoluteStoragePath(path: String): String? {
+        val raw = storagePathSegments(path) ?: return null
+        val segments = ArrayDeque<String>()
+        for (segment in raw) {
+            when (segment) {
+                ".." -> if (segments.removeLastOrNull() == null) return null
+                else -> segments.addLast(segment)
+            }
+        }
+        return segments.joinToString("/", prefix = "/")
+    }
+
+
+    fun openFolder(context: Context, dirPath: String): Boolean {
+        val documentId = toExternalStorageDocumentId(dirPath)
+        if (documentId != null) {
             val docUri = DocumentsContract.buildDocumentUri(
                 "com.android.externalstorage.documents",
-                "primary:$relPath"
+                documentId
             )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // Do NOT attach FLAG_GRANT_READ_URI_PERMISSION for a manually constructed
+            // ExternalStorageProvider URI: Android throws SecurityException because the caller
+            // does not hold a SAF grant, whereas DocumentsUI already holds MANAGE_DOCUMENTS.
+            val preferredPackages = listOf("com.google.android.documentsui", "com.android.documentsui")
+            for (pkg in preferredPackages) {
+                val targeted = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                    setPackage(pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                if (targeted.resolveActivity(context.packageManager) != null &&
+                    runCatching { context.startActivity(targeted) }.isSuccess
+                ) {
+                    return true
+                }
             }
-            if (runCatching { context.startActivity(intent) }.isSuccess) {
+            val generic = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (generic.resolveActivity(context.packageManager) != null &&
+                runCatching { context.startActivity(generic) }.isSuccess
+            ) {
                 return true
             }
         }
