@@ -6,17 +6,18 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.core.net.toUri
 import android.content.Intent
 import android.text.format.Formatter
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -50,6 +51,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,12 +61,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -86,9 +93,12 @@ import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
 import com.naihe.repkggui.ui.components.SettingsSwitchRow
+import com.naihe.repkggui.ui.components.computePredictiveBackTransform
+import com.naihe.repkggui.ui.components.easePredictiveBackProgress
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
 import com.naihe.repkggui.ui.theme.findThemeColorPreset
 import com.naihe.repkggui.ui.theme.formatHexRgb
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -210,24 +220,90 @@ fun SettingsScreen(
     }
     val title = stringResource(R.string.settings_title)
     val statusBarsTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    BackHandler(enabled = isActive && page != null) { onNavigate(null) }
-    AnimatedContent(
-        targetState = page,
-        modifier = Modifier.fillMaxSize(),
-        transitionSpec = {
-            if (targetState != null) {
-                slideInHorizontally { it } togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
-            } else {
-                ((slideInHorizontally { -it / 4 } + fadeIn()) togetherWith slideOutHorizontally { it }).apply {
-                    targetContentZIndex = -1f
-                }
+    val density = LocalDensity.current
+    val backMaxCornerPx = with(density) { 28.dp.toPx() }
+    val backEdgeMarginPx = with(density) { 8.dp.toPx() }
+    val backMaxVerticalShiftPx = with(density) { 24.dp.toPx() }
+    val backShadowPx = with(density) { 16.dp.toPx() }
+    val backExitSlidePx = with(density) { 56.dp.toPx() }
+
+    var renderedPage by remember { mutableStateOf(page) }
+    val subpageTransition = remember { Animatable(if (page != null) 1f else 0f) }
+    val backProgress = remember { Animatable(0f) }
+    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    var backTouchDeltaY by remember { mutableFloatStateOf(0f) }
+    var closingFromPredictiveBack by remember { mutableStateOf(false) }
+
+    LaunchedEffect(page) {
+        if (page != null) {
+            val isNewOpen = renderedPage == null
+            renderedPage = page
+            closingFromPredictiveBack = false
+            backProgress.snapTo(0f)
+            backTouchDeltaY = 0f
+            if (isNewOpen || subpageTransition.value < 0.999f) {
+                subpageTransition.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.94f, stiffness = 460f)
+                )
             }
-        },
-        label = "settings-navigation"
-    ) { destination ->
-        if (destination == null) {
-            Box(Modifier.fillMaxSize()) {
-                LazyColumn(
+        } else if (renderedPage != null) {
+            val exitSpec = if (closingFromPredictiveBack) {
+                tween<Float>(durationMillis = 200, easing = FastOutSlowInEasing)
+            } else {
+                spring(dampingRatio = 0.94f, stiffness = 460f)
+            }
+            subpageTransition.animateTo(targetValue = 0f, animationSpec = exitSpec)
+            renderedPage = null
+            closingFromPredictiveBack = false
+            backProgress.snapTo(0f)
+            backTouchDeltaY = 0f
+        }
+    }
+
+    PredictiveBackHandler(enabled = isActive && page != null) { backEvents ->
+        var initialTouchY: Float? = null
+        try {
+            backEvents.collect { event ->
+                if (initialTouchY == null) initialTouchY = event.touchY
+                backSwipeEdge = event.swipeEdge
+                backTouchDeltaY = event.touchY - initialTouchY
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            closingFromPredictiveBack = backProgress.value > 0.01f
+            onNavigate(null)
+        } catch (_: CancellationException) {
+            backProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f)
+            )
+            backTouchDeltaY = 0f
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        // Base layer: Settings home stays mounted behind active subpage for zero-jank predictive back preview
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val t = subpageTransition.value.coerceIn(0f, 1f)
+                    val bp = backProgress.value.coerceIn(0f, 1f)
+                    if (renderedPage != null && (bp > 0.001f || closingFromPredictiveBack)) {
+                        val backEased = easePredictiveBackProgress(bp)
+                        val homeReveal = if (closingFromPredictiveBack) lerp(1f, backEased, t) else backEased
+                        val s = lerp(0.96f, 1f, homeReveal)
+                        scaleX = s
+                        scaleY = s
+                        translationX = 0f
+                        alpha = 1f
+                    } else if (renderedPage != null) {
+                        translationX = -size.width * 0.25f * t
+                        alpha = lerp(1f, 0.72f, t)
+                    }
+                }
+        ) {
+            LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .layerBackdrop(screenBackdrop),
@@ -439,57 +515,119 @@ fun SettingsScreen(
                     }
                 }
                 IosNavigationBar(title, collapse, screenBackdrop, scrollState = listState)
-            }
+        }
 
-        } else {
-            SettingsSubpage(destination, bottomInset, onBack = { onNavigate(null) }) {
-                when (destination) {
-                    SettingsPage.APPEARANCE -> AppearanceSettingsPage(
-                        settings = settings,
-                        liveAccentPreviewArgb = liveAccentPreviewArgb,
-                        onUpdateSettings = viewModel::updateSettings,
-                        onLiveAccentPreview = viewModel::setLiveAccentPreview,
-                        onCommitCustomAccent = viewModel::commitCustomAccent
+        val destination = renderedPage
+        if (destination != null) {
+            // Scrim & tap shield preventing touches from passing through to the underlying Settings home
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val t = subpageTransition.value.coerceIn(0f, 1f)
+                        val bp = backProgress.value.coerceIn(0f, 1f)
+                        alpha = if (bp > 0.001f || closingFromPredictiveBack) {
+                            val backEased = easePredictiveBackProgress(bp)
+                            val homeReveal = if (closingFromPredictiveBack) lerp(1f, backEased, t) else backEased
+                            0.18f * (1f - homeReveal)
+                        } else {
+                            0.12f * t
+                        }
+                    }
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
                     )
-                    SettingsPage.SCAN_DIRECTORIES -> ScanDirectoriesPage(
-                        directories = settings.scanDirectories,
-                        onRemove = { dir ->
-                            viewModel.updateSettings { it.copy(scanDirectories = it.scanDirectories.filterNot { path -> path == dir }) }
-                        },
-                        onEdit = {
-                            editingPathTarget = PathEditTarget.ADD_SCAN_DIR
-                            editingPathText = ""
-                        },
-                        onPick = { addScanDirPicker.launch(null) }
-                    )
-                    SettingsPage.MANAGED_DIRECTORY -> ManagedDirectoryPage(
-                        path = settings.managedLibraryDir,
-                        usage = managedUsage,
-                        isBusy = managedBusy,
-                        canClear = (managedStats?.count ?: 0) > 0,
-                        onOpen = {
-                            if (!StorageAccess.openFolder(context, settings.managedLibraryDir)) {
-                                viewModel.showMessage(managedOpenUnavailable)
-                            }
-                        },
-                        onEdit = {
-                            editingPathTarget = PathEditTarget.MANAGED_DIR
-                            editingPathText = settings.managedLibraryDir
-                        },
-                        onPick = { managedDirPicker.launch(null) },
-                        onRestore = { viewModel.requestManagedDirectoryChange(AppSettings.defaultManagedLibraryDir()) },
-                        onClear = { showClearManagedDialog = true }
-                    )
-                    SettingsPage.OUTPUT_DIRECTORY -> OutputDirectoryPage(
-                        path = settings.outputDir,
-                        onEdit = {
-                            editingPathTarget = PathEditTarget.OUTPUT_DIR
-                            editingPathText = settings.outputDir
-                        },
-                        onPick = { outputDirPicker.launch(null) }
-                    )
-                    SettingsPage.EXTRACTION -> AdvancedExtractionContent(settings) { viewModel.updateSettings(it) }
-                    SettingsPage.ABOUT -> AboutContent(::openUrl)
+            )
+
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val t = subpageTransition.value.coerceIn(0f, 1f)
+                        val bp = backProgress.value.coerceIn(0f, 1f)
+                        if (bp > 0.001f || closingFromPredictiveBack) {
+                            val bt = computePredictiveBackTransform(
+                                widthPx = size.width,
+                                heightPx = size.height,
+                                rawProgress = bp,
+                                swipeEdge = backSwipeEdge,
+                                touchDeltaYPx = backTouchDeltaY,
+                                minScale = 0.88f,
+                                maxCornerPx = backMaxCornerPx,
+                                edgeMarginPx = backEdgeMarginPx,
+                                maxVerticalShiftPx = backMaxVerticalShiftPx
+                            )
+                            val exitFraction = if (closingFromPredictiveBack) 1f - t else 0f
+                            val direction = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                            val finalScale = lerp(bt.scale, bt.scale * 0.94f, exitFraction)
+                            scaleX = finalScale
+                            scaleY = finalScale
+                            translationX = bt.translationX + direction * backExitSlidePx * exitFraction
+                            translationY = bt.translationY
+                            alpha = if (closingFromPredictiveBack) t else 1f
+                            clip = bt.cornerRadiusPx > 0.5f
+                            shape = RoundedCornerShape(bt.cornerRadiusPx)
+                            shadowElevation = backShadowPx * bt.easedProgress * t
+                        } else {
+                            translationX = size.width * (1f - t)
+                            shadowElevation = backShadowPx * (1f - t) * t * 4f
+                        }
+                    }
+            ) {
+                key(destination) {
+                    SettingsSubpage(destination, bottomInset, onBack = { onNavigate(null) }) {
+                        when (destination) {
+                            SettingsPage.APPEARANCE -> AppearanceSettingsPage(
+                                settings = settings,
+                                liveAccentPreviewArgb = liveAccentPreviewArgb,
+                                onUpdateSettings = viewModel::updateSettings,
+                                onLiveAccentPreview = viewModel::setLiveAccentPreview,
+                                onCommitCustomAccent = viewModel::commitCustomAccent
+                            )
+                            SettingsPage.SCAN_DIRECTORIES -> ScanDirectoriesPage(
+                                directories = settings.scanDirectories,
+                                onRemove = { dir ->
+                                    viewModel.updateSettings { it.copy(scanDirectories = it.scanDirectories.filterNot { path -> path == dir }) }
+                                },
+                                onEdit = {
+                                    editingPathTarget = PathEditTarget.ADD_SCAN_DIR
+                                    editingPathText = ""
+                                },
+                                onPick = { addScanDirPicker.launch(null) }
+                            )
+                            SettingsPage.MANAGED_DIRECTORY -> ManagedDirectoryPage(
+                                path = settings.managedLibraryDir,
+                                usage = managedUsage,
+                                isBusy = managedBusy,
+                                canClear = (managedStats?.count ?: 0) > 0,
+                                onOpen = {
+                                    if (!StorageAccess.openFolder(context, settings.managedLibraryDir)) {
+                                        viewModel.showMessage(managedOpenUnavailable)
+                                    }
+                                },
+                                onEdit = {
+                                    editingPathTarget = PathEditTarget.MANAGED_DIR
+                                    editingPathText = settings.managedLibraryDir
+                                },
+                                onPick = { managedDirPicker.launch(null) },
+                                onRestore = { viewModel.requestManagedDirectoryChange(AppSettings.defaultManagedLibraryDir()) },
+                                onClear = { showClearManagedDialog = true }
+                            )
+                            SettingsPage.OUTPUT_DIRECTORY -> OutputDirectoryPage(
+                                path = settings.outputDir,
+                                onEdit = {
+                                    editingPathTarget = PathEditTarget.OUTPUT_DIR
+                                    editingPathText = settings.outputDir
+                                },
+                                onPick = { outputDirPicker.launch(null) }
+                            )
+                            SettingsPage.EXTRACTION -> AdvancedExtractionContent(settings) { viewModel.updateSettings(it) }
+                            SettingsPage.ABOUT -> AboutContent(::openUrl)
+                        }
+                    }
                 }
             }
         }

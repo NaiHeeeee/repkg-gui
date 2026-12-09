@@ -5,7 +5,8 @@ import com.naihe.repkggui.ui.dock.LiquidGlassAction
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -45,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,9 +92,11 @@ import com.naihe.repkggui.ui.components.IosConfirmation
 import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
+import com.naihe.repkggui.ui.components.computePredictiveBackTransform
 import com.naihe.repkggui.ui.dock.LiquidGlassCircleIconButton
 import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 data class WallpaperLaunchOrigin(
@@ -129,6 +133,9 @@ fun WallpaperDetailOverlay(
     val scrollState = rememberScrollState()
 
     val progress = remember(origin.item.id) { Animatable(0f, visibilityThreshold = 0.001f) }
+    val backProgress = remember(origin.item.id) { Animatable(0f, visibilityThreshold = 0.001f) }
+    var backSwipeEdge by remember(origin.item.id) { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    var backTouchDeltaY by remember(origin.item.id) { mutableFloatStateOf(0f) }
     var isClosing by remember(origin.item.id) { mutableStateOf(false) }
     var showDeleteConfirmation by remember(item.id) { mutableStateOf(false) }
     var closeBounds by remember(origin.item.id) { mutableStateOf<Rect?>(null) }
@@ -143,6 +150,8 @@ fun WallpaperDetailOverlay(
     val flingMinimum = with(density) { 18.dp.toPx() }
     val cardCornerPx = with(density) { 20.dp.toPx() }
     val pulledMaxCornerPx = with(density) { 28.dp.toPx() }
+    val backEdgeMarginPx = with(density) { 8.dp.toPx() }
+    val backMaxVerticalShiftPx = with(density) { 28.dp.toPx() }
     val shadowMinPx = with(density) { 4.dp.toPx() }
     val shadowMaxPx = with(density) { 18.dp.toPx() }
     val metadataShiftPx = with(density) { 18.dp.toPx() }
@@ -161,10 +170,29 @@ fun WallpaperDetailOverlay(
         return Rect(left, top, left + w, top + h) to (pulledMaxCornerPx * pullFraction)
     }
 
+    fun predictiveBackGeometry(rootW: Float, rootH: Float): Pair<Rect, Float> {
+        val transform = computePredictiveBackTransform(
+            widthPx = rootW,
+            heightPx = rootH,
+            rawProgress = backProgress.value,
+            swipeEdge = backSwipeEdge,
+            touchDeltaYPx = backTouchDeltaY,
+            minScale = 0.85f,
+            maxCornerPx = pulledMaxCornerPx,
+            edgeMarginPx = backEdgeMarginPx,
+            maxVerticalShiftPx = backMaxVerticalShiftPx
+        )
+        return transform.rect to transform.cornerRadiusPx
+    }
+
     fun triggerClose(flingVelocityY: Float = 0f) {
         if (isClosing) return
         closeBounds = origin.currentBoundsInRoot()
-        if (dragDistance > 0.5f && containerSizePx.width > 1f && containerSizePx.height > 1f) {
+        if (backProgress.value > 0.001f && containerSizePx.width > 1f && containerSizePx.height > 1f) {
+            val (backRect, backCorner) = predictiveBackGeometry(containerSizePx.width, containerSizePx.height)
+            closeStartRect = backRect
+            closeStartCornerPx = backCorner
+        } else if (dragDistance > 0.5f && containerSizePx.width > 1f && containerSizePx.height > 1f) {
             val (pulledRect, pulledCorner) = pulledGeometry(containerSizePx.width, containerSizePx.height, dragDistance)
             closeStartRect = pulledRect
             closeStartCornerPx = pulledCorner
@@ -203,7 +231,7 @@ fun WallpaperDetailOverlay(
             private var canPull: Boolean? = null
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || isClosing || returning || progress.value < 0.96f) {
+                if (source != NestedScrollSource.UserInput || isClosing || returning || progress.value < 0.96f || backProgress.value > 0.01f) {
                     return Offset.Zero
                 }
                 if (canPull == null && available.y != 0f) {
@@ -250,12 +278,27 @@ fun WallpaperDetailOverlay(
         )
     }
 
-    BackHandler {
-        triggerClose()
+    PredictiveBackHandler(enabled = !isClosing) { backEvents ->
+        var initialTouchY: Float? = null
+        try {
+            backEvents.collect { event ->
+                if (initialTouchY == null) initialTouchY = event.touchY
+                backSwipeEdge = event.swipeEdge
+                backTouchDeltaY = event.touchY - initialTouchY
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            triggerClose()
+        } catch (_: CancellationException) {
+            backProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+            )
+            backTouchDeltaY = 0f
+        }
     }
 
     val isInteractive by remember {
-        derivedStateOf { progress.value > 0.92f && !isClosing }
+        derivedStateOf { progress.value > 0.92f && !isClosing && backProgress.value < 0.01f }
     }
     val fadeOut = isClosing && closeBounds == null
 
@@ -291,7 +334,8 @@ fun WallpaperDetailOverlay(
                 .graphicsLayer {
                     val p = progress.value.coerceIn(0f, 1f)
                     val pull = if (isClosing) 0f else (dragDistance / (pullThreshold * 2f)).coerceIn(0f, 1f)
-                    alpha = (0.36f * p * (1f - pull)).coerceIn(0f, 1f)
+                    val backFade = if (isClosing) 0f else (backProgress.value.coerceIn(0f, 1f) * 0.45f)
+                    alpha = (0.36f * p * (1f - pull) * (1f - backFade)).coerceIn(0f, 1f)
                 }
                 .background(Color.Black)
                 .clickable(
@@ -308,18 +352,29 @@ fun WallpaperDetailOverlay(
                 .graphicsLayer {
                     val animP = progress.value.coerceIn(0f, 1f)
                     if (fadeOut) {
+                        val baseRect = closeStartRect ?: Rect(0f, 0f, rootWidthPx, rootHeightPx)
+                        val baseCorner = if (closeStartRect != null) closeStartCornerPx else 0f
                         val s = lerp(0.92f, 1f, animP)
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                        scaleX = s
-                        scaleY = s
-                        translationY = fadeOutShiftPx * (1f - animP)
+                        val baseScale = (baseRect.width / rootWidthPx).coerceAtLeast(0.01f)
+                        val finalScale = baseScale * s
+                        val centerOffsetX = (baseRect.width - baseRect.width * s) * 0.5f
+                        val centerOffsetY = (baseRect.height - baseRect.height * s) * 0.5f
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = finalScale
+                        scaleY = finalScale
+                        translationX = baseRect.left + centerOffsetX
+                        translationY = baseRect.top + centerOffsetY + fadeOutShiftPx * (1f - animP)
                         alpha = animP
                         clip = true
-                        shape = RoundedClipShape(size.height, lerp(cardCornerPx, 0f, animP))
+                        shape = RoundedClipShape(
+                            (baseRect.height / baseScale).coerceIn(1f, rootHeightPx),
+                            (lerp(cardCornerPx, baseCorner, animP) / finalScale).coerceAtLeast(0f)
+                        )
                         shadowElevation = lerp(shadowMinPx, shadowMaxPx, animP)
                     } else {
                         val (targetRect, targetCornerPx) = when {
                             isClosing && closeStartRect != null -> closeStartRect!! to closeStartCornerPx
+                            !isClosing && backProgress.value > 0.001f -> predictiveBackGeometry(rootWidthPx, rootHeightPx)
                             !isClosing && dragDistance > 0.5f -> pulledGeometry(rootWidthPx, rootHeightPx, dragDistance)
                             else -> Rect(0f, 0f, rootWidthPx, rootHeightPx) to 0f
                         }

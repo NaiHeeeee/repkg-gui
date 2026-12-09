@@ -23,6 +23,8 @@ import com.naihe.repkggui.root.requireAbsolutePath
 import com.naihe.repkggui.service.ExtractionCoordinator
 import com.naihe.repkggui.service.ExtractionJobItem
 import com.naihe.repkggui.ui.MainViewModel
+import com.naihe.repkggui.ui.components.computePredictiveBackTransform
+import com.naihe.repkggui.ui.components.easePredictiveBackProgress
 import com.naihe.repkggui.ui.theme.Hct
 import com.naihe.repkggui.ui.theme.ThemeColorPresets
 import com.naihe.repkggui.ui.theme.adaptDynamicColorScheme
@@ -35,6 +37,7 @@ import com.naihe.repkggui.ui.theme.parseHexColorOrNull
 import com.naihe.repkggui.ui.theme.relativeLuminance
 import com.naihe.repkggui.ui.theme.resolveThemeColorScheme
 import com.naihe.repkggui.ui.theme.rgbToHsv
+import androidx.activity.BackEventCompat
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
@@ -1793,6 +1796,78 @@ class CoreLogicTest {
         assertNull(
             StorageAccess.toExternalStorageDocumentId("/data/user/0/io.wallpaperengine.weclient/files", primary)
         )
+    }
+
+    @Test
+    fun predictiveBackTransformHandlesIdentityEdgesClampingAndMonotonicity() {
+        val w = 1080f
+        val h = 2400f
+        val minScale = 0.85f
+        val maxCorner = 84f
+        val margin = 24f
+        val maxShiftY = 72f
+
+        val idle = computePredictiveBackTransform(
+            widthPx = w,
+            heightPx = h,
+            rawProgress = 0f,
+            swipeEdge = BackEventCompat.EDGE_LEFT,
+            touchDeltaYPx = 200f,
+            minScale = minScale,
+            maxCornerPx = maxCorner,
+            edgeMarginPx = margin,
+            maxVerticalShiftPx = maxShiftY
+        )
+        assertEquals(0f, idle.easedProgress, 1e-4f)
+        assertEquals(1f, idle.scale, 1e-4f)
+        assertEquals(0f, idle.translationX, 1e-4f)
+        assertEquals(0f, idle.translationY, 1e-4f)
+        assertEquals(0f, idle.cornerRadiusPx, 1e-4f)
+        assertEquals(0f, idle.rect.left, 1e-3f)
+        assertEquals(w, idle.rect.right, 1e-3f)
+
+        val leftFull = computePredictiveBackTransform(
+            widthPx = w,
+            heightPx = h,
+            rawProgress = 1f,
+            swipeEdge = BackEventCompat.EDGE_LEFT,
+            touchDeltaYPx = 500f,
+            minScale = minScale,
+            maxCornerPx = maxCorner,
+            edgeMarginPx = margin,
+            maxVerticalShiftPx = maxShiftY
+        )
+        assertEquals(1f, leftFull.easedProgress, 1e-4f)
+        assertEquals(minScale, leftFull.scale, 1e-4f)
+        assertEquals(maxCorner, leftFull.cornerRadiusPx, 1e-4f)
+        assertTrue(leftFull.translationX > 0f)
+        assertTrue(leftFull.rect.right <= w - margin + 1e-2f)
+        assertEquals(maxShiftY, leftFull.translationY, 1e-3f)
+
+        val rightFull = computePredictiveBackTransform(
+            widthPx = w,
+            heightPx = h,
+            rawProgress = 1f,
+            swipeEdge = BackEventCompat.EDGE_RIGHT,
+            touchDeltaYPx = -500f,
+            minScale = minScale,
+            maxCornerPx = maxCorner,
+            edgeMarginPx = margin,
+            maxVerticalShiftPx = maxShiftY
+        )
+        assertEquals(-leftFull.translationX, rightFull.translationX, 1e-3f)
+        assertTrue(rightFull.rect.left >= margin - 1e-2f)
+        assertEquals(-maxShiftY, rightFull.translationY, 1e-3f)
+
+        // Clamping & monotonicity across [0, 1]
+        assertEquals(0f, easePredictiveBackProgress(-0.5f), 1e-4f)
+        assertEquals(1f, easePredictiveBackProgress(1.5f), 1e-4f)
+        var prev = -1f
+        for (step in 0..10) {
+            val cur = easePredictiveBackProgress(step / 10f)
+            assertTrue("Expected monotonic predictive back progress at step $step", cur >= prev)
+            prev = cur
+        }
     }
 
 }
