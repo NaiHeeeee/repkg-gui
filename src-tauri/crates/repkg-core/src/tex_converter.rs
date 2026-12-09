@@ -197,12 +197,16 @@ pub fn render_package_entry_preview(
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
+    render_image_preview(bytes, &ext, max_edge)
+}
+
+pub fn render_image_preview(bytes: Vec<u8>, extension: &str, max_edge: u32) -> io::Result<PreviewImage> {
     let decoded = decode_preview_image(&bytes, MAX_PREVIEW_PIXELS)?;
     let max_edge = max_edge.clamp(64, 4096);
     if decoded.width().max(decoded.height()) > max_edge {
         return encode_rgba_preview(decoded.to_rgba8(), max_edge);
     }
-    let static_ext = match ext.as_str() {
+    let static_ext = match extension {
         "png" => "png",
         "jpg" | "jpeg" => "jpg",
         "gif" if bytes.len() <= MAX_PASSTHROUGH_IMAGE_BYTES => "gif",

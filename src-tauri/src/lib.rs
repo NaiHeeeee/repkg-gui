@@ -13,6 +13,7 @@ use tauri_plugin_opener::OpenerExt;
 // 引入 RePKG 模块
 mod repkg;
 mod core_engine;
+mod extract_preview;
 use repkg::{
     cancel_extraction, collect_extract_files, extract_pkg, get_file_info, retry_extract_recovery,
     set_extraction_taskbar_progress,
@@ -712,6 +713,7 @@ pub fn run() {
             set_extraction_taskbar_progress,
             retry_extract_recovery,
             collect_extract_files,
+            extract_preview::render_extract_preview,
             get_file_info,
             import_to_wallpaper_editor,
             find_wallpaper_engine_steamapps,

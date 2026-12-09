@@ -100,6 +100,7 @@ interface CommandResults {
   resolve_workshop_preview: boolean | null;
   get_file_info: FileInfo;
   collect_extract_files: ExtractFileEntry[];
+  render_extract_preview: ArrayBuffer | number[];
   open_folder: void;
   open_shell: void;
   extract_pkg: ExtractionResult;

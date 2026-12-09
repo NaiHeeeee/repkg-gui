@@ -21,6 +21,7 @@
                   <div class="min-w-0 flex items-center gap-2">
                       <button type="button" class="shrink-0 px-2 hover:text-[var(--danger-text)]"
                           :aria-label="t('buttons.remove_file')" @click="files = files.filter(item => item.path !== file.path)">×</button>
+                      <ExtractFilePreview v-if="desktop" :path="file.path" />
                       <span class="truncate" :title="file.path">{{ file.name }}</span>
                   </div>
                   <span class="shrink-0 text-[var(--text-secondary)]">{{ (file.size / (1024 * 1024)).toFixed(2) }} MB</span>
@@ -62,6 +63,7 @@ import { chooseExtractPath, extractionBusy, extractPackages, manualExtracting, o
 import type { PackageFile } from '../lib/extraction';
 import { notify } from '../lib/notifications';
 import { saveSetting, settings } from '../lib/settings';
+import ExtractFilePreview from './ExtractFilePreview.vue';
 
 const dropzone = ref<HTMLElement>();
 const fileInput = ref<HTMLInputElement>();
