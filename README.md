@@ -5,16 +5,21 @@
   </picture>
 </h1>
 
-在 Windows 与 Android 上浏览 Wallpaper Engine 场景壁纸、批量解包 `.pkg` / `.mpkg` / `.tex` 资源；由同一套纯 Rust 核心引擎驱动，无需外部 `RePKG.exe`，Windows 端还支持将场景一键导入壁纸编辑器继续创作。
-
-<p>
+<p align="center">
   <a href="https://github.com/NaiHeeeee/repkg-gui/releases/latest"><img src="https://img.shields.io/github/v/release/NaiHeeeee/repkg-gui?style=flat-square&label=Release&color=C95B37" alt="Latest Release"></a>
+  <a href="https://github.com/NaiHeeeee/repkg-gui/releases"><img src="https://img.shields.io/github/downloads/NaiHeeeee/repkg-gui/total?style=flat-square&label=Downloads&color=4E6E5D" alt="Total Downloads"></a>
   <a href="https://github.com/NaiHeeeee/repkg-gui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/NaiHeeeee/repkg-gui/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Android%2012%2B-47423B?style=flat-square" alt="Supported Platforms: Windows x64 and Android 12+">
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/NaiHeeeee/repkg-gui?style=flat-square&label=License&color=6F6A61" alt="MIT License"></a>
 </p>
 
-**[下载安装包 / 便携版 / APK](https://github.com/NaiHeeeee/repkg-gui/releases/latest)** · [核心亮点](#核心亮点) · [快速上手](#快速上手) · [双端能力](#双端能力) · [更新与安全校验](#更新与安全校验) · [架构与引擎](#架构与引擎) · [常见问题](#常见问题) · [更新日志](./CHANGELOG.md) · [English](./README_en.md)
+<p align="center"><strong>简体中文</strong> · <a href="./README_en.md">English</a></p>
+
+<p align="center">在 Windows 与 Android 上浏览 Wallpaper Engine 场景壁纸、批量解包 <code>.pkg</code> / <code>.mpkg</code> / <code>.tex</code> 资源；由同一套纯 Rust 核心引擎驱动，无需外部 <code>RePKG.exe</code>，Windows 端还支持将场景一键导入壁纸编辑器继续创作。</p>
+
+<p align="center"><strong><a href="https://github.com/NaiHeeeee/repkg-gui/releases/latest">下载安装包 / 便携版 / APK</a></strong> · <a href="./CHANGELOG.md">更新日志</a></p>
+
+<p align="center"><a href="#核心亮点">核心亮点</a> · <a href="#快速上手">快速上手</a> · <a href="#双端能力">双端能力</a> · <a href="#更新与安全校验">更新与安全校验</a> · <a href="#架构与引擎">架构与引擎</a> · <a href="#常见问题">常见问题</a></p>
 
 <p align="center">
   <picture>
@@ -29,9 +34,9 @@
 ## 核心亮点
 
 - **内置纯 Rust 引擎，开箱即用**：直接静态链接自研 `repkg-core`，完成 `.pkg` / `.mpkg` 解包、LZ4 解压与 `.tex` 转码（输出 PNG / GIF / MP4），无需配置外部 `RePKG.exe` 或额外运行时。
-- **实时提取进度与安全中断**：Windows 端配备右下角实时进度浮卡、随时取消并自动清理临时回滚，以及系统任务栏进度条联动；Android 端支持前台服务后台解包与 **Android 16 原生 Live Updates 上岛**实时进度提示。
+- **实时进度与安全取消**：Windows 端提供实时进度浮卡、任务栏联动和取消回滚。Android 端统一通过导入前台服务处理各入口的导入任务。提取与导入均提供可取消的悬浮进度胶囊和 **Android 16 原生 Live Updates 上岛**通知，切换到后台后仍可查看进度。
 - **面向真实壁纸库的高效工作流**：支持多 Steam 创意工坊目录自动扫描、跨目录 SHA-256 指纹去重、壁纸「已解包」状态追踪与输出目录直达，以及桌面端一键导入 Wallpaper Engine 编辑器。
-- **现代视觉与可信分发**：桌面端提供暖纸浅色 / 深炭暗色与自定义图/视频背景毛玻璃；Android 端配备液态玻璃控件、7 组主题配色与 **AMOLED 纯黑暗色模式**；双端均内置 **SHA-256 校验**应用内更新。
+- **现代视觉与可信分发**：桌面端提供暖纸浅色 / 深炭暗色与自定义图/视频背景毛玻璃；Android 端采用 Material 3 HCT 色彩引擎，提供液态玻璃控件、8 组精选预设和 **AMOLED 纯黑暗色模式**；双端均内置 **SHA-256 校验**应用内更新。
 
 ## 快速上手
 
@@ -49,10 +54,10 @@
 
 1. 前往 [GitHub Releases](https://github.com/NaiHeeeee/repkg-gui/releases/latest) 下载官方签名 APK（`repkg-gui_*_android-arm64-v8a.apk`）直接安装（首次安装需允许来源应用安装未知应用）。
 2. 根据设备情况任选一种壁纸来源（可同时启用，应用会自动按 SHA-256 指纹跨目录去重）：
-   - **普通目录扫描（免 Root）**：在 **设置 → 壁纸目录** 添加存放 `.pkg` / `.mpkg` 文件的文件夹，按系统提示授予目录访问权限（SAF）。
-   - **导入托管库（免 Root）**：点击壁纸库右上角 `+` 批量挑选文件导入至 `Download/RePKG-GUI/Library`，导入时自动跳过重复包。
-   - **Root 零拷贝直读（可选）**：已 Root 设备（Magisk / KernelSU / APatch）可在设置中开启 **Root 模式**，通过校验宿主 UID 的受控 Root 服务只读直连 `/data/user/0/io.wallpaperengine.weclient/files/downloads`，无需手动复制文件。
-3. 点击壁纸卡片展开详情提取资源；授予通知权限后可在后台持续解包（Android 16 自动启用原生 Live Updates 实时上岛进度），完成后可直达输出目录或一键打包 ZIP 分享。
+   - **普通目录扫描（免 Root）**：在 **设置 → 壁纸目录** 添加存放 `.pkg` / `.mpkg` / `.tex` 文件的文件夹，按系统提示授予访问权限。
+   - **导入托管库（免 Root）**：点击壁纸库右上角 `+` 批量挑选文件，或在壁纸详情导入单张、长按多选后批量导入。托管目录可自定义，默认为 `Download/RePKG-GUI/Library`。导入会自动去重，从壁纸库导入包时可将标题、标签等保存为旁置元数据。
+   - **Root 零拷贝直读（可选）**：已 Root 设备（Magisk / KernelSU / APatch）可在设置中开启 **Root 模式**，通过校验宿主 UID 的受控 Root 服务默认只读直连 `/data/user/0/io.wallpaperengine.weclient/files/downloads`，无需手动复制文件。
+3. 点击壁纸卡片展开详情提取资源；授予通知权限后可在后台查看解包进度，完成后可直达输出目录或一键打包 ZIP 分享。
 
 > **手动解包本地文件（双端通用）**：切换到 **手动提取**，选择或拖入任意本地 `.pkg`、`.mpkg`、`.tex` 文件或文件夹（支持递归批量扫描），确认输出目录后点击 **开始提取** 即可直接解包与转码。
 
@@ -61,10 +66,10 @@
 | 维度 | Windows 桌面端 | Android 客户端 |
 | --- | --- | --- |
 | **壁纸来源** | 多 Steam 创意工坊目录自动扫描、本地文件与文件夹拖放 | SAF 自定义扫描目录、导入托管库、可选 Root 零拷贝直读私有目录 |
-| **浏览检索** | 名称 / ID 搜索、内容评级筛选、名称 / 日期排序、分页与一键复制 ID | 1:1 封面网格、已解包状态角标与目录直达、标题 / 标签 / 文件名搜索、时间 / 名称 / 大小排序、跨目录 SHA-256 去重 |
-| **提取体验** | 右下角实时进度卡片、可取消并自动回滚临时文件、任务栏进度联动、完成后自动打开目录 | 前台服务后台解包、**Android 16 原生 Live Updates 上岛**、可中断取消、MediaScanner 刷新与一键打包 ZIP 分享 |
-| **专属能力** | 一键导入 Wallpaper Engine 编辑器、右键快捷菜单 | 接收外部分享 Intent、Hero 容器变换详情页、托管库占用统计与安全迁移 |
-| **外观主题** | 暖纸浅色 / 深炭暗色、自定义图片或视频背景、不透明度与毛玻璃效果 | 暖陶默认 + 6 组精选预设 & 色相 / 饱和度 / HEX 自定义、**AMOLED 纯黑暗色模式**、液态玻璃底栏与悬浮胶囊 |
+| **浏览检索** | 名称 / ID 搜索、内容评级筛选、名称 / 日期排序、分页与一键复制 ID | 1:1 封面网格、已解包状态角标与目录直达、标题 / 标签 / 文件名搜索、时间 / 名称 / 大小排序、跨目录 SHA-256 去重、直接扫描展示 `.tex` 的分辨率与格式（自动排除提取输出目录内的 `.tex` 产物） |
+| **提取体验** | 手动提取队列实时预览 `.pkg` / `.mpkg` / `.tex`（图片、动图、视频首帧）、进度浮卡与任务栏联动、取消回滚、完成后打开目录 | 手动提取队列缩略图、前台服务后台解包、可取消、MediaScanner 刷新与 ZIP 分享 |
+| **专属能力** | 一键导入 Wallpaper Engine 编辑器、右键快捷菜单 | 接收外部分享 Intent、预测性返回（Predictive Back）手势过渡、全应用可打断弹簧动画（含壁纸详情多卡并发切换）、托管库占用统计与安全迁移 |
+| **外观主题** | 暖纸浅色 / 深炭暗色、自定义图片或视频背景、不透明度与毛玻璃效果 | 独立外观设置子页、Material 3 HCT、「跟随壁纸」动态取色（Material You）、8 组精选预设、内联 2D 饱和度 / 明度实时取色板与 HEX 输入、**AMOLED 纯黑暗色模式** |
 | **分发与更新** | 自研安装器（`.exe`）与单文件便携版（`.zip`）、应用内校验更新 | 官方签名 APK（`API 31+` / `arm64-v8a`）、应用内校验更新 |
 
 ### 双端共享的提取与本地化选项
@@ -78,7 +83,7 @@
 - **应用内检测与 ETag 缓存**：双端默认支持轻量检查 GitHub Releases 最新版本（可在 **设置 → 关于** 中关闭自动检查），使用 ETag 条件请求避免冗余流量。
 - **SHA-256 完整性校验**：通过应用内更新下载安装包或 APK 时，客户端会自动比对发布清单中的 SHA-256 摘要，校验失败会立即中止并清理缓存文件，不会执行安装。
 - **安全安装交接**：Windows 安装版校验通过后自动拉起自研安装器执行无缝升级，便携版提供明确替换指引；Android 端通过系统 `FileProvider` 拉起原生安装器完成覆盖升级（需保留一致的官方签名）。
-- **Root 模式边界**：仅在用户主动开启时启用，且 `RootService` 严格校验宿主应用 UID，仅对 Wallpaper Engine 下载目录执行只读流式传输，不会修改系统分区或目标源文件。
+- **Root 模式与导入删源**：`RootService` 校验宿主应用 UID。Root 模式需手动开启，默认以只读方式流式读取 Wallpaper Engine 下载目录。「导入后删除原文件」默认关闭。用户主动开启并二次确认后，应用会先对目标文件和目录执行 `fsync` 落盘，再用实际读取的文件描述符（FD）所记录的身份校验原文件，仅删除已成功导入的原壁纸文件。
 
 ## 架构与引擎
 
@@ -87,7 +92,7 @@
   <img src="./assets/readme/architecture-light.svg" width="100%" alt="RePKG-GUI 架构图：.pkg、.mpkg、.tex 和 json 输入经由共享纯 Rust 引擎 repkg-core 解码，分别驱动 Windows（Tauri + Vue 3，支持实时进度与编辑器导入）与 Android（Jetpack Compose + JNI，支持 Live Updates、Root 直读与 ZIP 分享）客户端">
 </picture>
 
-桌面端与 Android 端分别通过本地 Rust crate 与 JNI 静态复用同一套纯 Rust 引擎 `repkg-core`，内置 PKG / MPKG 解包、LZ4 解压以及 DXT1 / DXT1a / DXT3 / DXT5 / ETC2 / RGB888 纹理转码（导出 PNG / GIF / MP4），确保双端解析行为一致且零外部运行时依赖。
+桌面端与 Android 端分别通过本地 Rust crate 与 JNI 静态复用同一套纯 Rust 引擎 `repkg-core`，内置 PKG / MPKG 解包、LZ4 解压以及 DXT1 / DXT1a / DXT3 / DXT5 / ETC2 / RGB888 纹理转码（导出 PNG / GIF / MP4），确保双端解析行为一致且零外部运行时依赖。缩略图通过零拷贝 `SectionReader` 定位所需 mipmap，支持 WebP 解码。智能选图结合 `scene.json` 的主材质通道与 TEX 头部识别，优先选用主图，降低深度图、遮罩等辅助贴图的排序。
 
 ## 设置与数据
 

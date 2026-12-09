@@ -96,7 +96,7 @@ export function buildDownloadSection({
     .join('\n');
 
   return [
-    '<div align="center">',
+    '<div align="left">',
     '',
     `[![Release Downloads](https://img.shields.io/github/downloads/${repo}/${encodedTag}/total?style=flat-square&logo=github)](${releaseTagUrl})`,
     '',

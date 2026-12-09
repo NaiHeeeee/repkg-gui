@@ -5,16 +5,21 @@
   </picture>
 </h1>
 
-Browse Wallpaper Engine scene wallpapers and batch-extract `.pkg`, `.mpkg`, and `.tex` assets on Windows and Android. Powered by one shared pure-Rust core with zero external `RePKG.exe` dependency; on Windows, you can also import scenes directly into the Wallpaper Engine editor.
-
-<p>
+<p align="center">
   <a href="https://github.com/NaiHeeeee/repkg-gui/releases/latest"><img src="https://img.shields.io/github/v/release/NaiHeeeee/repkg-gui?style=flat-square&label=Release&color=C95B37" alt="Latest Release"></a>
+  <a href="https://github.com/NaiHeeeee/repkg-gui/releases"><img src="https://img.shields.io/github/downloads/NaiHeeeee/repkg-gui/total?style=flat-square&label=Downloads&color=4E6E5D" alt="Total Downloads"></a>
   <a href="https://github.com/NaiHeeeee/repkg-gui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/NaiHeeeee/repkg-gui/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Android%2012%2B-47423B?style=flat-square" alt="Supported Platforms: Windows x64 and Android 12+">
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/NaiHeeeee/repkg-gui?style=flat-square&label=License&color=6F6A61" alt="MIT License"></a>
 </p>
 
-**[Download Installer / Portable / APK](https://github.com/NaiHeeeee/repkg-gui/releases/latest)** · [Highlights](#highlights) · [Quick start](#quick-start) · [Platforms](#platforms) · [Updates & security](#updates--security) · [Architecture](#architecture) · [FAQ](#faq) · [Changelog](./CHANGELOG_en.md) · [简体中文](./README.md)
+<p align="center"><a href="./README.md">简体中文</a> · <strong>English</strong></p>
+
+<p align="center">Browse Wallpaper Engine scene wallpapers and batch-extract <code>.pkg</code>, <code>.mpkg</code>, and <code>.tex</code> assets on Windows and Android. Powered by one shared pure-Rust core with zero external <code>RePKG.exe</code> dependency; on Windows, you can also import scenes directly into the Wallpaper Engine editor.</p>
+
+<p align="center"><strong><a href="https://github.com/NaiHeeeee/repkg-gui/releases/latest">Download Installer / Portable / APK</a></strong> · <a href="./CHANGELOG_en.md">Changelog</a></p>
+
+<p align="center"><a href="#highlights">Highlights</a> · <a href="#quick-start">Quick start</a> · <a href="#platforms">Platforms</a> · <a href="#updates--security">Updates &amp; security</a> · <a href="#architecture">Architecture</a> · <a href="#faq">FAQ</a></p>
 
 <p align="center">
   <picture>
@@ -29,9 +34,9 @@ Browse Wallpaper Engine scene wallpapers and batch-extract `.pkg`, `.mpkg`, and 
 ## Highlights
 
 - **Built-in pure-Rust engine, zero external tools**: Statically links `repkg-core` for `.pkg` / `.mpkg` unpacking, LZ4 decompression, and `.tex` conversion to PNG, GIF, or MP4—no external `RePKG.exe` or extra runtime required.
-- **Live extraction progress & safe cancellation**: Windows features a floating bottom-right progress card, cancel with clean staging rollback, and native taskbar progress; Android runs a foreground service with **Android 16 native Live Updates** progress notifications.
+- **Live progress and safe cancellation**. Windows shows a floating progress card and taskbar progress, and rolls back staged output on cancellation. One foreground service handles imports from all Android entry points. Extraction and import both offer a cancellable floating progress pill and **native Live Updates on Android 16** while the app is open or in the background.
 - **Built for real wallpaper libraries**: Multi-library Steam Workshop auto-scan, cross-folder SHA-256 deduplication, extracted-status badges with one-tap folder jump, and one-click desktop import into the Wallpaper Engine editor.
-- **Crafted UI & verified delivery**: Warm Paper light / Warm Charcoal dark themes with custom image or video frosted-glass backgrounds on desktop; Liquid Glass navigation, 7 theme presets, and **AMOLED pure-black dark mode** on Android; plus **SHA-256 verified** in-app updates on both platforms.
+- **Crafted UI & verified delivery**: Warm Paper light / Warm Charcoal dark themes with custom image or video frosted-glass backgrounds on desktop; Liquid Glass navigation, Material 3 HCT colors, eight curated presets, and **AMOLED pure-black dark mode** on Android; plus **SHA-256 verified** in-app updates on both platforms.
 
 ## Quick start
 
@@ -49,10 +54,10 @@ Browse Wallpaper Engine scene wallpapers and batch-extract `.pkg`, `.mpkg`, and 
 
 1. Download and install the officially signed APK (`repkg-gui_*_android-arm64-v8a.apk`) from [GitHub Releases](https://github.com/NaiHeeeee/repkg-gui/releases/latest) (enable "Install unknown apps" for your browser or file manager if prompted).
 2. Add wallpaper sources in any combination (duplicates across folders are automatically merged by SHA-256 fingerprint):
-   - **Folder scan (no Root)**: Open **Settings → Wallpaper folders**, pick directories containing `.pkg` / `.mpkg` files, and grant folder access via Android's Storage Access Framework (SAF).
-   - **Managed import library (no Root)**: Tap `+` in the top-right corner of the library to bulk-import files into `Download/RePKG-GUI/Library` with automatic duplicate detection.
-   - **Root zero-copy read (optional)**: On rooted devices (Magisk / KernelSU / APatch), enable **Root mode** in Settings to read `/data/user/0/io.wallpaperengine.weclient/files/downloads` directly via a UID-verified isolated `RootService` without copying files.
-3. Tap a scene card to inspect details and extract assets. Granting notification permission enables background extraction progress (including native Live Updates on Android 16), after which you can jump straight to the output folder or share the results as a ZIP archive in one tap.
+   - **Folder scan (no Root)**: Open **Settings → Wallpaper folders**, pick directories containing `.pkg` / `.mpkg` / `.tex` files, and grant access when prompted.
+   - **Managed import library (no Root)**: Tap `+` to pick files, import one wallpaper from its details, or long-press to select and import several from the library. Choose a managed folder or use the default `Download/RePKG-GUI/Library`. Imports are deduplicated, and packages imported from the library can retain titles, tags, and other metadata in a sidecar file.
+   - **Root zero-copy read (optional)**: On rooted devices (Magisk / KernelSU / APatch), enable **Root mode** in Settings to stream `/data/user/0/io.wallpaperengine.weclient/files/downloads` directly via a UID-verified isolated `RootService` without copying files. Access is read-only by default.
+3. Tap a scene card to inspect details and extract assets. Allow notifications to see extraction progress in the background, after which you can jump straight to the output folder or share the results as a ZIP archive in one tap.
 
 > **Manual extraction (both platforms)**: Switch to **Manual extraction**, select or drop local `.pkg`, `.mpkg`, or `.tex` files or folders (with recursive batch scanning), confirm the output directory, and click **Start extraction**.
 
@@ -61,10 +66,10 @@ Browse Wallpaper Engine scene wallpapers and batch-extract `.pkg`, `.mpkg`, and 
 | Capability | Windows Desktop | Android App |
 | --- | --- | --- |
 | **Wallpaper sources** | Multi-library Steam Workshop auto-scan, local file & folder drag-and-drop | SAF custom scan folders, managed import library, optional zero-copy Root read |
-| **Browse & filter** | Search by title / ID, content-rating filter, sort by name / date, pagination, one-click ID copy | 1:1 cover grid, extracted badges & folder jump, search by title / tags / filename, sort by date / name / size, cross-folder SHA-256 deduplication |
-| **Extraction UX** | Floating live progress card, cancel with clean staging rollback, Windows taskbar progress, auto-open output folder | Foreground-service background extraction, **Android 16 native Live Updates**, cancellation support, MediaScanner refresh & one-tap ZIP share |
-| **Exclusive workflows** | One-click import to Wallpaper Engine editor, context menu | External share Intent support, Hero container detail view, managed storage stats & safe migration |
-| **Appearance & themes** | Warm Paper light / Warm Charcoal dark, custom image or video background, opacity & frosted glass | Warm Terracotta default + 6 curated presets & Hue / Saturation / HEX picker, **AMOLED pure-black dark mode**, Liquid Glass dock & notification pill |
+| **Browse & filter** | Search by title / ID, content-rating filter, sort by name / date, pagination, one-click ID copy | 1:1 cover grid, extracted badges & folder jump, search by title / tags / filename, sort by date / name / size, cross-folder SHA-256 deduplication, direct `.tex` scanning with resolution and format details (excludes `.tex` files in the extraction output folder) |
+| **Extraction** | Live thumbnails for `.pkg` / `.mpkg` / `.tex` in the manual queue (still and animated images, plus video first frames), floating and taskbar progress, cancellation with rollback, auto-open output folder | Manual queue thumbnails, background extraction with cancellation, MediaScanner refresh, ZIP sharing |
+| **Exclusive workflows** | One-click import to Wallpaper Engine editor, context menu | External share Intent support, Predictive Back gesture transitions, interruptible spring animations throughout the app (including overlapping wallpaper detail transitions), managed storage stats and safe migration |
+| **Appearance & themes** | Warm Paper light / Warm Charcoal dark, custom image or video background, opacity & frosted glass | Dedicated Appearance settings, Material 3 HCT, wallpaper-based dynamic color (Material You), eight curated presets, inline 2D saturation / brightness picker with live preview and HEX entry, **AMOLED pure-black dark mode** |
 | **Distribution & updates** | Standalone installer (`.exe`) and portable ZIP (`.zip`), verified in-app updater | Signed APK (`API 31+` / `arm64-v8a`), verified in-app updater |
 
 ### Shared extraction & localization options
@@ -78,7 +83,7 @@ Browse Wallpaper Engine scene wallpapers and batch-extract `.pkg`, `.mpkg`, and 
 - **ETag-cached update checks**: Both clients check GitHub Releases for newer builds (auto-check can be toggled off under **Settings → About**) using conditional ETag requests to minimize bandwidth.
 - **Automatic SHA-256 verification**: When downloading an installer or APK in-app, the client verifies the file's SHA-256 digest against the release manifest before installation and immediately discards corrupted or mismatched files.
 - **Safe installation handoff**: Windows installer builds hand off cleanly to the verified custom installer (portable builds guide manual replacement); Android launches the system package installer via `FileProvider` for signature-verified upgrades.
-- **Root mode boundary**: Disabled by default. When enabled, the isolated `RootService` checks the caller's host UID and only streams read-only data from Wallpaper Engine's download directory without modifying system partitions or source files.
+- **Root mode and source deletion**. The isolated `RootService` checks the calling app’s UID. Once you enable Root mode, it streams files from Wallpaper Engine’s download directory in read-only mode by default. **Delete original files after import** is off by default and requires a second confirmation when enabled. Before removing a successfully imported original, the app syncs the destination file and directory with `fsync` and verifies the source identity captured from the file descriptor used to read it.
 
 ## Architecture
 
@@ -87,7 +92,7 @@ Browse Wallpaper Engine scene wallpapers and batch-extract `.pkg`, `.mpkg`, and 
   <img src="./assets/readme/architecture-light.svg" width="100%" alt="RePKG-GUI architecture diagram: .pkg, .mpkg, .tex, and json inputs decoded by the shared pure-Rust repkg-core engine for both Windows (Tauri + Vue 3 with live progress and editor import) and Android (Jetpack Compose + JNI with Live Updates, Root read, and ZIP share)">
 </picture>
 
-Both Windows and Android link the exact same pure-Rust engine (`repkg-core`) directly—as a workspace crate on desktop and via JNI on Android—handling `.pkg` / `.mpkg` unpacking, LZ4 decompression, and DXT1 / DXT1a / DXT3 / DXT5 / ETC2 / RGB888 texture conversion to PNG, GIF, or MP4 with identical output and zero external runtime dependencies.
+Both Windows and Android link the exact same pure-Rust engine (`repkg-core`) directly—as a workspace crate on desktop and via JNI on Android—handling `.pkg` / `.mpkg` unpacking, LZ4 decompression, and DXT1 / DXT1a / DXT3 / DXT5 / ETC2 / RGB888 texture conversion to PNG, GIF, or MP4 with identical output and zero external runtime dependencies. Thumbnail previews use a zero-copy `SectionReader` to load the needed mipmap and support WebP decoding. Cover selection reads primary material slots from `scene.json` and TEX headers to rank main artwork ahead of auxiliary textures such as depth maps and masks.
 
 ## Settings & data
 

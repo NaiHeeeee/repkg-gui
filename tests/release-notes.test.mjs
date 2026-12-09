@@ -52,7 +52,7 @@ test('composeReleaseNotes embeds download badges, OS table, bilingual sections, 
 
   assert.match(
     notes,
-    /https:\/\/img\.shields\.io\/github\/downloads\/NaiHeeeee\/repkg-gui\/v1\.1\.0\/total\?style=flat-square&logo=github/
+    /<div align="left">\n\n\[!\[Release Downloads\]\(https:\/\/img\.shields\.io\/github\/downloads\/NaiHeeeee\/repkg-gui\/v1\.1\.0\/total\?style=flat-square&logo=github\)\]\([^\n]+\)\n\n<\/div>/
   );
   assert.match(
     notes,
@@ -68,6 +68,7 @@ test('composeReleaseNotes embeds download badges, OS table, bilingual sections, 
   );
   assert.match(notes, /<td>Windows<\/td>/);
   assert.match(notes, /<td>Android<\/td>/);
+  assert.doesNotMatch(notes, /<div align="center">/);
   assert.match(notes, /repkg-core/);
   assert.match(notes, /<summary>English Changelog<\/summary>/);
   assert.match(notes, /https:\/\/github\.com\/NaiHeeeee\/repkg-gui\/blob\/v1\.1\.0\/CHANGELOG\.md/);
@@ -100,6 +101,8 @@ test('composeReleaseNotes scopes platform tags to matching OS downloads and fall
     repo: 'NaiHeeeee/repkg-gui',
     platformIds: ['windows']
   });
+  assert.match(windowsOnly, /<div align="left">\n\n\[!\[Release Downloads\][^\n]+\n\n<\/div>/);
+  assert.doesNotMatch(windowsOnly, /<div align="center">/);
   assert.match(windowsOnly, /<td>Windows<\/td>/);
   assert.doesNotMatch(windowsOnly, /<td>Android<\/td>/);
 });
