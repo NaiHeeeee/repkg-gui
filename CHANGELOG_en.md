@@ -5,6 +5,25 @@
 All notable changes to **RePKG-GUI** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-09
+
+### Added · Cross-Platform Preview Engine & Android Managed Import Workflow
+- **Manual Extraction Queue Thumbnails & Smart PKG/TEX Previews (Windows + Android)**:
+  - Added live `.pkg`, `.mpkg`, and `.tex` thumbnail previews to the desktop manual extraction queue (`render_extract_preview`), supporting static images, animations, and video frames.
+  - Upgraded the shared `repkg-core` engine with zero-copy `SectionReader` mipmap preview decoding, WebP support, and content-aware cover ranking using `scene.json` base material slots and `.tex` headers (automatically demoting `R8`/`RG88` depth maps, masks, and effect-only textures with ordered Top-3 fallback). Android library now scans standalone `.tex` files directly (excluding extracted `.tex` artifacts in the output directory), displays texture dimensions/formats, and extracts first-frame thumbnails for embedded MP4 textures.
+- **Android Library-to-Managed Import & Optional Source Cleanup**:
+  - Added single-item import from wallpaper details and long-press multi-select batch import from the library into managed storage (title-based safe filenames, SHA-256 deduplication, Root IPC `openPackage` streaming, and sidecar metadata preservation).
+  - Added a unified `LibraryImportForegroundService` with a cancellable floating progress pill, and extended **Android 16 native Live Updates** notifications to cover both extraction and import across foreground and background states.
+  - Added an opt-in **Delete original file after import** setting (disabled by default with destructive confirmation). Before deleting any source file, the app `fsync`s the published destination file and parent directory and validates source identity from the actually read file descriptor (FD) across both regular and Root/JNI TOCTOU-hardened deletion paths.
+- **Android Material 3 HCT Theme Engine & Interruptible Motion**:
+  - Rebuilt theming on a pure-Kotlin Material 3 HCT color engine with **Dynamic Color (Material You)**, 8 curated presets (including Cobalt Blue and Violet), an inline 2D saturation/value live color picker with HEX input, a dedicated Appearance settings subpage, and three-tone visual hierarchy.
+  - Added in-app **Predictive Back** gesture transitions and upgraded interruptible spring animations across the app, including concurrent multi-card wallpaper detail transitions.
+
+### Changed & Fixed · Docs & Release Notes
+- **README & Release Notes Polish**: Fixed corner transparency index artifacts on the dual-theme Hero GIFs; added a total downloads badge and centered header layout to both READMEs; left-aligned the Release Downloads badge container in generated GitHub Release notes.
+
+---
+
 ## [1.3.0] - 2026-12-07
 
 ### Added · In-App Updates & Live Extraction Progress

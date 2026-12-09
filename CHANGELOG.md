@@ -4,6 +4,25 @@
 
 本文件记录 **RePKG-GUI** 的主要版本变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.4.0] - 2026-12-09
+
+### 新增 · 跨端预览引擎升级与 Android 托管导入工作流
+- **桌面端与 Android 手动提取缩略图预览**：
+  - 桌面端手动提取队列新增 `.pkg` / `.mpkg` / `.tex` 实时缩略图预览（`render_extract_preview`），支持嵌入式图片、动图与视频帧。
+  - 共享核心 `repkg-core` 升级零拷贝 `SectionReader` mipmap 预览管线，新增 WebP 解码支持，并结合 `scene.json` 主材质通道与 `.tex` 头部识别实现智能封面选图（自动降级 `R8` / `RG88` 深度图、遮罩与效果贴图，支持 Top-3 候选有序回退）；Android 壁纸库现支持直接扫描 `.tex` 文件（自动排除提取输出目录产物）并展示分辨率与格式信息，支持内嵌 MP4 首帧缩略图。
+- **Android 壁纸库导入托管存储与可选删源**：
+  - 支持在壁纸详情页单张导入或壁纸库长按多选批量导入至自定义托管存储（支持标题安全文件名、SHA-256 去重、Root IPC `openPackage` 零拷贝读取与旁置元数据保留）。
+  - 新增统一 `LibraryImportForegroundService` 前台服务与可取消悬浮进度胶囊，并将 **Android 16 原生 Live Updates 上岛通知** 扩展至提取与导入两类任务、在前台与后台统一展示。
+  - 托管目录设置新增「导入后删除原文件」选项（默认关闭，执行前二次确认）；删源前先对目标文件与目标目录执行 `fsync` 落盘，并基于实际读取文件描述符（FD）身份执行普通与 Root/JNI 防 TOCTOU 校验后删除。
+- **Android Material 3 HCT 主题引擎与动效体验**：
+  - 重构纯 Kotlin Material 3 HCT 色彩引擎，支持「跟随壁纸」动态取色（Material You）、8 组精选预设（新增钴蓝、紫罗兰）、内联 2D 饱和度/明度实时取色板与 HEX 输入、独立「外观与主题」设置子页与全局三色视觉层次。
+  - 新增应用内预测性返回（Predictive Back）手势过渡，并全面优化可打断弹簧物理动画与壁纸详情多卡并发切换体验。
+
+### 变更与修复 · 文档与发布体验
+- **双语 README 与发布模板优化**：修复双主题 Hero GIF 四角透明索引异常；在 README 顶部新增全版本下载总量徽章并重构 Hero 下方居中头部排版；将 GitHub Releases 下载统计徽章容器调整为左对齐。
+
+---
+
 ## [1.3.0] - 2026-12-07
 
 ### 新增 · 双端应用内更新与提取进度体验
