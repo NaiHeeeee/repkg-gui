@@ -124,7 +124,8 @@ import kotlinx.coroutines.launch
 fun LibraryScreen(
     viewModel: MainViewModel,
     bottomInset: Dp,
-    hiddenWallpaperId: String? = null,
+    hiddenWallpaperIds: Set<String> = emptySet(),
+    openWallpaperId: String? = null,
     onOpenWallpaperDetail: (WallpaperItem, Rect, () -> Rect?) -> Unit,
     onOpenExtractedFolder: (String) -> Unit,
     onBeforeExtract: () -> Unit
@@ -349,7 +350,8 @@ fun LibraryScreen(
                         val isExtracted = viewModel.extractedRecordFor(item, extractedRecords) != null
                         ImmersiveWallpaperCard(
                             item = item,
-                            isLifted = hiddenWallpaperId == item.id,
+                            isLifted = item.id in hiddenWallpaperIds,
+                            isOpenInDetail = openWallpaperId == item.id,
                             isExtracted = isExtracted,
                             canQuickExtract = !extractionState.isRunning,
                             viewport = { gridCoordinates },
@@ -551,6 +553,7 @@ private fun CompactSearchFilterBar(
 private fun ImmersiveWallpaperCard(
     item: WallpaperItem,
     isLifted: Boolean,
+    isOpenInDetail: Boolean,
     isExtracted: Boolean,
     canQuickExtract: Boolean,
     viewport: () -> LayoutCoordinates?,
@@ -592,7 +595,7 @@ private fun ImmersiveWallpaperCard(
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
-                    enabled = !isLifted
+                    enabled = !isOpenInDetail
                 ) {
                     val gridSize = viewport()?.takeIf { it.isAttached }?.size
                     onCardClick(visibleBounds() ?: Rect.Zero) {
@@ -674,7 +677,7 @@ private fun ImmersiveWallpaperCard(
                     )
                 }
             }
-            val quickExtractEnabled = canQuickExtract && !isLifted
+            val quickExtractEnabled = canQuickExtract && !isOpenInDetail
             val colors = MaterialTheme.colorScheme
             val isDark = LocalIsDarkTheme.current
             Box(

@@ -2,6 +2,8 @@ package com.naihe.repkggui.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -212,6 +214,7 @@ private fun CustomColorSection(
     }
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f),
         label = "custom-color-chevron"
     )
     val rainbowRingColors = remember {
@@ -299,10 +302,13 @@ private fun CustomColorSection(
             )
         }
 
+        val expandSpec = remember {
+            spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 0.88f, stiffness = 440f)
+        }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = expandVertically(expandSpec) + fadeIn(tween(150)),
+            exit = shrinkVertically(expandSpec) + fadeOut(tween(120))
         ) {
             Column(
                 modifier = Modifier

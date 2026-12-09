@@ -2,7 +2,6 @@ package com.naihe.repkggui.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -248,8 +247,9 @@ fun FloatingExtractionPill(
             targetState = state.isRunning,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             transitionSpec = {
-                (fadeIn(tween(200)) + scaleIn(tween(220), initialScale = 0.96f))
-                    .togetherWith(fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.98f))
+                val pillScaleSpec = spring<Float>(dampingRatio = 0.88f, stiffness = 460f)
+                (fadeIn(tween(150)) + scaleIn(pillScaleSpec, initialScale = 0.96f))
+                    .togetherWith(fadeOut(tween(120)) + scaleOut(pillScaleSpec, targetScale = 0.98f))
                     .using(null)
             },
             label = "Extraction pill state"
@@ -263,7 +263,7 @@ fun FloatingExtractionPill(
                     val targetProgress = percent / 100f
                     val animatedProgress by animateFloatAsState(
                         targetValue = targetProgress,
-                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                        animationSpec = spring(dampingRatio = 1f, stiffness = 280f, visibilityThreshold = 0.001f),
                         label = "Extraction batch progress"
                     )
                     val indeterminate = progress.indeterminate && !state.completed

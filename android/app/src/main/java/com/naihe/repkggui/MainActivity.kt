@@ -19,13 +19,15 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -49,6 +51,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,7 +87,11 @@ import com.naihe.repkggui.ui.dock.LiquidGlassNotificationPill
 import com.naihe.repkggui.ui.extract.ExtractScreen
 import com.naihe.repkggui.ui.library.LibraryScreen
 import com.naihe.repkggui.ui.library.WallpaperDetailOverlay
+import com.naihe.repkggui.ui.library.WallpaperDetailSession
 import com.naihe.repkggui.ui.library.WallpaperLaunchOrigin
+import com.naihe.repkggui.ui.library.markDetailSessionClosing
+import com.naihe.repkggui.ui.library.openOrReopenDetailSession
+import com.naihe.repkggui.ui.library.removeDetailSession
 import com.naihe.repkggui.ui.settings.SettingsPage
 import com.naihe.repkggui.ui.settings.SettingsScreen
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
@@ -306,7 +313,19 @@ private fun RePkgAppScaffold(
         }
     }
     var isPreparingShareZip by remember { mutableStateOf(false) }
-    var activeDetailOrigin by remember { mutableStateOf<WallpaperLaunchOrigin?>(null) }
+    var nextDetailSessionId by remember { mutableLongStateOf(1L) }
+    var detailSessions by remember { mutableStateOf<List<WallpaperDetailSession<WallpaperLaunchOrigin>>>(emptyList()) }
+    val hasOpenDetail = detailSessions.any { it.isOpen }
+    val hiddenWallpaperIds = remember(detailSessions) {
+        detailSessions.mapTo(HashSet()) { it.origin.item.id }
+    }
+    val openWallpaperId = detailSessions.lastOrNull { it.isOpen }?.origin?.item?.id
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != 0 && detailSessions.any { it.isOpen }) {
+            detailSessions = detailSessions.map { if (it.isOpen) it.copy(isOpen = false) else it }
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { message ->
@@ -354,14 +373,36 @@ private fun RePkgAppScaffold(
                     .layerBackdrop(backdrop)
                     .background(backgroundColor)
             ) {
-                Crossfade(targetState = selectedTab, label = "main-tabs") { tab ->
+                val tabShiftPx = with(density) { 14.dp.roundToPx() }
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        val direction = if (targetState >= initialState) 1 else -1
+                        val slideSpec = spring<androidx.compose.ui.unit.IntOffset>(
+                            dampingRatio = 0.94f,
+                            stiffness = 560f
+                        )
+                        (slideInHorizontally(slideSpec) { direction * tabShiftPx } + fadeIn(tween(160)))
+                            .togetherWith(
+                                slideOutHorizontally(slideSpec) { -direction * tabShiftPx } + fadeOut(tween(120))
+                            )
+                    },
+                    label = "main-tabs"
+                ) { tab ->
                     when (tab) {
                         0 -> LibraryScreen(
                             viewModel = viewModel,
                             bottomInset = bottomInset,
-                            hiddenWallpaperId = activeDetailOrigin?.item?.id,
+                            hiddenWallpaperIds = hiddenWallpaperIds,
+                            openWallpaperId = openWallpaperId,
                             onOpenWallpaperDetail = { item, bounds, liveBounds ->
-                                activeDetailOrigin = WallpaperLaunchOrigin(item, bounds, liveBounds)
+                                detailSessions = openOrReopenDetailSession(
+                                    sessions = detailSessions,
+                                    itemId = item.id,
+                                    origin = WallpaperLaunchOrigin(item, bounds, liveBounds),
+                                    nextId = { nextDetailSessionId++ },
+                                    idOf = { it.item.id }
+                                )
                             },
                             onOpenExtractedFolder = ::openExtractedFolder,
                             onBeforeExtract = onEnsureNotificationPermission
@@ -375,7 +416,7 @@ private fun RePkgAppScaffold(
                             bottomInset = bottomInset,
                             page = settingsPage,
                             onNavigate = { settingsPage = it },
-                            isActive = selectedTab == 2 && activeDetailOrigin == null
+                            isActive = selectedTab == 2 && !hasOpenDetail
                         )
                     }
                 }
@@ -400,9 +441,14 @@ private fun RePkgAppScaffold(
                     targetState = extractionSlot,
                     contentKey = { it?.javaClass },
                     transitionSpec = {
-                        (slideInVertically { it / 3 } + fadeIn(tween(220)) + scaleIn(initialScale = 0.96f))
+                        val slotSlideSpec = spring<androidx.compose.ui.unit.IntOffset>(
+                            dampingRatio = 0.88f,
+                            stiffness = 460f
+                        )
+                        val slotScaleSpec = spring<Float>(dampingRatio = 0.88f, stiffness = 460f)
+                        (slideInVertically(slotSlideSpec) { it / 3 } + fadeIn(tween(150)) + scaleIn(slotScaleSpec, initialScale = 0.96f))
                             .togetherWith(
-                                slideOutVertically { it / 3 } + fadeOut(tween(180)) + scaleOut(targetScale = 0.96f)
+                                slideOutVertically(slotSlideSpec) { it / 3 } + fadeOut(tween(120)) + scaleOut(slotScaleSpec, targetScale = 0.96f)
                             )
                     },
                     contentAlignment = Alignment.BottomCenter,
@@ -458,10 +504,13 @@ private fun RePkgAppScaffold(
                         }
                     }
                 }
+                val dockSlideSpec = remember {
+                    spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.88f, stiffness = 480f)
+                }
                 AnimatedVisibility(
                     visible = showDock,
-                    enter = slideInVertically { it / 2 } + fadeIn(),
-                    exit = slideOutVertically { it / 2 } + fadeOut()
+                    enter = slideInVertically(dockSlideSpec) { it / 2 } + fadeIn(tween(160)),
+                    exit = slideOutVertically(dockSlideSpec) { it / 2 } + fadeOut(tween(130))
                 ) {
                     LiquidGlassDock(
                         destinations = destinations,
@@ -473,34 +522,50 @@ private fun RePkgAppScaffold(
                 }
             }
 
-            // Full-screen Hero Container Transform wallpaper detail overlay expanding from clicked card bounds
-            val detailOrigin = activeDetailOrigin
-            if (detailOrigin != null) {
-                Box(Modifier.fillMaxSize().layerBackdrop(detailNoticeBackdrop)) {
-                    WallpaperDetailOverlay(
-                        origin = detailOrigin,
-                        extractedDir = viewModel.extractedRecordFor(detailOrigin.item, extractedRecords)?.outputDir,
-                        isExtracting = extractionState.isRunning,
-                        onDismissFinished = { activeDetailOrigin = null },
-                        onPathCopied = { postTopNotice(pathCopiedMessage) },
-                        onOpenExtractedFolder = ::openExtractedFolder,
-                        onExtract = { item ->
-                            onEnsureNotificationPermission()
-                            viewModel.extractWallpaper(item)
-                        },
-                        onDeleteManaged = { item ->
-                            viewModel.deleteManagedWallpaper(item)
+            // Concurrent Hero Container Transform wallpaper detail overlays (closing cards fly home while new cards open)
+            if (detailSessions.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(if (hasOpenDetail) Modifier.layerBackdrop(detailNoticeBackdrop) else Modifier)
+                ) {
+                    detailSessions.forEach { session ->
+                        key(session.id) {
+                            WallpaperDetailOverlay(
+                                origin = session.origin,
+                                isOpen = session.isOpen,
+                                extractedDir = viewModel.extractedRecordFor(session.origin.item, extractedRecords)?.outputDir,
+                                isExtracting = extractionState.isRunning,
+                                onCloseStarted = {
+                                    detailSessions = markDetailSessionClosing(detailSessions, session.id)
+                                },
+                                onDismissFinished = {
+                                    detailSessions = removeDetailSession(detailSessions, session.id)
+                                },
+                                onPathCopied = { postTopNotice(pathCopiedMessage) },
+                                onOpenExtractedFolder = ::openExtractedFolder,
+                                onExtract = { item ->
+                                    onEnsureNotificationPermission()
+                                    viewModel.extractWallpaper(item)
+                                },
+                                onDeleteManaged = { item ->
+                                    viewModel.deleteManagedWallpaper(item)
+                                }
+                            )
                         }
-                    )
+                    }
                 }
             }
 
             // Top floating Liquid Glass in-app notification capsule (never obstructs bottom Dock/actions)
             val currentNotice = activeNotice
+            val noticeSlideSpec = remember {
+                spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.86f, stiffness = 480f)
+            }
             AnimatedVisibility(
                 visible = currentNotice != null,
-                enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                enter = slideInVertically(noticeSlideSpec, initialOffsetY = { -it }) + fadeIn(tween(150)),
+                exit = slideOutVertically(noticeSlideSpec, targetOffsetY = { -it }) + fadeOut(tween(120)),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
@@ -510,7 +575,7 @@ private fun RePkgAppScaffold(
                     LiquidGlassNotificationPill(
                         message = currentNotice.message,
                         isError = currentNotice.isError,
-                        backdrop = if (detailOrigin != null) detailNoticeBackdrop else backdrop,
+                        backdrop = if (hasOpenDetail) detailNoticeBackdrop else backdrop,
                         dismissDescription = stringResource(R.string.notice_dismiss_cd),
                         onDismiss = { activeNotice = null }
                     )

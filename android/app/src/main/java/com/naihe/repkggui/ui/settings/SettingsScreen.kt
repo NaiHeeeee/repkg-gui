@@ -11,9 +11,8 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.AnimationEndReason
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +55,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -99,6 +99,7 @@ import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
 import com.naihe.repkggui.ui.theme.findThemeColorPreset
 import com.naihe.repkggui.ui.theme.formatHexRgb
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -227,57 +228,118 @@ fun SettingsScreen(
     val backShadowPx = with(density) { 16.dp.toPx() }
     val backExitSlidePx = with(density) { 56.dp.toPx() }
 
+    val scope = rememberCoroutineScope()
+    val latestPage by rememberUpdatedState(page)
     var renderedPage by remember { mutableStateOf(page) }
-    val subpageTransition = remember { Animatable(if (page != null) 1f else 0f) }
-    val backProgress = remember { Animatable(0f) }
+    val subpageTransition = remember { Animatable(if (page != null) 1f else 0f, visibilityThreshold = 0.001f) }
+    val backProgress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     var backTouchDeltaY by remember { mutableFloatStateOf(0f) }
+    var isPredictiveBackActive by remember { mutableStateOf(false) }
     var closingFromPredictiveBack by remember { mutableStateOf(false) }
 
     LaunchedEffect(page) {
         if (page != null) {
-            val isNewOpen = renderedPage == null
+            val isSamePageCatch = renderedPage == page
+            val isSwitchingFromOther = renderedPage != null && renderedPage != page
             renderedPage = page
-            closingFromPredictiveBack = false
-            backProgress.snapTo(0f)
-            backTouchDeltaY = 0f
-            if (isNewOpen || subpageTransition.value < 0.999f) {
+            if (isSwitchingFromOther) {
+                closingFromPredictiveBack = false
+                backProgress.snapTo(0f)
+                backTouchDeltaY = 0f
+                subpageTransition.snapTo(0f)
+            } else if (!isSamePageCatch) {
+                closingFromPredictiveBack = false
+                backProgress.snapTo(0f)
+                backTouchDeltaY = 0f
+            } else if (backProgress.value > 0.001f) {
+                // Mid-exit catch of same page: unwind predictive-back scale/corner concurrently with slide-in
+                launch {
+                    backProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f)
+                    )
+                    backTouchDeltaY = 0f
+                }
+            }
+            if (subpageTransition.value < 0.999f) {
                 subpageTransition.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.94f, stiffness = 460f)
+                    animationSpec = spring(
+                        dampingRatio = 0.94f,
+                        stiffness = 460f,
+                        visibilityThreshold = 0.001f
+                    )
                 )
             }
-        } else if (renderedPage != null) {
-            val exitSpec = if (closingFromPredictiveBack) {
-                tween<Float>(durationMillis = 200, easing = FastOutSlowInEasing)
-            } else {
-                spring(dampingRatio = 0.94f, stiffness = 460f)
+            if (latestPage == page && backProgress.value <= 0.001f) {
+                closingFromPredictiveBack = false
             }
-            subpageTransition.animateTo(targetValue = 0f, animationSpec = exitSpec)
-            renderedPage = null
-            closingFromPredictiveBack = false
-            backProgress.snapTo(0f)
-            backTouchDeltaY = 0f
+        } else if (renderedPage != null) {
+            isPredictiveBackActive = false
+            val exitStiffness = if (closingFromPredictiveBack) 520f else 460f
+            val result = subpageTransition.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.94f,
+                    stiffness = exitStiffness,
+                    visibilityThreshold = 0.001f
+                )
+            )
+            if (result.endReason == AnimationEndReason.Finished && latestPage == null) {
+                renderedPage = null
+                closingFromPredictiveBack = false
+                backProgress.snapTo(0f)
+                backTouchDeltaY = 0f
+            }
         }
     }
 
     PredictiveBackHandler(enabled = isActive && page != null) { backEvents ->
         var initialTouchY: Float? = null
+        var interruptedEnter = false
         try {
             backEvents.collect { event ->
+                if (!isPredictiveBackActive) {
+                    isPredictiveBackActive = true
+                    if (subpageTransition.isRunning && subpageTransition.value < 0.99f) {
+                        subpageTransition.stop()
+                        interruptedEnter = true
+                    }
+                }
                 if (initialTouchY == null) initialTouchY = event.touchY
                 backSwipeEdge = event.swipeEdge
                 backTouchDeltaY = event.touchY - initialTouchY
                 backProgress.snapTo(event.progress.coerceIn(0f, 1f))
             }
+            isPredictiveBackActive = false
             closingFromPredictiveBack = backProgress.value > 0.01f
             onNavigate(null)
         } catch (_: CancellationException) {
-            backProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f)
-            )
-            backTouchDeltaY = 0f
+            isPredictiveBackActive = false
+            if (latestPage != null) {
+                scope.launch {
+                    launch {
+                        backProgress.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f)
+                        )
+                        backTouchDeltaY = 0f
+                    }
+                    if (interruptedEnter || subpageTransition.value < 0.999f) {
+                        launch {
+                            subpageTransition.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.94f,
+                                    stiffness = 460f,
+                                    visibilityThreshold = 0.001f
+                                )
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -519,7 +581,8 @@ fun SettingsScreen(
 
         val destination = renderedPage
         if (destination != null) {
-            // Scrim & tap shield preventing touches from passing through to the underlying Settings home
+            val isSubpageOpen = page == destination
+            // Scrim & tap shield — active only while open so exiting immediately unlocks Settings home underneath
             Box(
                 Modifier
                     .fillMaxSize()
@@ -535,10 +598,14 @@ fun SettingsScreen(
                         }
                     }
                     .background(Color.Black)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
+                    .then(
+                        if (isSubpageOpen) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                        } else Modifier
                     )
             )
 
@@ -578,7 +645,12 @@ fun SettingsScreen(
                     }
             ) {
                 key(destination) {
-                    SettingsSubpage(destination, bottomInset, onBack = { onNavigate(null) }) {
+                    SettingsSubpage(
+                        page = destination,
+                        bottomInset = bottomInset,
+                        onBack = { onNavigate(null) },
+                        isInteractive = isSubpageOpen
+                    ) {
                         when (destination) {
                             SettingsPage.APPEARANCE -> AppearanceSettingsPage(
                                 settings = settings,

@@ -25,6 +25,10 @@ import com.naihe.repkggui.service.ExtractionJobItem
 import com.naihe.repkggui.ui.MainViewModel
 import com.naihe.repkggui.ui.components.computePredictiveBackTransform
 import com.naihe.repkggui.ui.components.easePredictiveBackProgress
+import com.naihe.repkggui.ui.library.WallpaperDetailSession
+import com.naihe.repkggui.ui.library.markDetailSessionClosing
+import com.naihe.repkggui.ui.library.openOrReopenDetailSession
+import com.naihe.repkggui.ui.library.removeDetailSession
 import com.naihe.repkggui.ui.theme.Hct
 import com.naihe.repkggui.ui.theme.ThemeColorPresets
 import com.naihe.repkggui.ui.theme.adaptDynamicColorScheme
@@ -1868,6 +1872,58 @@ class CoreLogicTest {
             assertTrue("Expected monotonic predictive back progress at step $step", cur >= prev)
             prev = cur
         }
+    }
+
+    @Test
+    fun detailSessionStackSupportsConcurrentSwitchMidFlightCatchAndBoundedClosing() {
+        var nextId = 1L
+        var sessions = emptyList<WallpaperDetailSession<String>>()
+
+        // Open A
+        sessions = openOrReopenDetailSession(sessions, "A", "A-1", { nextId++ }, { it.substringBefore("-") })
+        assertEquals(listOf(WallpaperDetailSession(1L, "A-1", true)), sessions)
+
+        // Start closing A, then immediately open B concurrently
+        sessions = markDetailSessionClosing(sessions, 1L)
+        assertFalse(sessions.single().isOpen)
+        sessions = openOrReopenDetailSession(sessions, "B", "B-1", { nextId++ }, { it.substringBefore("-") })
+        assertEquals(
+            listOf(
+                WallpaperDetailSession(1L, "A-1", false),
+                WallpaperDetailSession(2L, "B-1", true)
+            ),
+            sessions
+        )
+
+        // Catch A mid-flight while B is open: A keeps session id 1, moves to top as open, B flips to closing
+        sessions = openOrReopenDetailSession(sessions, "A", "A-2", { nextId++ }, { it.substringBefore("-") })
+        assertEquals(
+            listOf(
+                WallpaperDetailSession(2L, "B-1", false),
+                WallpaperDetailSession(1L, "A-2", true)
+            ),
+            sessions
+        )
+
+        // Removing finished closing session B leaves caught session A intact
+        sessions = removeDetailSession(sessions, 2L)
+        assertEquals(listOf(WallpaperDetailSession(1L, "A-2", true)), sessions)
+
+        // Rapidly opening many items caps concurrent closing sessions
+        for (idx in 1..6) {
+            val key = "W$idx"
+            sessions = openOrReopenDetailSession(
+                sessions = sessions,
+                itemId = key,
+                origin = "$key-0",
+                nextId = { nextId++ },
+                idOf = { it.substringBefore("-") },
+                maxClosingSessions = 3
+            )
+        }
+        assertEquals(4, sessions.size) // 3 closing + 1 open
+        assertTrue(sessions.last().isOpen)
+        assertTrue(sessions.dropLast(1).none { it.isOpen })
     }
 
 }

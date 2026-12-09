@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -33,7 +34,13 @@ enum class SettingsPage(val title: Int) {
 }
 
 @Composable
-internal fun SettingsSubpage(page: SettingsPage, bottomInset: Dp, onBack: () -> Unit, content: @Composable () -> Unit) {
+internal fun SettingsSubpage(
+    page: SettingsPage,
+    bottomInset: Dp,
+    onBack: () -> Unit,
+    isInteractive: Boolean = true,
+    content: @Composable () -> Unit
+) {
     val latestBg by rememberUpdatedState(MaterialTheme.colorScheme.background)
     val backdrop = rememberLayerBackdrop {
         drawRect(latestBg)
@@ -43,7 +50,13 @@ internal fun SettingsSubpage(page: SettingsPage, bottomInset: Dp, onBack: () -> 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            IosNavigationBar(stringResource(page.title), 1f, backdrop, onBack = onBack, scrollState = scrollState)
+            IosNavigationBar(
+                title = stringResource(page.title),
+                collapse = 1f,
+                backdrop = backdrop,
+                onBack = onBack,
+                scrollState = if (isInteractive) scrollState else null
+            )
         }
     ) { insets ->
         Column(
@@ -51,7 +64,15 @@ internal fun SettingsSubpage(page: SettingsPage, bottomInset: Dp, onBack: () -> 
                 .fillMaxSize()
                 .layerBackdrop(backdrop)
                 .background(latestBg)
-                .verticalScroll(scrollState)
+                .then(
+                    if (isInteractive) {
+                        Modifier.verticalScroll(scrollState)
+                    } else {
+                        Modifier.graphicsLayer {
+                            translationY = -scrollState.value.toFloat()
+                        }
+                    }
+                )
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
