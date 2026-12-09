@@ -5,7 +5,7 @@
 All notable changes to **RePKG-GUI** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.4.0] - 2026-12-09
+## [1.4.1] - 2026-12-09
 
 ### Added · Cross-Platform Preview Engine & Android Managed Import Workflow
 - **Manual Extraction Queue Thumbnails & Smart PKG/TEX Previews (Windows + Android)**:
@@ -19,7 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Rebuilt theming on a pure-Kotlin Material 3 HCT color engine with **Dynamic Color (Material You)**, 8 curated presets (including Cobalt Blue and Violet), an inline 2D saturation/value live color picker with HEX input, a dedicated Appearance settings subpage, and three-tone visual hierarchy.
   - Added in-app **Predictive Back** gesture transitions and upgraded interruptible spring animations across the app, including concurrent multi-card wallpaper detail transitions.
 
-### Changed & Fixed · Docs & Release Notes
+### Changed & Fixed · In-App Updater, Docs & Release Notes
+- **Cross-Platform In-App Updater & Markdown Release Notes**: Fixed case-sensitive repository owner matching in release asset URL validation on both Windows and Android so in-app downloads work directly with GitHub's `/NaiHeeeee/` paths; stripped leftover presentation HTML tags and download prompt lines from release notes, and added zero-dependency native Markdown rendering to both update dialogs.
 - **README & Release Notes Polish**: Fixed corner transparency index artifacts on the dual-theme Hero GIFs; added a total downloads badge and centered header layout to both READMEs; left-aligned the Release Downloads badge container in generated GitHub Release notes.
 
 ---
