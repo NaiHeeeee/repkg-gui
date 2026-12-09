@@ -55,12 +55,19 @@ pub(super) fn is_release_asset_url(raw: &str, tag: &str, name: &str) -> bool {
     {
         return false;
     }
+    let suffix = format!("/releases/download/{tag}/{name}");
+    // URL parsing normalizes dot segments, so validate the original path too.
+    let raw_path = raw.split_once("://")
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .map(|(_, path)| path);
     Url::parse(raw).is_ok_and(|url| {
         allowed_url(&url)
             && url.host_str() == Some("github.com")
             && url.query().is_none()
             && url.fragment().is_none()
-            && url.path() == format!("/naiheeeee/repkg-gui/releases/download/{tag}/{name}")
+            && url.path().strip_prefix('/') == raw_path
+            && url.path().strip_suffix(&suffix)
+                .is_some_and(|repo| repo.eq_ignore_ascii_case("/naiheeeee/repkg-gui"))
     })
 }
 
@@ -109,44 +116,81 @@ pub(super) async fn fetch_checksum_manifest(
     Ok(String::from_utf8(bytes).unwrap_or_default())
 }
 
-fn strip_blocks(mut source: String, opening: &str, closing: &str) -> String {
-    loop {
-        let lower = source.to_ascii_lowercase();
-        let Some(start) = lower.find(opening) else {
-            break;
-        };
-        let end = lower[start..]
-            .find(closing)
-            .map_or(source.len(), |index| start + index + closing.len());
-        source.replace_range(start..end, "");
+fn strip_blocks(source: &str, opening: &str, closing: &str) -> String {
+    let lower = source.to_ascii_lowercase();
+    let mut output = String::with_capacity(source.len());
+    let mut rest = 0;
+    for (start, _) in lower.match_indices(opening) {
+        if start < rest {
+            continue;
+        }
+        let after_opening = start + opening.len();
+        if !lower.as_bytes().get(after_opening)
+            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'>')
+        {
+            continue;
+        }
+        output.push_str(&source[rest..start]);
+        rest = lower[after_opening..].find(closing)
+            .map_or(source.len(), |end| after_opening + end + closing.len());
     }
-    source
+    output.push_str(&source[rest..]);
+    output
+}
+
+fn strip_presentation_tags(source: &str) -> String {
+    let mut result = String::with_capacity(source.len());
+    for segment in source.split_inclusive('>') {
+        let Some((text, raw_tag)) = segment.strip_suffix('>').and_then(|part| part.rsplit_once('<')) else {
+            result.push_str(segment);
+            continue;
+        };
+        let tag = raw_tag.strip_prefix('/').unwrap_or(raw_tag);
+        let name = tag.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .next().unwrap_or_default();
+        match name.to_ascii_lowercase().as_str() {
+            "br" if !raw_tag.starts_with('/') && matches!(tag[name.len()..].trim(), "" | "/") => {
+                result.push_str(text);
+                result.push('\n');
+            }
+            "div" | "details" | "summary" | "p" | "span" | "a" | "img" | "hr" | "picture" | "source" => {
+                result.push_str(text);
+            }
+            _ => result.push_str(segment),
+        }
+    }
+    result
 }
 
 pub(super) fn clean_release_notes(body: &str) -> String {
-    let body = strip_blocks(body.to_owned(), "<div align=\"center\"", "</div>");
-    let body = strip_blocks(body, "<table", "</table>");
-    let body = strip_blocks(body, "<details", ">");
-    let body = strip_blocks(body, "<summary", ">");
-    let body = strip_blocks(body, "</details", ">");
-    let body = strip_blocks(body, "</summary", ">");
-    let mut lines = body
-        .lines()
-        .filter(|line| {
-            let lower = line.to_ascii_lowercase();
-            !lower.contains("full changelog")
-                && !(lower.contains("shields.io") && lower.contains("download"))
-        })
-        .map(str::trim_end)
-        .collect::<Vec<_>>();
-    while lines
-        .last()
-        .is_some_and(|line| line.trim().is_empty() || line.trim() == "---")
-    {
+    let body = strip_blocks(body, "<div align=\"center\"", "</div>");
+    let body = strip_blocks(&body, "<table", "</table>");
+    let content = body.replace("\r\n", "\n").replace('\r', "\n");
+    let content = content.lines().filter(|line| {
+        let lower = line.to_ascii_lowercase();
+        !(lower.contains("full changelog")
+            || (lower.contains("shields.io") && lower.contains("download"))
+            || lower.contains("按系统选择下载")
+            || lower.contains("download based on your os"))
+    }).collect::<Vec<_>>().join("\n");
+    let content = strip_presentation_tags(&content)
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&");
+    let mut lines = Vec::new();
+    for line in content.lines().map(str::trim_end) {
+        if !line.is_empty() || lines.last() != Some(&"") {
+            lines.push(line);
+        }
+    }
+    while lines.last().is_some_and(|line| line.is_empty() || line.trim() == "---") {
         lines.pop();
     }
-    let cleaned = lines.join("\n");
-    cleaned.trim().chars().take(8_000).collect()
+    lines.join("\n").trim().chars().take(8_000).collect()
 }
 
 #[cfg(test)]
@@ -169,16 +213,23 @@ mod tests {
         ] {
             assert!(!allowed_url(&Url::parse(url).unwrap()), "{url}");
         }
-        assert!(is_release_asset_url(
-            "https://github.com/naiheeeee/repkg-gui/releases/download/v1.3.0/test.zip",
-            "v1.3.0",
-            "test.zip"
-        ));
-        assert!(!is_release_asset_url(
-            "https://github.com/other/repkg-gui/releases/download/v1.3.0/test.zip",
-            "v1.3.0",
-            "test.zip"
-        ));
+        let prefix = "https://github.com/NaiHeeeee/repkg-gui/releases/download/v1.4.0";
+        for name in ["repkg-gui_1.4.0_x64-installer.exe", "SHA256SUMS.txt"] {
+            assert!(is_release_asset_url(&format!("{prefix}/{name}"), "v1.4.0", name));
+        }
+        for invalid in [
+            "https://github.com/other/repkg-gui/releases/download/v1.4.0/test.zip",
+            "https://github.com/other/../NaiHeeeee/repkg-gui/releases/download/v1.4.0/test.zip",
+            "https://github.com/other/%2e%2e/NaiHeeeee/repkg-gui/releases/download/v1.4.0/test.zip",
+            "https://github.com/NaiHeeeee/repkg-gui/releases/download/V1.4.0/test.zip",
+            "https://github.com/NaiHeeeee/repkg-gui/releases/download/v1.4.0/Test.zip",
+            "https://github.com/NaiHeeeee/repkg-gui/Releases/download/v1.4.0/test.zip",
+            "https://github.com/NaiHeeeee/repkg-gui/releases/download/v1.4.0/test.zip?foo=bar",
+            "https://github.com/NaiHeeeee/repkg-gui/releases/download/v1.4.0/test.zip#foo",
+        ] {
+            assert!(!is_release_asset_url(invalid, "v1.4.0", "test.zip"), "{invalid}");
+        }
+        assert!(!is_release_asset_url(&format!("{prefix}/test.zip"), "v1.4.0", "../test.zip"));
     }
 
     #[test]
@@ -208,6 +259,15 @@ mod tests {
         assert_eq!(
             clean_release_notes(&"界".repeat(8_001)).chars().count(),
             8_000
+        );
+    }
+
+    #[test]
+    fn generated_bilingual_release_notes_preserve_markdown_and_decode_entities() {
+        let body = include_str!("../../../tests/fixtures/release-notes.generated.md");
+        assert_eq!(
+            clean_release_notes(body),
+            "### 修复\n- **下载** & 校验\n  - `SHA256SUMS.txt`\n\nEnglish Changelog\n\n### Fixes\n- [Guide](https://example.org/guide)\n\nUse <pkg> \"now\" 'and' later\nNext line"
         );
     }
 }

@@ -442,16 +442,28 @@ function selectBrowserRelease(currentVersion: string): LatestReleaseInfo | null 
 
 export function cleanReleaseNotes(body: string): string {
   const lines = body
-    .replace(/<div align="center"[^>]*>[\s\S]*?(?:<\/div>|$)/gi, '')
+    .replace(/<div align="center"(?=[\s>])[^>]*>[\s\S]*?(?:<\/div>|$)/gi, '')
     .replace(/<table\b[^>]*>[\s\S]*?(?:<\/table>|$)/gi, '')
-    .replace(/<\/?(?:details|summary)\b[^>]*>/gi, '')
-    .split(/\r?\n/)
-    .map(line => line.trimEnd())
-    .filter(line => !/full changelog/i.test(line) && !(/shields\.io/i.test(line) && /download/i.test(line)));
+    .split(/\r\n|\r|\n/)
+    .filter(line => !/full changelog|按系统选择下载|download based on your os/i.test(line)
+      && !(/shields\.io/i.test(line) && /download/i.test(line)))
+    .join('\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?(?:div|details|summary|p|span|a|img|hr|picture|source)\b[^>]*>/gi, '')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&apos;', "'")
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&amp;', '&')
+    .split('\n')
+    .map(line => line.trimEnd());
   for (let last = lines.at(-1)?.trim(); last === '' || last === '---'; last = lines.at(-1)?.trim()) {
     lines.pop();
   }
-  return Array.from(lines.join('\n').trim()).slice(0, 8_000).join('');
+  const cleaned = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return Array.from(cleaned).slice(0, 8_000).join('');
 }
 
 export async function checkForUpdates(silent = false) {

@@ -53,10 +53,9 @@ internal fun UpdateSheet(
             }
             if (release.releaseNotes.isNotBlank()) {
                 Text(stringResource(R.string.update_notes), style = MaterialTheme.typography.titleSmall)
-                Text(
+                ReleaseNotesContent(
                     release.releaseNotes,
-                    modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
-                    style = MaterialTheme.typography.bodyMedium
+                    modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())
                 )
             }
             when (state) {

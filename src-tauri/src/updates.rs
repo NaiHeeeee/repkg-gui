@@ -743,6 +743,32 @@ mod tests {
     }
 
     #[test]
+    fn mixed_case_github_asset_enables_verified_in_app_update() {
+        let name = "repkg-gui_1.4.0_x64-installer.exe";
+        let url = format!("https://github.com/NaiHeeeee/repkg-gui/releases/download/v1.4.0/{name}");
+        let digest = "ab".repeat(32);
+        let releases = [GithubRelease {
+            assets: vec![GithubAsset {
+                name: name.into(),
+                browser_download_url: Some(url.clone()),
+                digest: Some(format!("sha256:{digest}")),
+                ..Default::default()
+            }],
+            ..release("v1.4.0", &[])
+        }];
+        let client = reqwest::Client::new();
+        let target = target("windows", &["x64"]);
+        let release = tauri::async_runtime::block_on(enrich_release(
+            &client, &releases, "1.3.0", &target, DistributionKind::Installer,
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(release.download_url.as_deref(), Some(url.as_str()));
+        assert_eq!(release.sha256.as_deref(), Some(digest.as_str()));
+        assert!(release.in_app_supported);
+    }
+
+    #[test]
     fn supports_future_macos_linux_and_android_targets() {
         let releases = vec![
             release(

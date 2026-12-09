@@ -7,6 +7,10 @@ import com.naihe.repkggui.core.UpdateError
 import com.naihe.repkggui.core.UpdateException
 import kotlinx.coroutines.runBlocking
 import com.naihe.repkggui.core.UpdateProtocol
+import com.naihe.repkggui.ui.settings.NoteBlock
+import com.naihe.repkggui.ui.settings.NoteInline
+import com.naihe.repkggui.ui.settings.NoteStyle
+import com.naihe.repkggui.ui.settings.parseReleaseNotesMarkdown
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -127,10 +131,23 @@ class UpdateProtocolTest {
         assertFalse(UpdateProtocol.isAllowed(URI("https://github.com.evil.test/asset")))
         assertFalse(UpdateProtocol.isAllowed(URI("https://user@github.com/asset")))
         assertFalse(UpdateProtocol.isAllowed(URI("https://github.com:8443/asset")))
-        val prefix = "https://github.com/naiheeeee/repkg-gui/releases/download/android-v1.3.0"
-        assertTrue(UpdateProtocol.isReleaseAssetUrl("$prefix/app.apk", "android-v1.3.0", "app.apk"))
-        assertFalse(UpdateProtocol.isReleaseAssetUrl("$prefix/app.apk?override=true", "android-v1.3.0", "app.apk"))
-        assertFalse(UpdateProtocol.isReleaseAssetUrl("$prefix/app.apk", "android-v1.3.0", "../app.apk"))
+        val prefix = "https://github.com/NaiHeeeee/repkg-gui/releases/download/v1.4.0"
+        for (name in listOf("app.apk", "SHA256SUMS.txt")) {
+            assertTrue(UpdateProtocol.isReleaseAssetUrl("$prefix/$name", "v1.4.0", name))
+        }
+        for (invalid in listOf(
+            "https://github.com/other/repkg-gui/releases/download/v1.4.0/app.apk",
+            "https://github.com/other/../NaiHeeeee/repkg-gui/releases/download/v1.4.0/app.apk",
+            "https://github.com/other/%2e%2e/NaiHeeeee/repkg-gui/releases/download/v1.4.0/app.apk",
+            "https://github.com/NaiHeeeee/repkg-gui/releases/download/V1.4.0/app.apk",
+            "https://github.com/NaiHeeeee/repkg-gui/Releases/download/v1.4.0/app.apk",
+            "$prefix/App.apk",
+            "$prefix/app.apk?override=true",
+            "$prefix/app.apk#fragment"
+        )) {
+            assertFalse(invalid, UpdateProtocol.isReleaseAssetUrl(invalid, "v1.4.0", "app.apk"))
+        }
+        assertFalse(UpdateProtocol.isReleaseAssetUrl("$prefix/app.apk", "v1.4.0", "../app.apk"))
     }
 
     @Test
@@ -138,7 +155,7 @@ class UpdateProtocolTest {
         val hash = "AB".repeat(32)
         val tag = "android-v1.3.0"
         val name = "repkg-gui_android-arm64-v8a.apk"
-        val url = "${UpdateChecker.RELEASES_URL}/download/$tag/$name"
+        val url = "https://github.com/NaiHeeeee/repkg-gui/releases/download/$tag/$name"
         val release = UpdateChecker.GithubReleaseDto(
             tagName = tag,
             assets = listOf(
@@ -167,6 +184,51 @@ class UpdateProtocolTest {
         assertEquals(url, result.downloadUrl)
         assertEquals(hash.lowercase(), result.sha256)
         assertEquals("## Changes\nMore\n- Fix extraction", result.releaseNotes)
+    }
+
+    @Test
+    fun generatedBilingualReleaseNotesPreserveMarkdownAndDecodeEntities() {
+        val fixture = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "tests/fixtures/release-notes.generated.md") }
+            .first { it.isFile }
+        assertEquals(
+            "### 修复\n- **下载** & 校验\n  - `SHA256SUMS.txt`\n\nEnglish Changelog\n\n### Fixes\n- [Guide](https://example.org/guide)\n\nUse <pkg> \"now\" 'and' later\nNext line",
+            UpdateProtocol.cleanReleaseNotes(fixture.readText())
+        )
+    }
+
+    @Test
+    fun releaseMarkdownParsesHeadingsNestedListsAndSafeLinks() {
+        val blocks = parseReleaseNotesMarkdown(
+            """
+                ## Updates
+                ### Details
+                #### More
+                - **Fix** `.tex`
+                  * [Guide](https://example.org/guide_(notes))
+                ---
+                <script>alert(1)</script> [Unsafe](javascript:alert(1)) [HTTP](http://example.org)
+            """.trimIndent()
+        )
+        assertEquals(listOf(2, 3, 4), blocks.take(3).map { (it as NoteBlock.Heading).level })
+        assertEquals(listOf("Updates", "Details", "More"), blocks.take(3).map {
+            (it as NoteBlock.Heading).content.single().text
+        })
+        assertEquals(NoteBlock.ListItem(0, listOf(
+            NoteInline(NoteStyle.BOLD, "Fix"),
+            NoteInline(NoteStyle.TEXT, " "),
+            NoteInline(NoteStyle.CODE, ".tex")
+        )), blocks[3])
+        assertEquals(NoteBlock.ListItem(1, listOf(
+            NoteInline(NoteStyle.LINK, "Guide", "https://example.org/guide_(notes)")
+        )), blocks[4])
+        assertEquals(NoteBlock.Divider, blocks[5])
+        assertEquals(NoteBlock.Paragraph(listOf(
+            NoteInline(NoteStyle.TEXT, "<script>alert(1)</script> "),
+            NoteInline(NoteStyle.TEXT, "Unsafe"),
+            NoteInline(NoteStyle.TEXT, " "),
+            NoteInline(NoteStyle.TEXT, "HTTP")
+        )), blocks[6])
     }
 
     @Test

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { composeReleaseNotes } from '../scripts/build-release-notes.mjs';
 import { createServer } from 'vite';
+import vue from '@vitejs/plugin-vue';
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 
 test('parseReleaseTag and selectLatestRelease enforce platform, arch, and asset rules', async () => {
   const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
@@ -341,6 +346,76 @@ test('release notes preserve changes and remove GitHub release presentation mark
     assert.equal(cleanReleaseNotes(body), '## Changes\n- Fix extraction\n\nMore\n- Add a setting');
     const longNotes = '🌿'.repeat(8_001);
     assert.equal(cleanReleaseNotes(longNotes), '🌿'.repeat(8_000));
+  } finally {
+    await server.close();
+  }
+});
+
+const generatedReleaseOptions = {
+  tag: 'v1.4.0',
+  zhChangelog: '## [1.4.0]\n\n### 修复\n- **下载** &amp; 校验\n  - `SHA256SUMS.txt`',
+  enChangelog: '## [1.4.0]\n\n<div dir="ltr">\n\n### Fixes\n- [Guide](https://example.org/guide)\n\n<p>Use &lt;pkg&gt;&nbsp;&quot;now&quot; &#39;and&apos; later<br />Next line</p>\n\n</div>',
+};
+
+test('generated bilingual release notes preserve markdown and decode entities', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  try {
+    const { cleanReleaseNotes } = await server.ssrLoadModule('/lib/updates.ts');
+    const body = composeReleaseNotes(generatedReleaseOptions);
+    const fixture = readFileSync(new URL('./fixtures/release-notes.generated.md', import.meta.url), 'utf8');
+    assert.equal(fixture.replaceAll('\r\n', '\n'), body);
+    assert.equal(cleanReleaseNotes(body), "### 修复\n- **下载** & 校验\n  - `SHA256SUMS.txt`\n\nEnglish Changelog\n\n### Fixes\n- [Guide](https://example.org/guide)\n\nUse <pkg> \"now\" 'and' later\nNext line");
+  } finally {
+    await server.close();
+  }
+});
+
+test('release markdown parses headings, nested lists, and safe inline links', async () => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  try {
+    const { parseReleaseNotesMarkdown } = await server.ssrLoadModule('/lib/release-notes-markdown.ts');
+    const blocks = parseReleaseNotesMarkdown([
+      '## Updates', '### Details', '#### More',
+      '- **Fix** `.tex`', '  * [Guide](https://example.org/guide_(notes))',
+      '---', '<script>alert(1)</script> [Unsafe](javascript:alert(1)) [HTTP](http://example.org)',
+    ].join('\n'));
+    assert.deepEqual(blocks.slice(0, 3).map(block => [block.kind, block.level, block.content[0].text]), [
+      ['heading', 2, 'Updates'], ['heading', 3, 'Details'], ['heading', 4, 'More'],
+    ]);
+    assert.deepEqual(blocks[3], { kind: 'list', items: [{
+      content: [{ kind: 'bold', text: 'Fix' }, { kind: 'text', text: ' ' }, { kind: 'code', text: '.tex' }],
+      children: [[{ kind: 'link', text: 'Guide', url: 'https://example.org/guide_(notes)' }]],
+    }] });
+    assert.deepEqual(blocks[4], { kind: 'divider' });
+    assert.deepEqual(blocks[5], { kind: 'paragraph', content: [
+      { kind: 'text', text: '<script>alert(1)</script> ' },
+      { kind: 'text', text: 'Unsafe' },
+      { kind: 'text', text: ' ' },
+      { kind: 'text', text: 'HTTP' },
+    ] });
+  } finally {
+    await server.close();
+  }
+});
+
+
+test('release notes render markdown as semantic HTML and escape arbitrary markup', async () => {
+  const server = await createServer({
+    configFile: false, root: 'src', plugins: [vue()], server: { middlewareMode: true, hmr: false },
+  });
+  try {
+    const { default: ReleaseNotes } = await server.ssrLoadModule('/components/ReleaseNotes.vue');
+    const html = await renderToString(createSSRApp(ReleaseNotes, {
+      markdown: '## Changes\n- **Fix** `.tex`\n  - [Guide](https://example.org/guide)\n\n<script>alert(1)</script> [Unsafe](javascript:alert(1))',
+    }));
+    assert.match(html, /<h4\b[^>]*>.*Changes.*<\/h4>/);
+    assert.match(html, /<ul\b[^>]*>.*<li>.*<ul\b[^>]*>.*<li>/);
+    assert.match(html, /<strong>Fix<\/strong>/);
+    assert.match(html, /<code\b[^>]*>\.tex<\/code>/);
+    assert.match(html, /href="https:\/\/example\.org\/guide"/);
+    assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+    assert.match(html, /<span>Unsafe<\/span>/);
+    assert.doesNotMatch(html, /<script\b|href="javascript:/);
   } finally {
     await server.close();
   }

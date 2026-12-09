@@ -20,8 +20,9 @@
             <section v-if="updateRelease.releaseNotes" class="mt-4">
                 <h3 id="update-notes-title" class="mb-1 text-sm font-medium">{{ t('update.notes') }}</h3>
                 <div role="region" aria-labelledby="update-notes-title" tabindex="0"
-                    class="max-h-[32vh] overflow-y-auto whitespace-pre-wrap wrap-anywhere rounded-lg border border-[var(--border-color)] p-3 text-sm">
-                    {{ updateRelease.releaseNotes }}</div>
+                    class="max-h-[32vh] overflow-y-auto rounded-lg border border-[var(--border-color)] p-3 text-sm">
+                    <ReleaseNotes :markdown="updateRelease.releaseNotes" />
+                </div>
             </section>
             <div v-if="updateState.kind === 'downloading'" class="mt-4">
                 <progress class="w-full accent-[var(--accent-color)]" max="100" :value="updateState.percent ?? undefined"
@@ -67,6 +68,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import ReleaseNotes from './ReleaseNotes.vue';
 import { language, t, type TranslationKey } from '../i18n';
 import { flushSettings } from '../lib/settings';
 import { cancelUpdateDownload, checkForUpdates, checking, openRelease, runUpdateAction, updateDialogOpen, updateRelease, updateState, updateStatus, version } from '../lib/updates';

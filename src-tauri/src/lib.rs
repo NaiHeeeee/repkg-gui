@@ -455,6 +455,19 @@ fn open_shell(app: tauri::AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| format!("无法打开链接: {e}"))
 }
 
+#[tauri::command]
+fn open_release_notes_link(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let url = reqwest::Url::parse(&path).map_err(|_| "不支持的链接".to_owned())?;
+    if url.scheme() != "https" || url.host_str().is_none()
+        || !url.username().is_empty() || url.password().is_some()
+    {
+        return Err("不支持的链接".into());
+    }
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|error| format!("无法打开链接: {error}"))
+}
+
 fn is_allowed_shell_url(path: &str) -> bool {
     const STEAM: &str = "steam://url/CommunityFilePage/";
     const COMMUNITY: &str = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
@@ -697,6 +710,7 @@ pub fn run() {
             check_file_exists,
             open_folder,
             open_shell,
+            open_release_notes_link,
             check_latest_release,
             updates::package::download_update_package,
             updates::package::cancel_update_download,

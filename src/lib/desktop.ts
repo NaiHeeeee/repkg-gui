@@ -103,6 +103,7 @@ interface CommandResults {
   render_extract_preview: ArrayBuffer | number[];
   open_folder: void;
   open_shell: void;
+  open_release_notes_link: void;
   extract_pkg: ExtractionResult;
   cancel_extraction: void;
   set_extraction_taskbar_progress: void;

@@ -17,7 +17,12 @@ internal object UpdateProtocol {
     private val sha256 = Regex("[0-9a-fA-F]{64}")
     private val releaseHeader = Regex("""<div align="center"[^>]*>[\s\S]*?(?:</div>|$)""", RegexOption.IGNORE_CASE)
     private val table = Regex("""<table\b[^>]*>[\s\S]*?(?:</table>|$)""", RegexOption.IGNORE_CASE)
-    private val collapsible = Regex("""</?(?:details|summary)\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private val lineBreak = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+    private val presentationTags = Regex(
+        """</?(?:div|details|summary|p|span|a|img|hr|picture|source)\b[^>]*>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val blankLines = Regex("\n{3,}")
 
     fun isAllowed(url: URI): Boolean =
         url.scheme.equals("https", ignoreCase = true) &&
@@ -29,8 +34,12 @@ internal object UpdateProtocol {
             return false
         }
         val url = runCatching { URI(raw) }.getOrNull() ?: return false
+        val suffix = "/releases/download/$tag/$name"
+        val path = url.rawPath ?: return false
+        if (!path.endsWith(suffix)) return false
+        val repo = path.removeSuffix(suffix)
         return isAllowed(url) && url.host.equals("github.com", ignoreCase = true) &&
-            url.rawPath == "/naiheeeee/repkg-gui/releases/download/$tag/$name" &&
+            repo.all { it.code <= 0x7f } && repo.equals("/naiheeeee/repkg-gui", ignoreCase = true) &&
             url.rawQuery == null && url.rawFragment == null
     }
 
@@ -108,16 +117,30 @@ internal object UpdateProtocol {
     }
 
     fun cleanReleaseNotes(body: String): String {
-        val cleaned = body.replace(releaseHeader, "").replace(table, "").replace(collapsible, "")
+        val cleaned = body.replace(releaseHeader, "").replace(table, "")
             .lineSequence()
-            .map(String::trimEnd)
             .filterNot {
                 it.contains("full changelog", ignoreCase = true) ||
-                    (it.contains("shields.io", ignoreCase = true) && it.contains("download", ignoreCase = true))
+                    (it.contains("shields.io", ignoreCase = true) && it.contains("download", ignoreCase = true)) ||
+                    it.contains("按系统选择下载") ||
+                    it.contains("download based on your os", ignoreCase = true)
             }
-            .toList()
-            .dropLastWhile { it.isBlank() || it.trim() == "---" }
             .joinToString("\n")
+            .replace(lineBreak, "\n")
+            .replace(presentationTags, "")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .lineSequence()
+            .map(String::trimEnd)
+            .toList()
+            .dropLastWhile { it.isEmpty() || it.trim() == "---" }
+            .joinToString("\n")
+            .replace(blankLines, "\n\n")
             .trim()
         val count = minOf(8_000, cleaned.codePointCount(0, cleaned.length))
         return cleaned.substring(0, cleaned.offsetByCodePoints(0, count))
