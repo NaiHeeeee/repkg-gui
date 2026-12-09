@@ -108,6 +108,8 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val liveAccentPreviewArgb by viewModel.liveAccentPreviewArgb.collectAsStateWithLifecycle()
+            val isLivePreview = liveAccentPreviewArgb != null
 
             LaunchedEffect(settings.language) {
                 applyAppLocale(settings.language)
@@ -115,8 +117,10 @@ class MainActivity : AppCompatActivity() {
 
             RePkgTheme(
                 themeMode = settings.themeMode,
-                customAccentArgb = settings.customAccentArgb,
-                amoledDark = settings.amoledDark
+                customAccentArgb = liveAccentPreviewArgb ?: settings.customAccentArgb,
+                useDynamicColor = !isLivePreview && settings.useDynamicColor,
+                amoledDark = settings.amoledDark,
+                animateTransitions = !isLivePreview
             ) {
                 val isDark = LocalIsDarkTheme.current
                 LaunchedEffect(isDark) {

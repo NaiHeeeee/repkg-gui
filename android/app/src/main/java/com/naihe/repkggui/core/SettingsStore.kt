@@ -109,7 +109,8 @@ data class AppSettings(
     val autoCheckUpdates: Boolean = true,
     val librarySortMode: LibrarySortMode = LibrarySortMode.MODIFIED,
     val librarySortDirection: SortDirection = SortDirection.ASCENDING,
-    val amoledDark: Boolean = false
+    val amoledDark: Boolean = false,
+    val useDynamicColor: Boolean = false
 ) {
     fun parsedFilterExts(): List<String> =
         filterExts.split(',', ';', ' ')
@@ -147,6 +148,7 @@ class SettingsStore(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val CUSTOM_ACCENT_ARGB = intPreferencesKey("custom_accent_argb")
         val AMOLED_DARK = booleanPreferencesKey("amoled_dark")
+        val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val LANGUAGE = stringPreferencesKey("language")
         val ROOT_MODE_ENABLED = booleanPreferencesKey("root_mode_enabled")
         val ROOT_HINT_DISMISSED = booleanPreferencesKey("root_hint_dismissed")
@@ -183,6 +185,7 @@ class SettingsStore(private val context: Context) {
                 prefs.remove(Keys.CUSTOM_ACCENT_ARGB)
             }
             prefs[Keys.AMOLED_DARK] = updated.amoledDark
+            prefs[Keys.USE_DYNAMIC_COLOR] = updated.useDynamicColor
             prefs[Keys.LANGUAGE] = updated.language.wireValue
             prefs[Keys.ROOT_MODE_ENABLED] = updated.rootModeEnabled
             prefs[Keys.ROOT_HINT_DISMISSED] = updated.rootHintDismissed
@@ -222,6 +225,7 @@ class SettingsStore(private val context: Context) {
             themeMode = ThemeMode.fromWire(prefs[Keys.THEME_MODE]),
             customAccentArgb = prefs[Keys.CUSTOM_ACCENT_ARGB],
             amoledDark = prefs[Keys.AMOLED_DARK] ?: defaults.amoledDark,
+            useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: defaults.useDynamicColor,
             language = AppLanguage.fromWire(prefs[Keys.LANGUAGE]),
             rootModeEnabled = prefs[Keys.ROOT_MODE_ENABLED] ?: defaults.rootModeEnabled,
             rootHintDismissed = prefs[Keys.ROOT_HINT_DISMISSED] ?: defaults.rootHintDismissed,

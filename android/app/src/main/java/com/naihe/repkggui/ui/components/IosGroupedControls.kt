@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -93,6 +94,7 @@ fun SettingsNavRow(
     title: String,
     subtitle: String? = null,
     trailingText: String? = null,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null,
     iconTint: Color = MaterialTheme.colorScheme.primary,
     iconBg: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
@@ -129,6 +131,9 @@ fun SettingsNavRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+        if (trailingContent != null) {
+            trailingContent()
         }
         if (!trailingText.isNullOrBlank()) {
             Text(

@@ -308,6 +308,17 @@ private fun QueueItemRow(
     onRemove: () -> Unit
 ) {
     val ext = item.name.substringAfterLast('.', "PKG").uppercase(Locale.ROOT).take(4)
+    val isTex = ext == "TEX"
+    val badgeBg = if (isTex) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val badgeFg = if (isTex) {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
 
     Row(
         modifier = Modifier
@@ -318,13 +329,13 @@ private fun QueueItemRow(
     ) {
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+            color = badgeBg
         ) {
             Text(
                 text = ext,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
+                color = badgeFg,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
             )
         }

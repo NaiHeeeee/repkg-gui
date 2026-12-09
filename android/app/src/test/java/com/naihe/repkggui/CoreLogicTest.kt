@@ -23,17 +23,23 @@ import com.naihe.repkggui.root.requireAbsolutePath
 import com.naihe.repkggui.service.ExtractionCoordinator
 import com.naihe.repkggui.service.ExtractionJobItem
 import com.naihe.repkggui.ui.MainViewModel
-import com.naihe.repkggui.ui.settings.resolveAccentSelection
+import com.naihe.repkggui.ui.theme.Hct
 import com.naihe.repkggui.ui.theme.ThemeColorPresets
-import com.naihe.repkggui.ui.theme.colorSaturation
+import com.naihe.repkggui.ui.theme.adaptDynamicColorScheme
+import com.naihe.repkggui.ui.theme.buildSeedColorScheme
 import com.naihe.repkggui.ui.theme.contrastRatio
-import com.naihe.repkggui.ui.theme.deriveSeedColorScheme
 import com.naihe.repkggui.ui.theme.findThemeColorPreset
 import com.naihe.repkggui.ui.theme.formatHexRgb
+import com.naihe.repkggui.ui.theme.hsvToColor
 import com.naihe.repkggui.ui.theme.parseHexColorOrNull
+import com.naihe.repkggui.ui.theme.relativeLuminance
 import com.naihe.repkggui.ui.theme.resolveThemeColorScheme
-import com.naihe.repkggui.ui.theme.rgbToHsl
+import com.naihe.repkggui.ui.theme.rgbToHsv
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -359,110 +365,170 @@ class CoreLogicTest {
     }
 
     @Test
-    fun customThemePaletteDerivationAndHexParsingGuaranteeContrast() {
+    fun hctEngineRoundTripBoundaryStabilityAndHsvConversion() {
         assertEquals(0xFF2B6CB0.toInt(), parseHexColorOrNull("#2b6cb0"))
         assertEquals(0xFF2B6CB0.toInt(), parseHexColorOrNull("2B6CB0"))
         assertNull(parseHexColorOrNull("#12345"))
         assertNull(parseHexColorOrNull("#GGGGGG"))
         assertEquals("#2B6CB0", formatHexRgb(0xFF2B6CB0.toInt()))
 
-        val testSeeds = listOf(
-            Color(0xFF2196F3), // Blue
-            Color(0xFF2F7D57), // Green
-            Color(0xFF6D4CC2), // Violet
-            Color(0xFFC2436B), // Rose
-            Color(0xFFB7791F)  // Amber
+        val samples = listOf(
+            0xFF000000.toInt(),
+            0xFFFFFFFF.toInt(),
+            0xFF808080.toInt(),
+            0xFFFF0000.toInt(),
+            0xFFFFFF00.toInt(),
+            0xFF00FF00.toInt(),
+            0xFF0000FF.toInt(),
+            0xFFC96442.toInt(),
+            0xFF6750A4.toInt(),
+            0xFF147490.toInt()
         )
-        for (seed in testSeeds) {
-            val light = deriveSeedColorScheme(seed, isDark = false)
-            assertTrue(colorSaturation(light.primary) >= 0.40f)
-            assertTrue(contrastRatio(light.primary, light.onPrimary) >= 4.5f)
-            assertTrue(contrastRatio(light.primaryContainer, light.onPrimaryContainer) >= 4.5f)
-            assertEquals(Color(0xFFF3F0E7), light.background)
-            assertEquals(Color.White, light.surfaceContainerLow)
-            assertEquals(Color(0xFFE5E6EB), light.surfaceVariant)
-            assertEquals(Color(0xFF1D2129), light.onSurface)
-            assertEquals(Color(0xFF4E5969), light.onSurfaceVariant)
-            assertEquals(Color(0xFFC9CDD4), light.outlineVariant)
+        for (argb in samples) {
+            val hct = Hct.fromInt(argb)
+            assertTrue(hct.hue.isFinite())
+            assertTrue(hct.chroma.isFinite())
+            assertTrue(hct.tone.isFinite())
+            assertEquals(0xFF, (hct.argb ushr 24) and 0xFF)
 
-            val dark = deriveSeedColorScheme(seed, isDark = true)
-            assertTrue(rgbToHsl(dark.primary)[1] >= 0.40f)
-            assertTrue(contrastRatio(dark.primary, dark.onPrimary) >= 4.5f)
-            assertTrue(contrastRatio(dark.primaryContainer, dark.onPrimaryContainer) >= 4.5f)
-            val defaultDark = resolveThemeColorScheme(null, isDark = true)
-            assertEquals(defaultDark.background, dark.background)
-            assertEquals(defaultDark.surfaceContainerLow, dark.surfaceContainerLow)
-            assertEquals(defaultDark.surfaceVariant, dark.surfaceVariant)
-            assertEquals(Color(0xFFF6F6F6), dark.onSurface)
-            assertEquals(Color(0xFFC5C5C5), dark.onSurfaceVariant)
-            assertEquals(Color(0xFF5F5F60), dark.outlineVariant)
+            val reconstructed = Hct.from(hct.hue, hct.chroma, hct.tone)
+            assertTrue(reconstructed.hue.isFinite())
+            assertTrue(reconstructed.chroma.isFinite())
+            assertTrue(reconstructed.tone.isFinite())
+            assertTrue(
+                "Tone drift for ${formatHexRgb(argb)}: orig=${hct.tone}, reconstructed=${reconstructed.tone}",
+                abs(reconstructed.tone - hct.tone) < 1.5f
+            )
+
+            val hsv = rgbToHsv(Color(argb))
+            val back = hsvToColor(hsv[0], hsv[1], hsv[2]).toArgb()
+            assertTrue(abs(((back shr 16) and 0xFF) - ((argb shr 16) and 0xFF)) <= 1)
+            assertTrue(abs(((back shr 8) and 0xFF) - ((argb shr 8) and 0xFF)) <= 1)
+            assertTrue(abs((back and 0xFF) - (argb and 0xFF)) <= 1)
         }
     }
 
     @Test
-    fun themePresetsAndLowSaturationCustomSeedsMeetContrast() {
+    fun unifiedSeedPaletteSurfaceHierarchyAndWcagContrast() {
         assertEquals(
-            listOf("sakura_pink", "bay_blue", "meadow_green", "autumn_yellow", "neutral_black", "minimal_white", "claude"),
+            listOf(
+                "claude",
+                "sakura_pink",
+                "cobalt_blue",
+                "bay_blue",
+                "violet_mist",
+                "meadow_green",
+                "autumn_yellow",
+                "neutral_black"
+            ),
             ThemeColorPresets.map { it.id }
         )
         assertEquals("claude", findThemeColorPreset(null)?.id)
+        assertEquals("cobalt_blue", findThemeColorPreset(0xFF2563EC.toInt())?.id)
+        assertEquals("violet_mist", findThemeColorPreset(0xFF6750A4.toInt())?.id)
         assertNull(findThemeColorPreset(0xFF446A8E.toInt()))
         assertNull(findThemeColorPreset(0xFF2B6CB0.toInt()))
 
         for (preset in ThemeColorPresets) {
-            assertEquals(preset.id, findThemeColorPreset(preset.argb)?.id)
+            assertEquals(preset.id, findThemeColorPreset(preset.persistedArgb)?.id)
+        }
+
+        // Cool custom seeds must tint their own light background rather than inheriting Claude warm beige
+        val claudeLight = resolveThemeColorScheme(null, isDark = false)
+        val claudeDark = resolveThemeColorScheme(null, isDark = true)
+        assertEquals(Color(0xFFF4F1EA), claudeLight.background)
+        assertEquals(Color(0xFF191816), claudeDark.background)
+        assertFalse(
+            "Claude light primaryContainer and secondaryContainer must remain distinct",
+            claudeLight.primaryContainer == claudeLight.secondaryContainer
+        )
+        assertTrue(
+            "Claude light primary on primaryContainer contrast must meet AA",
+            contrastRatio(claudeLight.primary, claudeLight.primaryContainer) >= 4.5f
+        )
+        assertTrue(
+            "Claude dark primary on primaryContainer contrast must meet AA",
+            contrastRatio(claudeDark.primary, claudeDark.primaryContainer) >= 4.5f
+        )
+
+        val blueLight = resolveThemeColorScheme(0xFF2196F3.toInt(), isDark = false)
+        val violetLight = resolveThemeColorScheme(0xFF6D4CC2.toInt(), isDark = false)
+        assertFalse(blueLight.background == claudeLight.background)
+        assertFalse(violetLight.background == claudeLight.background)
+
+        // Neutral preset and muted custom seeds stay achromatic without artificial hue shift
+        val neutralSeeds = listOf(0xFF606060.toInt(), 0xFF6E6A63.toInt(), 0xFF808080.toInt())
+        for (seed in neutralSeeds) {
             for (isDark in listOf(false, true)) {
-                val scheme = resolveThemeColorScheme(preset.argb, isDark = isDark)
-                val expected = preset.tokens(isDark)
-                assertEquals(expected.primary, scheme.primary)
-                assertEquals(expected.onPrimary, scheme.onPrimary)
-                assertEquals(expected.primaryContainer, scheme.primaryContainer)
-                assertEquals(expected.onPrimaryContainer, scheme.onPrimaryContainer)
-                if (!isDark) assertEquals(Color.White, scheme.onPrimary)
-                val pairs = mapOf(
-                    "primary ink" to (scheme.onPrimary to scheme.primary),
-                    "primary container ink" to (scheme.onPrimaryContainer to scheme.primaryContainer),
-                    "secondary container ink" to (scheme.onSecondaryContainer to scheme.secondaryContainer),
-                    "tertiary container ink" to (scheme.onTertiaryContainer to scheme.tertiaryContainer),
-                    "error ink" to (scheme.onError to scheme.error)
+                val scheme = resolveThemeColorScheme(seed, isDark = isDark)
+                assertTrue(
+                    "Neutral seed ${formatHexRgb(seed)} isDark=$isDark chroma was ${Hct.fromInt(scheme.primary.toArgb()).chroma}",
+                    Hct.fromInt(scheme.primary.toArgb()).chroma < 5f
                 )
-                for ((role, colors) in pairs) {
-                    assertTrue(
-                        "${preset.id} isDark=$isDark $role",
-                        contrastRatio(colors.first, colors.second) >= 4.5f
-                    )
-                }
-                for (surface in listOf(scheme.background, scheme.surfaceContainerLow)) {
-                    for (foreground in listOf(scheme.primary, scheme.error, scheme.onSurface, scheme.onSurfaceVariant, scheme.outline)) {
-                        val ratio = contrastRatio(foreground, surface)
-                        assertTrue("${preset.id} isDark=$isDark $foreground on $surface contrast was $ratio", ratio >= 4.5f)
+            }
+        }
+
+        val customSeeds = listOf(
+            0xFF000000,
+            0xFFFFFFFF,
+            0xFF808080,
+            0xFF6E6A63,
+            0xFFFF0000,
+            0xFFFFFF00,
+            0xFF00FF00,
+            0xFF00FFFF,
+            0xFF0000FF,
+            0xFF2196F3,
+            0xFF6D4CC2,
+            0xFFC2436B
+        ).map(Long::toInt)
+
+        val allAccents: List<Int?> = ThemeColorPresets.map { it.persistedArgb } + customSeeds
+        val modes = listOf(
+            Triple("light", false, false),
+            Triple("dark", true, false),
+            Triple("amoled", true, true)
+        )
+
+        for (argb in allAccents) {
+            val name = argb?.let { findThemeColorPreset(it)?.id ?: formatHexRgb(it) } ?: "claude"
+            for ((modeLabel, isDark, amoled) in modes) {
+                val scheme = resolveThemeColorScheme(argb, isDark = isDark, amoledDark = amoled)
+                val tag = "$name [$modeLabel]"
+
+                if (!isDark) {
+                    assertEquals(tag, Color.White, scheme.surfaceContainerLowest)
+                    assertEquals(tag, Color.White, scheme.surfaceContainerLow)
+                    assertTrue("$tag light background should be gently tinted below pure white", relativeLuminance(scheme.background) < 0.98f)
+                } else {
+                    val lBg = relativeLuminance(scheme.background)
+                    val lLow = relativeLuminance(scheme.surfaceContainerLow)
+                    val lHigh = relativeLuminance(scheme.surfaceContainerHigh)
+                    val lHighest = relativeLuminance(scheme.surfaceContainerHighest)
+                    assertTrue("$tag dark ladder broken: bg=$lBg low=$lLow high=$lHigh highest=$lHighest", lBg < lLow && lLow < lHigh && lHigh < lHighest)
+                    if (amoled) {
+                        assertEquals(tag, Color.Black, scheme.background)
+                        assertEquals(tag, Color.Black, scheme.surface)
+                        assertEquals(tag, Color.Black, scheme.surfaceTint)
+                        assertEquals(tag, Color.Black, scheme.surfaceContainerLowest)
                     }
                 }
-            }
-        }
 
-        val mutedCustomSeeds = listOf(Color(0xFF6E6A63), Color(0xFF808080))
-        for (seed in mutedCustomSeeds) {
-            for (isDark in listOf(false, true)) {
-                val scheme = deriveSeedColorScheme(seed, isDark = isDark)
-                assertTrue(rgbToHsl(scheme.primary)[1] <= 0.15f)
-                assertTrue(contrastRatio(scheme.primary, scheme.onPrimary) >= 4.5f)
-                assertTrue(contrastRatio(scheme.primary, scheme.surfaceContainerLow) >= 4.5f)
-                assertTrue(contrastRatio(scheme.primaryContainer, scheme.onPrimaryContainer) >= 4.5f)
+                assertWcagAa(tag, scheme)
             }
         }
     }
 
     @Test
-    fun amoledDarkDefaultsToOff() {
-        assertFalse(AppSettings().amoledDark)
-    }
+    fun appearanceSettingsDefaultsAndAmoledPreservation() {
+        val defaults = AppSettings()
+        assertFalse(defaults.useDynamicColor)
+        assertFalse(defaults.amoledDark)
+        assertNull(defaults.customAccentArgb)
 
-    @Test
-    fun amoledDarkPreservesPresetAccents() {
         for (preset in ThemeColorPresets) {
-            val standard = resolveThemeColorScheme(preset.argb, isDark = true)
-            val amoled = resolveThemeColorScheme(preset.argb, isDark = true, amoledDark = true)
+            val standard = resolveThemeColorScheme(preset.persistedArgb, isDark = true)
+            val amoled = resolveThemeColorScheme(preset.persistedArgb, isDark = true, amoledDark = true)
             assertEquals(preset.id, standard.primary, amoled.primary)
             assertEquals(preset.id, standard.onPrimary, amoled.onPrimary)
             assertEquals(preset.id, standard.primaryContainer, amoled.primaryContainer)
@@ -470,51 +536,104 @@ class CoreLogicTest {
             assertEquals(preset.id, standard.secondaryContainer, amoled.secondaryContainer)
             assertEquals(preset.id, standard.tertiaryContainer, amoled.tertiaryContainer)
         }
-    }
 
-    @Test
-    fun amoledDarkSurfacesAndContrastHoldForPresetsAndCustomSeeds() {
-        val card = Color(0xFF111113)
-        for (argb in amoledTestAccents()) {
-            val label = argb?.let(::formatHexRgb) ?: "Claude"
-            val scheme = resolveThemeColorScheme(argb, isDark = true, amoledDark = true)
-            assertEquals(label, Color.Black, scheme.background)
-            assertEquals(label, Color.Black, scheme.surface)
-            assertEquals(label, Color.Black, scheme.surfaceTint)
-            assertEquals(label, Color.Black, scheme.surfaceContainerLowest)
-            assertEquals(label, card, scheme.surfaceContainerLow)
-            assertEquals(label, card, scheme.surfaceContainer)
-            assertEquals(label, Color(0xFF1A1A1D), scheme.surfaceContainerHigh)
-            assertEquals(label, Color(0xFF222226), scheme.surfaceContainerHighest)
-            assertEquals(label, Color(0xFF1A1A1D), scheme.surfaceVariant)
-            assertEquals(label, Color(0xFF2E2E32), scheme.outlineVariant)
-
-            val pairs = mapOf(
-                "primary ink" to contrastRatio(scheme.primary, scheme.onPrimary),
-                "primary on card" to contrastRatio(scheme.primary, card),
-                "surface text on black" to contrastRatio(scheme.onSurface, Color.Black),
-                "surface text on card" to contrastRatio(scheme.onSurface, card),
-                "variant text on black" to contrastRatio(scheme.onSurfaceVariant, Color.Black),
-                "variant text on card" to contrastRatio(scheme.onSurfaceVariant, card)
-            )
-            for ((role, ratio) in pairs) {
-                assertTrue("$label $role contrast was $ratio", ratio >= 4.5f)
-            }
-        }
-    }
-
-    @Test
-    fun amoledDarkHasNoEffectOnLightSchemes() {
-        for (argb in amoledTestAccents()) {
+        for (argb in ThemeColorPresets.map { it.persistedArgb } + listOf(0xFF2196F3.toInt(), 0xFF808080.toInt())) {
             val standard = resolveThemeColorScheme(argb, isDark = false)
             val amoled = resolveThemeColorScheme(argb, isDark = false, amoledDark = true)
             assertEquals(standard.toString(), amoled.toString())
         }
     }
 
-    private fun amoledTestAccents(): List<Int?> = ThemeColorPresets.map { it.argb } +
-        listOf(0xFF000000, 0xFFFFFFFF, 0xFF808080, 0xFF0000FF, 0xFFFF0000, 0xFF2F7D57)
-            .map(Long::toInt)
+    @Test
+    fun dynamicColorAdaptationMaintainsCardHierarchyAmoledAndContrast() {
+        val mockSystemLight = lightColorScheme(
+            primary = Color(0xFF66AAEE), // intentionally low-contrast light blue to test WCAG AA enforcement
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFD6E6FF),
+            onPrimaryContainer = Color(0xFF102A43),
+            secondary = Color(0xFF535F70),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFD7E3F8),
+            onSecondaryContainer = Color(0xFF101C2B),
+            tertiary = Color(0xFF6B5778),
+            onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFF3DAFF),
+            onTertiaryContainer = Color(0xFF251431),
+            background = Color(0xFFFAFAFF),
+            surface = Color(0xFFFAFAFF),
+            surfaceContainer = Color(0xFFEEF1F8),
+            surfaceContainerLow = Color(0xFFF4F6FC),
+            onSurface = Color(0xFF1A1C1E),
+            onSurfaceVariant = Color(0xFF60656E)
+        )
+        val adaptedLight = adaptDynamicColorScheme(mockSystemLight, isDark = false, amoledDark = false)
+        assertEquals(Color.White, adaptedLight.surfaceContainerLowest)
+        assertEquals(Color.White, adaptedLight.surfaceContainerLow)
+        assertEquals(mockSystemLight.surfaceContainer, adaptedLight.background)
+        assertTrue(relativeLuminance(adaptedLight.background) < 0.98f)
+        assertWcagAa("dynamic-light", adaptedLight)
+
+        val mockSystemDark = darkColorScheme(
+            primary = Color(0xFF9ECAFF),
+            onPrimary = Color(0xFF003258),
+            primaryContainer = Color(0xFF00497D),
+            onPrimaryContainer = Color(0xFFD1E4FF),
+            secondary = Color(0xFFBBC7DB),
+            onSecondary = Color(0xFF253140),
+            secondaryContainer = Color(0xFF3B4858),
+            onSecondaryContainer = Color(0xFFD7E3F7),
+            tertiary = Color(0xFFD6BEE4),
+            onTertiary = Color(0xFF3B2948),
+            tertiaryContainer = Color(0xFF523F5F),
+            onTertiaryContainer = Color(0xFFF2DAFF),
+            background = Color(0xFF111318),
+            surface = Color(0xFF111318),
+            surfaceContainerLow = Color(0xFF191C22),
+            surfaceContainer = Color(0xFF1D2026),
+            surfaceContainerHigh = Color(0xFF282A30),
+            surfaceContainerHighest = Color(0xFF33353B),
+            onSurface = Color(0xFFE2E2E9),
+            onSurfaceVariant = Color(0xFFC4C6D0)
+        )
+        val adaptedDark = adaptDynamicColorScheme(mockSystemDark, isDark = true, amoledDark = false)
+        assertEquals(mockSystemDark.background, adaptedDark.background)
+        assertWcagAa("dynamic-dark", adaptedDark)
+
+        val adaptedAmoled = adaptDynamicColorScheme(mockSystemDark, isDark = true, amoledDark = true)
+        assertEquals(Color.Black, adaptedAmoled.background)
+        assertEquals(Color.Black, adaptedAmoled.surfaceContainerLowest)
+        assertTrue(relativeLuminance(adaptedAmoled.background) < relativeLuminance(adaptedAmoled.surfaceContainerLow))
+        assertTrue(relativeLuminance(adaptedAmoled.surfaceContainerLow) < relativeLuminance(adaptedAmoled.surfaceContainerHigh))
+        assertEquals(adaptedDark.primary, adaptedAmoled.primary)
+        assertWcagAa("dynamic-amoled", adaptedAmoled)
+    }
+
+    private fun assertWcagAa(tag: String, scheme: androidx.compose.material3.ColorScheme) {
+        val pairs = mapOf(
+            "primary/onPrimary" to (scheme.primary to scheme.onPrimary),
+            "primary/background" to (scheme.primary to scheme.background),
+            "primary/surfaceContainerLow" to (scheme.primary to scheme.surfaceContainerLow),
+            "primaryContainer/onPrimaryContainer" to (scheme.primaryContainer to scheme.onPrimaryContainer),
+            "secondaryContainer/onSecondaryContainer" to (scheme.secondaryContainer to scheme.onSecondaryContainer),
+            "secondary/background" to (scheme.secondary to scheme.background),
+            "secondary/surfaceContainerLow" to (scheme.secondary to scheme.surfaceContainerLow),
+            "tertiaryContainer/onTertiaryContainer" to (scheme.tertiaryContainer to scheme.onTertiaryContainer),
+            "tertiary/background" to (scheme.tertiary to scheme.background),
+            "tertiary/surfaceContainerLow" to (scheme.tertiary to scheme.surfaceContainerLow),
+            "tertiary/tertiaryContainer" to (scheme.tertiary to scheme.tertiaryContainer),
+            "error/onError" to (scheme.error to scheme.onError),
+            "error/background" to (scheme.error to scheme.background),
+            "error/surfaceContainerLow" to (scheme.error to scheme.surfaceContainerLow),
+            "onSurface/background" to (scheme.onSurface to scheme.background),
+            "onSurface/surfaceContainerLow" to (scheme.onSurface to scheme.surfaceContainerLow),
+            "onSurfaceVariant/background" to (scheme.onSurfaceVariant to scheme.background),
+            "onSurfaceVariant/surfaceContainerLow" to (scheme.onSurfaceVariant to scheme.surfaceContainerLow)
+        )
+        for ((role, colors) in pairs) {
+            val ratio = contrastRatio(colors.first, colors.second)
+            assertTrue("$tag $role contrast was $ratio (< 4.5)", ratio >= 4.5f)
+        }
+    }
 
     @Test
     fun directExternalFileValidationAllowsDownloadsAndBlocksRestrictedSubtrees() {
@@ -1628,24 +1747,10 @@ class CoreLogicTest {
     }
 
     @Test
-    fun uneditedDefaultAccentKeepsClaudePreviewAndNullSetting() {
-        val selected = resolveAccentSelection(null, hasEdited = false, seed = resolveThemeColorScheme(null, isDark = false).primary)
-        assertNull(selected)
-        assertNull(AppSettings().copy(customAccentArgb = selected).customAccentArgb)
-        for (isDark in listOf(false, true)) {
-            val expected = resolveThemeColorScheme(null, isDark)
-            val preview = resolveThemeColorScheme(selected, isDark)
-            assertEquals(expected.primary, preview.primary)
-            assertEquals(expected.primaryContainer, preview.primaryContainer)
-            assertEquals(expected.onPrimaryContainer, preview.onPrimaryContainer)
-        }
-    }
-
-    @Test
     fun lightSecondaryTextMeetsAaOnCardsAndPage() {
         val scheme = resolveThemeColorScheme(null, isDark = false)
         assertEquals(Color.White, scheme.surfaceContainerLowest)
-        assertEquals(Color(0xFFF3F0E7), scheme.background)
+        assertTrue(relativeLuminance(scheme.background) < 0.98f)
         for (background in listOf(scheme.surfaceContainerLowest, scheme.background)) {
             val ratio = contrastRatio(scheme.onSurfaceVariant, background)
             assertTrue("Secondary text contrast was $ratio", ratio >= 4.5f)
@@ -1653,20 +1758,16 @@ class CoreLogicTest {
     }
 
     @Test
-    fun customAccentPreviewMatchesAppliedPresetInLightAndDarkMode() {
+    fun seedSchemeIsDeterministicAcrossRepeatedResolutions() {
         val accentArgb = requireNotNull(parseHexColorOrNull("#0F6681"))
         val preset = requireNotNull(findThemeColorPreset(accentArgb))
         for (isDark in listOf(false, true)) {
-            val applied = resolveThemeColorScheme(accentArgb, isDark)
-            val selected = resolveAccentSelection(null, hasEdited = true, seed = Color(accentArgb))
-            assertEquals(accentArgb, selected)
-            val preview = resolveThemeColorScheme(selected, isDark)
-            val tokens = preset.tokens(isDark)
-            assertEquals(tokens.primary, applied.primary)
-            assertEquals(applied.primary, preview.primary)
-            assertEquals(applied.onPrimary, preview.onPrimary)
-            assertEquals(applied.primaryContainer, preview.primaryContainer)
-            assertEquals(applied.onPrimaryContainer, preview.onPrimaryContainer)
+            val byArgb = resolveThemeColorScheme(accentArgb, isDark)
+            val byPreset = resolveThemeColorScheme(preset, isDark)
+            val byEngine = buildSeedColorScheme(preset.seedArgb, isDark, style = preset.style)
+            assertEquals(byPreset.primary, byArgb.primary)
+            assertEquals(byPreset.primaryContainer, byArgb.primaryContainer)
+            assertEquals(byEngine.primary, byArgb.primary)
         }
     }
 

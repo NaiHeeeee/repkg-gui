@@ -77,6 +77,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = AppSettings()
     )
 
+    private val _liveAccentPreviewArgb = MutableStateFlow<Int?>(null)
+    val liveAccentPreviewArgb: StateFlow<Int?> = _liveAccentPreviewArgb.asStateFlow()
+
     val extractionState: StateFlow<ExtractionState> = ExtractionCoordinator.state
     val extractedRecords: StateFlow<Map<String, ExtractedWallpaperRecord>> = extractedStore.records
     val rootStatus: StateFlow<RootStatus> = RootRepkgClient.status
@@ -648,6 +651,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ExtractionCoordinator.dismissResult()
     }
 
+    fun setLiveAccentPreview(argb: Int?) {
+        _liveAccentPreviewArgb.value = argb
+    }
+
+    fun commitCustomAccent(argb: Int?) {
+        _liveAccentPreviewArgb.value = null
+        updateSettings { it.copy(useDynamicColor = false, customAccentArgb = argb) }
+    }
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
             val prev = settings.value
@@ -664,6 +676,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetSettings() {
         viewModelScope.launch {
+            _liveAccentPreviewArgb.value = null
             RootRepkgClient.disconnect(appContext)
             _rootAuthFailed.value = false
             val defaults = managedStorageMutex.withLock {

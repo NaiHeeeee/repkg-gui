@@ -424,10 +424,10 @@ fun WallpaperDetailOverlay(
                                 item.tags.take(12).forEach { tag ->
                                     Text(
                                         tag,
-                                        Modifier.background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                                        Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)
                                             .padding(horizontal = 10.dp, vertical = 5.dp),
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
                             }
@@ -443,7 +443,7 @@ fun WallpaperDetailOverlay(
                                     else R.string.detail_extracted_no
                                 ),
                                 valueColor = if (extractedDir != null) {
-                                    MaterialTheme.colorScheme.primary
+                                    MaterialTheme.colorScheme.tertiary
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 }
@@ -621,8 +621,8 @@ fun WallpaperDetailOverlay(
                             icon = Icons.Rounded.FolderOpen,
                             contentDescription = stringResource(R.string.detail_open_extracted_folder),
                             backdrop = detailBackdrop,
-                            tintColor = MaterialTheme.colorScheme.primaryContainer,
-                            iconTint = MaterialTheme.colorScheme.primary,
+                            tintColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            iconTint = MaterialTheme.colorScheme.tertiary,
                             enabled = isInteractive,
                             onClick = { onOpenExtractedFolder(extractedDir) }
                         )

@@ -154,12 +154,12 @@ internal fun AboutContent(onOpenUrl: (String) -> Unit) {
         Spacer(Modifier.height(6.dp))
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            color = MaterialTheme.colorScheme.tertiaryContainer
         ) {
             Text(
                 text = "${stringResource(R.string.settings_about_version_label)} v${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
@@ -212,12 +212,12 @@ internal fun AboutContent(onOpenUrl: (String) -> Unit) {
                             )
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
                                     text = lib.license,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }

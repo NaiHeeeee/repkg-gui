@@ -12,6 +12,8 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.MainThread
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.naihe.repkggui.MainActivity
@@ -115,7 +117,13 @@ internal class ExtractionNotifications(private val context: Context) {
         themeMode = settings.themeMode,
         customAccentArgb = settings.customAccentArgb,
         systemDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
+            Configuration.UI_MODE_NIGHT_YES,
+        useDynamicColor = settings.useDynamicColor,
+        dynamicSchemeProvider = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            { isDark -> if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context) }
+        } else {
+            null
+        }
     )
 
     private fun runningSnapshot(state: ExtractionState, settings: AppSettings): RunningSnapshot {

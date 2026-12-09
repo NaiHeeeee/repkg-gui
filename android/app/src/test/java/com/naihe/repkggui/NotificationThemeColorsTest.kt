@@ -1,33 +1,88 @@
 package com.naihe.repkggui
 
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import com.naihe.repkggui.core.ThemeMode
+import com.naihe.repkggui.ui.theme.ThemeColorPresets
+import com.naihe.repkggui.ui.theme.adaptDynamicColorScheme
 import com.naihe.repkggui.ui.theme.resolveNotificationColors
+import com.naihe.repkggui.ui.theme.resolveThemeColorScheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class NotificationThemeColorsTest {
     @Test
-    fun defaultAndPresetAccentsMatchInEveryThemeMode() {
-        val cases = listOf(
-            Triple(null, 0xFFB44E2D, 0xFFE38462),
-            Triple(0xFF8E4A55, 0xFF8E4A55, 0xFFF2B0BA),
-            Triple(0xFF0F6681, 0xFF0F6681, 0xFF7FD0EC),
-            Triple(0xFF4A662B, 0xFF4A662B, 0xFFAED485),
-            Triple(0xFF725C09, 0xFF725C09, 0xFFE5C76B),
-            Triple(0xFF606060, 0xFF525255, 0xFFD4D4D6),
-            Triple(0xFF2563EC, 0xFF2563EC, 0xFF7EA9FF)
-        )
-        for ((seed, light, dark) in cases) {
-            assertThemeColors(seed?.toInt(), light.toInt(), dark.toInt())
+    fun defaultAndAllPresetAccentsMatchResolvedThemeSchemesInEveryMode() {
+        for (preset in ThemeColorPresets) {
+            assertThemeColors(preset.persistedArgb)
         }
     }
 
     @Test
     fun customAccentUsesDerivedLightAndDarkColors() {
-        assertThemeColors(0xFF808080.toInt(), 0xFF696969.toInt(), 0xFFB8B8B8.toInt())
+        assertThemeColors(0xFF808080.toInt())
+        assertThemeColors(0xFF2196F3.toInt())
+        assertThemeColors(0xFF6D4CC2.toInt())
     }
 
-    private fun assertThemeColors(seed: Int?, light: Int, dark: Int) {
+    @Test
+    fun dynamicColorOverridesPresetWhenEnabledAndFallsBackWhenDisabled() {
+        val mockLight = lightColorScheme(
+            primary = Color(0xFF006494),
+            onPrimary = Color.White,
+            error = Color(0xFFBA1A1A),
+            onError = Color.White,
+            surfaceContainer = Color(0xFFEDF2F7)
+        )
+        val mockDark = darkColorScheme(
+            primary = Color(0xFF8DCEFF),
+            onPrimary = Color(0xFF00344F),
+            error = Color(0xFFFFB4AB),
+            onError = Color(0xFF690005)
+        )
+        val expectedLight = adaptDynamicColorScheme(mockLight, isDark = false)
+        val expectedDark = adaptDynamicColorScheme(mockDark, isDark = true)
+        val provider = { isDark: Boolean -> if (isDark) mockDark else mockLight }
+
+        val dynamicLight = resolveNotificationColors(
+            themeMode = ThemeMode.LIGHT,
+            customAccentArgb = null,
+            systemDark = false,
+            useDynamicColor = true,
+            dynamicSchemeProvider = provider
+        )
+        assertEquals(expectedLight.primary.toArgb(), dynamicLight.accentArgb)
+        assertEquals(expectedLight.primary.toArgb(), dynamicLight.successArgb)
+        assertEquals(expectedLight.error.toArgb(), dynamicLight.errorArgb)
+
+        val dynamicSystemDark = resolveNotificationColors(
+            themeMode = ThemeMode.SYSTEM,
+            customAccentArgb = null,
+            systemDark = true,
+            useDynamicColor = true,
+            dynamicSchemeProvider = provider
+        )
+        assertEquals(expectedDark.primary.toArgb(), dynamicSystemDark.accentArgb)
+        assertEquals(expectedDark.error.toArgb(), dynamicSystemDark.errorArgb)
+
+        val presetWhenDynamicOff = resolveNotificationColors(
+            themeMode = ThemeMode.LIGHT,
+            customAccentArgb = null,
+            systemDark = false,
+            useDynamicColor = false,
+            dynamicSchemeProvider = provider
+        )
+        val claudeLight = resolveThemeColorScheme(null, isDark = false)
+        assertEquals(claudeLight.primary.toArgb(), presetWhenDynamicOff.accentArgb)
+        assertNotEquals(expectedLight.primary.toArgb(), presetWhenDynamicOff.accentArgb)
+    }
+
+    private fun assertThemeColors(seed: Int?) {
+        val lightScheme = resolveThemeColorScheme(seed, isDark = false)
+        val darkScheme = resolveThemeColorScheme(seed, isDark = true)
         for (systemDark in listOf(false, true)) {
             fun check(mode: ThemeMode, expectedAccent: Int, expectedError: Int) {
                 val colors = resolveNotificationColors(mode, seed, systemDark)
@@ -37,11 +92,10 @@ class NotificationThemeColorsTest {
                 assertEquals(context, expectedError, colors.errorArgb)
             }
 
-            val lightError = 0xFFCB272D.toInt()
-            val darkError = 0xFFF76965.toInt()
-            check(ThemeMode.LIGHT, light, lightError)
-            check(ThemeMode.DARK, dark, darkError)
-            check(ThemeMode.SYSTEM, if (systemDark) dark else light, if (systemDark) darkError else lightError)
+            check(ThemeMode.LIGHT, lightScheme.primary.toArgb(), lightScheme.error.toArgb())
+            check(ThemeMode.DARK, darkScheme.primary.toArgb(), darkScheme.error.toArgb())
+            val sys = if (systemDark) darkScheme else lightScheme
+            check(ThemeMode.SYSTEM, sys.primary.toArgb(), sys.error.toArgb())
         }
     }
 }

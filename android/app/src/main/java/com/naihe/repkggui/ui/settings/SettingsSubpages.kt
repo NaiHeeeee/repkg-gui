@@ -24,6 +24,7 @@ import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
 
 enum class SettingsPage(val title: Int) {
+    APPEARANCE(R.string.settings_appearance_title),
     SCAN_DIRECTORIES(R.string.settings_manage_dirs_title),
     MANAGED_DIRECTORY(R.string.settings_managed_dir),
     OUTPUT_DIRECTORY(R.string.settings_output_dir),

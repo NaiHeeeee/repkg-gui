@@ -15,19 +15,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
@@ -47,7 +46,6 @@ import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -58,6 +56,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -83,7 +82,6 @@ import com.naihe.repkggui.ui.MainViewModel
 import com.naihe.repkggui.ui.components.IosConfirmation
 import com.naihe.repkggui.ui.components.IosLargeTitle
 import com.naihe.repkggui.ui.components.IosNavigationBar
-import com.naihe.repkggui.ui.components.SegmentedPillRow
 import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
@@ -106,6 +104,7 @@ fun SettingsScreen(
     val managedOpenUnavailable = stringResource(R.string.managed_open_unavailable)
     val linkOpenFailed = stringResource(R.string.settings_link_open_failed)
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val liveAccentPreviewArgb by viewModel.liveAccentPreviewArgb.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
     val availableUpdate = updateState.available
@@ -125,8 +124,6 @@ fun SettingsScreen(
 
     var showLanguageSheet by rememberSaveable { mutableStateOf(false) }
     var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
-    var showThemeSheet by rememberSaveable { mutableStateOf(false) }
-    var showColorPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     var showClearManagedDialog by rememberSaveable { mutableStateOf(false) }
     var editingPathTarget by rememberSaveable { mutableStateOf<PathEditTarget?>(null) }
@@ -248,40 +245,40 @@ fun SettingsScreen(
                     // Group 1: Appearance & Language
                     item {
                         SettingsGroupCard(title = stringResource(R.string.settings_sec_appearance)) {
-                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
-                                Text(
-                                    text = stringResource(R.string.settings_theme),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                SegmentedPillRow(
-                                    options = listOf(
-                                        ThemeMode.SYSTEM to stringResource(R.string.settings_theme_system),
-                                        ThemeMode.LIGHT to stringResource(R.string.settings_theme_light),
-                                        ThemeMode.DARK to stringResource(R.string.settings_theme_dark)
-                                    ),
-                                    selected = settings.themeMode,
-                                    onSelect = { mode ->
-                                        viewModel.updateSettings { it.copy(themeMode = mode) }
-                                    }
-                                )
+                            val modeLabel = when (settings.themeMode) {
+                                ThemeMode.SYSTEM -> stringResource(R.string.settings_theme_system)
+                                ThemeMode.LIGHT -> stringResource(R.string.settings_theme_light)
+                                ThemeMode.DARK -> stringResource(R.string.settings_theme_dark)
                             }
-                            SettingsGroupDivider()
-                            val activePreset = findThemeColorPreset(settings.customAccentArgb)
-                            val accentLabel = activePreset?.let { stringResource(it.labelRes) }
-                                ?: settings.customAccentArgb?.let(::formatHexRgb)
-                                ?: stringResource(R.string.settings_accent_claude)
-                            val themeColorLabel = if (LocalIsDarkTheme.current && settings.amoledDark) {
-                                "$accentLabel · ${stringResource(R.string.settings_amoled_badge)}"
-                            } else {
-                                accentLabel
+                            val customAccent = settings.customAccentArgb
+                            val activePreset = findThemeColorPreset(customAccent)
+                            val accentLabel = when {
+                                settings.useDynamicColor -> stringResource(R.string.settings_dynamic_color_badge)
+                                activePreset != null -> stringResource(activePreset.labelRes)
+                                customAccent != null -> formatHexRgb(customAccent)
+                                else -> stringResource(R.string.settings_accent_claude)
                             }
+                            val appearanceSummary = buildList {
+                                add(modeLabel)
+                                add(accentLabel)
+                                if (LocalIsDarkTheme.current && settings.amoledDark) {
+                                    add(stringResource(R.string.settings_amoled_badge))
+                                }
+                            }.joinToString(" · ")
                             SettingsNavRow(
                                 icon = Icons.Rounded.ColorLens,
-                                title = stringResource(R.string.settings_accent_color),
-                                trailingText = themeColorLabel,
-                                onClick = { showThemeSheet = true }
+                                title = stringResource(R.string.settings_appearance_title),
+                                subtitle = appearanceSummary,
+                                trailingContent = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                    )
+                                },
+                                onClick = { onNavigate(SettingsPage.APPEARANCE) }
                             )
                             SettingsGroupDivider()
                             SettingsNavRow(
@@ -447,6 +444,13 @@ fun SettingsScreen(
         } else {
             SettingsSubpage(destination, bottomInset, onBack = { onNavigate(null) }) {
                 when (destination) {
+                    SettingsPage.APPEARANCE -> AppearanceSettingsPage(
+                        settings = settings,
+                        liveAccentPreviewArgb = liveAccentPreviewArgb,
+                        onUpdateSettings = viewModel::updateSettings,
+                        onLiveAccentPreview = viewModel::setLiveAccentPreview,
+                        onCommitCustomAccent = viewModel::commitCustomAccent
+                    )
                     SettingsPage.SCAN_DIRECTORIES -> ScanDirectoriesPage(
                         directories = settings.scanDirectories,
                         onRemove = { dir ->
@@ -491,20 +495,6 @@ fun SettingsScreen(
         }
     }
 
-    if (showThemeSheet) {
-        ThemeAppearanceSheet(
-            settings = settings,
-            onUpdate = viewModel::updateSettings,
-            onCustomClick = {
-                showThemeSheet = false
-                showColorPickerSheet = true
-            },
-            onDismiss = { showThemeSheet = false }
-        )
-    }
-    if (showColorPickerSheet) {
-        AccentColorSheet(settings, { viewModel.updateSettings(it) }) { showColorPickerSheet = false }
-    }
     if (showUpdateSheet && availableUpdate != null) {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshUpdateInstallPermission() }
         UpdateSheet(

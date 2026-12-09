@@ -625,8 +625,8 @@ private fun ImmersiveWallpaperCard(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
-                            .background(badgeColors.primaryContainer.copy(alpha = 0.90f), CircleShape)
-                            .border(0.5.dp, badgeColors.primary.copy(alpha = 0.28f), CircleShape)
+                            .background(badgeColors.tertiaryContainer.copy(alpha = 0.92f), CircleShape)
+                            .border(0.5.dp, badgeColors.tertiary.copy(alpha = 0.30f), CircleShape)
                             .padding(horizontal = 7.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -634,7 +634,7 @@ private fun ImmersiveWallpaperCard(
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = badgeColors.primary,
+                            tint = badgeColors.tertiary,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
@@ -642,7 +642,7 @@ private fun ImmersiveWallpaperCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = badgeColors.onPrimaryContainer,
+                            color = badgeColors.onTertiaryContainer,
                             maxLines = 1
                         )
                     }
@@ -659,7 +659,7 @@ private fun ImmersiveWallpaperCard(
                             Icons.Rounded.AdminPanelSettings,
                             stringResource(R.string.settings_root_mode),
                             Modifier.size(12.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.secondary
                         )
                     }
                     val size = StorageAccess.formatFileSize(item.fileSize)
