@@ -8,6 +8,8 @@ import com.naihe.repkggui.ui.dock.LiquidGlassAction
 import com.naihe.repkggui.ui.components.IosActionGroupTitleInset
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +54,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -60,7 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.naihe.repkggui.R
@@ -75,6 +81,7 @@ import com.naihe.repkggui.ui.components.IosSheet
 import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
+import java.io.File
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -210,7 +217,7 @@ fun ExtractScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         Column {
-                            if (index > 0) SettingsGroupDivider(indent = 66.dp)
+                            if (index > 0) SettingsGroupDivider(indent = 72.dp)
                             QueueItemRow(
                                 item = item,
                                 canRemove = !extractionState.isRunning,
@@ -323,21 +330,48 @@ private fun QueueItemRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+            .padding(start = 12.dp, top = 9.dp, bottom = 9.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        val thumbShape = RoundedCornerShape(12.dp)
         Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = badgeBg
+            modifier = Modifier.size(48.dp),
+            shape = thumbShape,
+            color = if (item.previewPath != null) MaterialTheme.colorScheme.surfaceContainerHigh else badgeBg,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Text(
-                text = ext,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = badgeFg,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-            )
+            Box(contentAlignment = Alignment.Center) {
+                if (item.previewPath != null) {
+                    AsyncImage(
+                        model = File(item.previewPath),
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(thumbShape)
+                    )
+                    Text(
+                        text = ext,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(3.dp)
+                            .background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                } else {
+                    Text(
+                        text = ext,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = badgeFg
+                    )
+                }
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -348,8 +382,12 @@ private fun QueueItemRow(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(2.dp))
+            val subtitle = listOfNotNull(
+                StorageAccess.formatFileSize(item.sizeBytes),
+                item.detailLabel
+            ).joinToString(" · ")
             Text(
-                text = StorageAccess.formatFileSize(item.sizeBytes),
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

@@ -1,7 +1,6 @@
 package com.naihe.repkggui.core
 
 import android.content.Context
-import android.net.Uri
 import com.naihe.repkggui.root.RootRepkgClient
 import com.naihe.repkggui.root.decodeRootResponse
 import kotlinx.coroutines.CancellationException
@@ -10,8 +9,6 @@ import com.naihe.repkggui.root.RootWallpaperInspectDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
-import kotlinx.coroutines.ensureActive
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -33,7 +30,13 @@ data class WallpaperItem(
     val isManaged: Boolean,
     val requiresRoot: Boolean = false,
     val contentFingerprint: String? = null,
-    val extractedSourceKey: String = id
+    val extractedSourceKey: String = id,
+    val isTex: Boolean = false,
+    val texWidth: Int? = null,
+    val texHeight: Int? = null,
+    val texFormat: String? = null,
+    val texIsGif: Boolean = false,
+    val texIsVideo: Boolean = false
 ) {
     fun normalizedRating(): AgeRatingFilter {
         return when (contentRating.trim().lowercase(Locale.ROOT)) {
@@ -49,6 +52,11 @@ data class LibraryScanResult(
     val blockedRootPaths: List<String> = emptyList(),
     val rootAuthFailed: Boolean = false,
     val errors: List<String> = emptyList()
+)
+
+data class QueuePreviewInfo(
+    val previewPath: String? = null,
+    val detailLabel: String? = null
 )
 
 class WallpaperRepository(private val context: Context) {
@@ -67,6 +75,10 @@ class WallpaperRepository(private val context: Context) {
 
         val managedCanonical = runCatching { File(managedDir).canonicalPath }
             .getOrDefault(managedDir)
+        val extractionStore = ExtractedWallpaperStore.getInstance(context)
+        extractionStore.loadIfNeeded()
+        val extractedTex = extractionStore.records.value.values.sortedBy { it.extractedAt }
+            .flatMap { it.texOutputs.entries }.associate { it.key to it.value }
 
         val normalRoots = mutableListOf<String>()
         val rootProtectedRoots = mutableListOf<String>()
@@ -88,6 +100,10 @@ class WallpaperRepository(private val context: Context) {
             )
             for (file in files) {
                 val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+                val isTex = file.extension.equals("tex", ignoreCase = true)
+                if (isTex && shouldSkipExtractedTex(canonical, file.length(), file.lastModified(), extractedTex, managedCanonical)) {
+                    continue
+                }
                 if (!itemsById.containsKey(canonical)) {
                     inspectWallpaperFile(file, managedCanonical)?.let { item ->
                         itemsById[item.id] = item
@@ -118,13 +134,14 @@ class WallpaperRepository(private val context: Context) {
                 } else {
                     for (root in rootProtectedRoots) {
                         val scanned = try {
-                            rootService.scanDirectory(root, "pkg,mpkg", 8)
+                            rootService.scanDirectory(root, "pkg,mpkg,tex", 8)
                                 .decodeRootResponse<List<RootScannedFileDto>>()
                         } catch (error: Exception) {
                             errors.add("$root: " + (error.message ?: "Root scan failed"))
                             continue
                         }
                         for (file in scanned) {
+                            if (shouldSkipRootScannedFile(file, extractedTex, managedCanonical)) continue
                             if (itemsById.containsKey(file.path)) continue
                             try {
                                 val dto = rootService.inspectWallpaper(file.path)
@@ -148,7 +165,13 @@ class WallpaperRepository(private val context: Context) {
                                     isManaged = false,
                                     requiresRoot = true,
                                     contentFingerprint = dto.contentFingerprint,
-                                    extractedSourceKey = ExtractedWallpaperStore.normalizeSourceKey(dto.filePath)
+                                    extractedSourceKey = ExtractedWallpaperStore.normalizeSourceKey(dto.filePath),
+                                    isTex = dto.isTex,
+                                    texWidth = dto.texWidth,
+                                    texHeight = dto.texHeight,
+                                    texFormat = dto.texFormat,
+                                    texIsGif = dto.texIsGif,
+                                    texIsVideo = dto.texIsVideo
                                 )
                             } catch (error: Exception) {
                                 errors.add(file.path + ": " + (error.message ?: "Root inspection failed"))
@@ -167,8 +190,110 @@ class WallpaperRepository(private val context: Context) {
         )
     }
 
+    suspend fun inspectQueueFilePreview(
+        path: String,
+        rootModeEnabled: Boolean
+    ): QueuePreviewInfo = withContext(Dispatchers.IO) {
+        val ownDataDir = context.dataDir.absolutePath
+        val file = File(path)
+        val needsRoot = StorageAccess.isRootProtectedPath(path, ownDataDir) || !file.canRead()
+        if (needsRoot) {
+            if (!rootModeEnabled) return@withContext QueuePreviewInfo()
+            val rootService = try {
+                RootRepkgClient.ensureConnected(context)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            } ?: return@withContext QueuePreviewInfo()
+            val dto = runCatching {
+                rootService.inspectWallpaper(path).decodeRootResponse<RootWallpaperInspectDto>()
+            }.getOrNull()?.takeIf { it.ok } ?: return@withContext QueuePreviewInfo()
+            val preview = runCatching { RootRepkgClient.cachePreview(context, rootService, dto) }.getOrNull()
+            return@withContext QueuePreviewInfo(
+                previewPath = preview,
+                detailLabel = buildQueueDetailLabel(
+                    isTex = dto.isTex,
+                    texWidth = dto.texWidth,
+                    texHeight = dto.texHeight,
+                    texFormat = dto.texFormat,
+                    texCount = dto.texCount
+                )
+            )
+        }
+        val item = inspectWallpaperFile(file, managedCanonical = "") ?: return@withContext QueuePreviewInfo()
+        QueuePreviewInfo(
+            previewPath = item.previewPath,
+            detailLabel = buildQueueDetailLabel(
+                isTex = item.isTex,
+                texWidth = item.texWidth,
+                texHeight = item.texHeight,
+                texFormat = item.texFormat,
+                texCount = item.texCount
+            )
+        )
+    }
+
+    private fun buildQueueDetailLabel(
+        isTex: Boolean,
+        texWidth: Int?,
+        texHeight: Int?,
+        texFormat: String?,
+        texCount: Int
+    ): String? = if (isTex) {
+        listOfNotNull(
+            if (texWidth != null && texHeight != null && texWidth > 0 && texHeight > 0) "${texWidth}×${texHeight}" else null,
+            texFormat?.takeIf { it.isNotBlank() }
+        ).joinToString(" · ").takeIf { it.isNotEmpty() }
+    } else if (texCount > 0) {
+        "$texCount TEX"
+    } else {
+        null
+    }
+
     private fun inspectWallpaperFile(file: File, managedCanonical: String): WallpaperItem? {
         if (!file.isFile || !file.canRead()) return null
+        val canonical = ExtractedWallpaperStore.normalizeSourceKey(file.absolutePath)
+        val isManaged = managedCanonical.isNotBlank() &&
+            (canonical.startsWith("$managedCanonical/") || canonical == managedCanonical)
+
+        if (file.extension.equals("tex", ignoreCase = true)) {
+            val texResp = NativeRepkg.inspectTexParsed(file.absolutePath)
+            if (!texResp.ok) return null
+            val tex = texResp.inspection
+            val previewPath = resolveRenderedPreview(file, entryName = null)
+            val texType = when {
+                tex?.isVideo == true -> "TEX (MP4)"
+                tex?.isGif == true -> "TEX (GIF)"
+                else -> "TEX"
+            }
+            return WallpaperItem(
+                id = canonical,
+                filePath = canonical,
+                fileName = file.name,
+                title = file.nameWithoutExtension,
+                description = null,
+                type = texType,
+                contentRating = "Everyone",
+                tags = emptyList(),
+                previewPath = previewPath,
+                fileSize = file.length(),
+                lastModified = file.lastModified(),
+                entryCount = 1,
+                texCount = 1,
+                isMpkg = false,
+                isManaged = isManaged,
+                requiresRoot = false,
+                contentFingerprint = StorageAccess.computeQuickContentFingerprint(file),
+                isTex = true,
+                texWidth = tex?.width?.takeIf { it > 0 },
+                texHeight = tex?.height?.takeIf { it > 0 },
+                texFormat = tex?.format?.takeIf { it.isNotBlank() },
+                texIsGif = tex?.isGif == true,
+                texIsVideo = tex?.isVideo == true
+            )
+        }
+
         val inspectResp = NativeRepkg.inspectPackageParsed(file.absolutePath)
         val inspection = inspectResp.inspection
         val isMpkg = file.extension.equals("mpkg", ignoreCase = true)
@@ -185,7 +310,7 @@ class WallpaperRepository(private val context: Context) {
             diskProjectBytes ?: inspection?.embeddedProjectJson
         }
 
-        val project = projectJsonText?.let { text ->
+        val project = (if (isManaged) ManagedWallpaperMetadata.read(file) else null) ?: projectJsonText?.let { text ->
             runCatching {
                 NativeRepkg.json.decodeFromString<WallpaperProjectJson>(text)
             }.getOrNull()
@@ -195,17 +320,13 @@ class WallpaperRepository(private val context: Context) {
             file = file,
             isMpkg = isMpkg,
             declaredPreview = project?.preview,
-            embeddedPreviewEntry = inspection?.embeddedPreviewEntry
+            inspection = inspection
         )
-
-        val canonical = ExtractedWallpaperStore.normalizeSourceKey(file.absolutePath)
-        val isManaged = managedCanonical.isNotBlank() &&
-            (canonical.startsWith("$managedCanonical/") || canonical == managedCanonical)
 
         val fallbackTitle = file.nameWithoutExtension
         return WallpaperItem(
             id = canonical,
-            filePath = file.absolutePath,
+            filePath = canonical,
             fileName = file.name,
             title = project?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle,
             description = project?.description?.takeIf { it.isNotBlank() },
@@ -228,12 +349,16 @@ class WallpaperRepository(private val context: Context) {
         file: File,
         isMpkg: Boolean,
         declaredPreview: String?,
-        embeddedPreviewEntry: String?
+        inspection: PackageInspectionDto?
     ): String? {
         fun siblingPreview(): String? {
             val parent = file.parentFile ?: return null
             val candidates = buildList {
-                if (!declaredPreview.isNullOrBlank() && !declaredPreview.contains('/') && !declaredPreview.contains('\\')) {
+                if (!declaredPreview.isNullOrBlank() &&
+                    !declaredPreview.contains('/') &&
+                    !declaredPreview.contains('\\') &&
+                    !declaredPreview.equals("project.json", ignoreCase = true)
+                ) {
                     add(declaredPreview)
                 }
                 add("preview.jpg")
@@ -247,70 +372,50 @@ class WallpaperRepository(private val context: Context) {
                 ?.absolutePath
         }
 
-        fun embeddedPreview(): String? {
-            val entry = embeddedPreviewEntry ?: return null
-            val ext = entry.substringAfterLast('.', "jpg").lowercase(Locale.ROOT)
-                .takeIf { it.matches(Regex("[a-z0-9]{2,5}")) } ?: "jpg"
-            val hash = sha1Hex("${file.absolutePath}|${file.lastModified()}|${file.length()}|$entry")
-            val cached = File(previewCacheDir, "$hash.$ext")
-            if (cached.isFile && cached.length() > 0L) {
-                return cached.absolutePath
-            }
-            val extracted = NativeRepkg.extractPreviewToFile(
-                pkgPath = file.absolutePath,
-                entryName = entry,
-                outPath = cached.absolutePath
-            )
-            return if (extracted && cached.isFile && cached.length() > 0L) cached.absolutePath else null
-        }
-
-        return if (isMpkg) {
-            embeddedPreview() ?: siblingPreview()
-        } else {
-            siblingPreview() ?: embeddedPreview()
+        val sibling = siblingPreview()?.let { WallpaperPreviewCandidate(it, embedded = false) }
+        return inspection.orderedPreviews(isMpkg, sibling).firstNotNullOfOrNull { candidate ->
+            if (candidate.embedded) resolveRenderedPreview(file, entryName = candidate.entry) else candidate.entry
         }
     }
 
-    internal data class ImportResult(
-        val imported: Int,
-        val duplicates: Int,
-        val skippedUnsupported: Int,
-        val firstError: String?
-    )
-
-    internal suspend fun importWallpaperUris(
-        uris: List<Uri>,
-        managedDirPath: String
-    ): ImportResult = withContext(Dispatchers.IO) {
-        val managedDir = File(managedDirPath)
-        val duplicateIndex = ManagedWallpaperFiles.createDuplicateIndex(managedDir)
-        var imported = 0
-        var duplicates = 0
-        var skippedUnsupported = 0
-        var firstError: String? = null
-        for (uri in uris) {
-            ensureActive()
-            try {
-                when (
-                    ManagedWallpaperFiles.importPackage(
-                        root = managedDir,
-                        displayName = StorageAccess.queryDisplayName(context, uri),
-                        duplicateIndex = duplicateIndex
-                    ) {
-                        context.contentResolver.openInputStream(uri) ?: throw IOException(uri.toString())
-                    }
-                ) {
-                    PackageImportOutcome.IMPORTED -> imported++
-                    PackageImportOutcome.DUPLICATE -> duplicates++
-                    PackageImportOutcome.UNSUPPORTED -> skippedUnsupported++
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (firstError == null) firstError = error.message ?: error.javaClass.simpleName
+    private fun resolveRenderedPreview(file: File, entryName: String?): String? {
+        val hash = sha1Hex("render-v3|${file.absolutePath}|${file.lastModified()}|${file.length()}|${entryName.orEmpty()}")
+        val basePath = File(previewCacheDir, hash).absolutePath
+        for (ext in listOf("jpg", "png", "gif", "webp")) {
+            val existing = File("$basePath.$ext")
+            if (existing.isFile && existing.length() > 0L) {
+                return existing.absolutePath
             }
         }
-        ImportResult(imported, duplicates, skippedUnsupported, firstError)
+        val tempBase = File(previewCacheDir, "tmp-${java.util.UUID.randomUUID()}").absolutePath
+        val renderedPath = NativeRepkg.renderPreviewToFile(
+            inputPath = file.absolutePath,
+            entryName = entryName,
+            maxEdge = 720,
+            outBasePath = tempBase
+        ) ?: return null
+        val renderedFile = File(renderedPath)
+        return try {
+            if (!renderedFile.isFile || renderedFile.length() == 0L) return null
+            if (renderedFile.extension.equals("mp4", ignoreCase = true)) {
+                val jpgTarget = File("$basePath.jpg")
+                val ok = StorageAccess.extractVideoFirstFrame(renderedFile, jpgTarget, maxEdge = 720)
+                if (ok && jpgTarget.isFile && jpgTarget.length() > 0L) jpgTarget.absolutePath else null
+            } else {
+                val ext = renderedFile.extension.lowercase(Locale.ROOT)
+                    .takeIf { it in setOf("jpg", "png", "gif", "webp") } ?: return null
+                val finalTarget = File("$basePath.$ext")
+                java.nio.file.Files.move(
+                    renderedFile.toPath(),
+                    finalTarget.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+                finalTarget.absolutePath
+            }
+        } finally {
+            renderedFile.delete()
+        }
     }
 
     suspend fun managedLibraryStats(path: String): ManagedLibraryStats = withContext(Dispatchers.IO) {
@@ -351,6 +456,32 @@ class WallpaperRepository(private val context: Context) {
     }
 
     companion object {
+        internal fun shouldSkipRootScannedFile(
+            file: RootScannedFileDto,
+            extractedTex: Map<String, ExtractedTexOutput>,
+            managedCanonical: String
+        ): Boolean = File(file.name).extension.equals("tex", ignoreCase = true) &&
+            shouldSkipExtractedTex(file.path, file.size, file.lastModified, extractedTex, managedCanonical)
+
+        internal fun shouldSkipExtractedTex(
+            fileCanonical: String,
+            size: Long,
+            lastModified: Long,
+            extractedTex: Map<String, ExtractedTexOutput>,
+            managedCanonical: String
+        ): Boolean {
+            val output = extractedTex[fileCanonical] ?: return false
+            return output.size == size && output.lastModified == lastModified &&
+                !isPathInside(fileCanonical, managedCanonical)
+        }
+
+        private fun isPathInside(path: String, root: String): Boolean {
+            val normalizedPath = path.replace('\\', '/').trimEnd('/')
+            val normalizedRoot = root.replace('\\', '/').trimEnd('/')
+            if (normalizedRoot.isEmpty()) return false
+            return normalizedPath == normalizedRoot || normalizedPath.startsWith("$normalizedRoot/")
+        }
+
         /**
          * Collapses duplicate package copies across different scan directories (including across
          * normal storage and Root-protected directories) by content fingerprint, keeping the best

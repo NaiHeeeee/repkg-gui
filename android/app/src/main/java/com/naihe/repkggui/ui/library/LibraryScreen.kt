@@ -12,14 +12,23 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -49,13 +58,17 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -67,6 +80,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -114,6 +128,7 @@ import com.naihe.repkggui.ui.components.IosLargeTitle
 import com.naihe.repkggui.ui.components.IosNavigationBar
 import com.naihe.repkggui.ui.components.IosSheet
 import com.naihe.repkggui.ui.components.RootAccessHintCard
+import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
 import com.naihe.repkggui.ui.dock.LiquidGlassSegmentedSelector
 import java.io.File
 import kotlinx.coroutines.flow.first
@@ -124,15 +139,20 @@ import kotlinx.coroutines.launch
 fun LibraryScreen(
     viewModel: MainViewModel,
     bottomInset: Dp,
+    pillsBottomInset: Dp = bottomInset,
     hiddenWallpaperIds: Set<String> = emptySet(),
     openWallpaperId: String? = null,
+    isSelectionMode: Boolean = false,
+    onSelectionModeChange: (Boolean) -> Unit = {},
     onOpenWallpaperDetail: (WallpaperItem, Rect, () -> Rect?) -> Unit,
     onOpenExtractedFolder: (String) -> Unit,
-    onBeforeExtract: () -> Unit
+    onBeforeExtract: () -> Unit,
+    onBeforeImport: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val allWallpapers by viewModel.allWallpapers.collectAsStateWithLifecycle()
     val wallpapers by viewModel.filteredWallpapers.collectAsStateWithLifecycle()
     val extractedRecords by viewModel.extractedRecords.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanningLibrary.collectAsStateWithLifecycle()
@@ -144,12 +164,56 @@ fun LibraryScreen(
     val blockedRootPaths by viewModel.blockedRootPaths.collectAsStateWithLifecycle()
     val rootAuthFailed by viewModel.rootAuthFailed.collectAsStateWithLifecycle()
     val extractionState by viewModel.extractionState.collectAsStateWithLifecycle()
+    val managedBusy by viewModel.managedStorageBusy.collectAsStateWithLifecycle()
 
     var isPullRefreshing by remember { mutableStateOf(false) }
     val pullRefreshScope = rememberCoroutineScope()
 
     var showFilterSheet by remember { mutableStateOf(false) }
     var pendingExtractItem by remember { mutableStateOf<WallpaperItem?>(null) }
+    var pendingBatchImportItems by remember { mutableStateOf<List<WallpaperItem>?>(null) }
+
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val latestOnSelectionModeChange by rememberUpdatedState(onSelectionModeChange)
+    val allAlreadyManagedMsg = stringResource(R.string.library_all_already_managed)
+    val visibleUnmanagedIds = remember(wallpapers) {
+        wallpapers.asSequence().filterNot { it.isManaged }.map { it.id }.toCollection(LinkedHashSet())
+    }
+    val allVisibleUnmanagedSelected = visibleUnmanagedIds.isNotEmpty() &&
+        visibleUnmanagedIds.all { it in selectedIds }
+    val showDeselectAction = allVisibleUnmanagedSelected ||
+        (visibleUnmanagedIds.isEmpty() && selectedIds.isNotEmpty())
+
+    fun exitSelectionMode() {
+        pendingBatchImportItems = null
+        selectedIds = emptySet()
+        latestOnSelectionModeChange(false)
+    }
+
+    LaunchedEffect(isSelectionMode) {
+        if (!isSelectionMode) {
+            selectedIds = emptySet()
+            pendingBatchImportItems = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnSelectionModeChange(false) }
+    }
+    LaunchedEffect(allWallpapers) {
+        if (selectedIds.isNotEmpty() || isSelectionMode) {
+            val validIds = allWallpapers.asSequence().filterNot { it.isManaged }.map { it.id }.toHashSet()
+            val pruned = selectedIds.filterTo(LinkedHashSet()) { it in validIds }
+            if (pruned.size != selectedIds.size) {
+                selectedIds = pruned
+            }
+            if (isSelectionMode && validIds.isEmpty()) {
+                exitSelectionMode()
+            }
+        }
+    }
+    BackHandler(enabled = isSelectionMode) {
+        exitSelectionMode()
+    }
 
     val hasActiveFilters = sortMode != LibrarySortMode.MODIFIED ||
         sortDirection != SortDirection.ASCENDING ||
@@ -159,6 +223,7 @@ fun LibraryScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
+            onBeforeImport()
             viewModel.importWallpapers(uris)
         }
     }
@@ -186,7 +251,16 @@ fun LibraryScreen(
         }
     }
     val title = stringResource(R.string.library_title)
+    val selectionTitle = stringResource(R.string.library_selected_count_fmt, selectedIds.size)
+    val selectionBarAlpha by animateFloatAsState(
+        targetValue = if (isSelectionMode) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+        label = "selection-bar-alpha"
+    )
+    val effectiveCollapse = maxOf(collapse, selectionBarAlpha)
     val statusBarsTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val batchButtonBottomPadding = pillsBottomInset
+    val effectiveBottomInset = if (isSelectionMode) batchButtonBottomPadding + 78.dp else bottomInset
     Box(Modifier.fillMaxSize()) {
         var gridCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
         val refreshState = rememberPullToRefreshState()
@@ -225,12 +299,12 @@ fun LibraryScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = statusBarsTop + 8.dp,
-                    bottom = bottomInset
+                    bottom = effectiveBottomInset
                 ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item(span = { GridItemSpan(2) }) { IosLargeTitle(title, collapse, endInset = IosActionGroupTitleInset) }
+                item(span = { GridItemSpan(2) }) { IosLargeTitle(title, effectiveCollapse, endInset = IosActionGroupTitleInset) }
 
                 // Single-line compact search capsule with integrated sort/filter button
                 item(span = { GridItemSpan(2) }) {
@@ -319,6 +393,7 @@ fun LibraryScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FilledTonalButton(
                                         onClick = { importPicker.launch(arrayOf("*/*")) },
+                                        enabled = !managedBusy,
                                         shape = CircleShape
                                     ) {
                                         Icon(
@@ -348,53 +423,171 @@ fun LibraryScreen(
                 } else {
                     items(wallpapers, key = { it.id }) { item ->
                         val isExtracted = viewModel.extractedRecordFor(item, extractedRecords) != null
+                        val isSelected = isSelectionMode && !item.isManaged && item.id in selectedIds
                         ImmersiveWallpaperCard(
                             item = item,
                             isLifted = item.id in hiddenWallpaperIds,
                             isOpenInDetail = openWallpaperId == item.id,
                             isExtracted = isExtracted,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
                             canQuickExtract = !extractionState.isRunning,
                             viewport = { gridCoordinates },
                             onCardClick = { bounds, liveBounds -> onOpenWallpaperDetail(item, bounds, liveBounds) },
-                            onQuickExtract = { pendingExtractItem = item }
+                            onQuickExtract = { pendingExtractItem = item },
+                            onToggleSelect = {
+                                if (!item.isManaged) {
+                                    selectedIds = if (item.id in selectedIds) {
+                                        selectedIds - item.id
+                                    } else {
+                                        selectedIds + item.id
+                                    }
+                                }
+                            },
+                            onLongPress = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (!item.isManaged) {
+                                    latestOnSelectionModeChange(true)
+                                    selectedIds = setOf(item.id)
+                                } else if (visibleUnmanagedIds.isNotEmpty()) {
+                                    latestOnSelectionModeChange(true)
+                                    selectedIds = emptySet()
+                                } else {
+                                    viewModel.showMessage(allAlreadyManagedMsg)
+                                }
+                            }
                         )
                     }
                 }
             }
         }
         IosNavigationBar(
-            title, collapse, screenBackdrop,
+            title = if (isSelectionMode) selectionTitle else title,
+            collapse = effectiveCollapse,
+            backdrop = screenBackdrop,
+            onBack = if (isSelectionMode) ::exitSelectionMode else null,
             actionsInset = IosActionGroupTitleInset,
             scrollState = listState
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (isSelectionMode) {
                 IconButton(
-                    onClick = { viewModel.refreshLibrary() },
+                    onClick = {
+                        selectedIds = if (showDeselectAction) emptySet() else selectedIds + visibleUnmanagedIds
+                    },
+                    enabled = visibleUnmanagedIds.isNotEmpty() || selectedIds.isNotEmpty(),
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.library_refresh),
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        imageVector = if (showDeselectAction) Icons.Rounded.Deselect else Icons.Rounded.SelectAll,
+                        contentDescription = stringResource(
+                            if (showDeselectAction) R.string.library_deselect_all
+                            else R.string.library_select_all_unmanaged
+                        ),
+                        tint = if (showDeselectAction) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         modifier = Modifier.size(22.dp)
                     )
                 }
-                IconButton(
-                    onClick = { importPicker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.size(40.dp)
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.library_import_mpkg),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    IconButton(
+                        onClick = { viewModel.refreshLibrary() },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.library_refresh),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { importPicker.launch(arrayOf("*/*")) },
+                        enabled = !managedBusy,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.library_import_mpkg),
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (managedBusy) 0.4f else 1f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
         }
+
+        val batchBarSlideSpec = remember {
+            spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.88f, stiffness = 480f)
+        }
+        AnimatedVisibility(
+            visible = isSelectionMode,
+            enter = slideInVertically(batchBarSlideSpec) { it / 2 } + fadeIn(tween(160)),
+            exit = slideOutVertically(batchBarSlideSpec) { it / 2 } + fadeOut(tween(130)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = batchButtonBottomPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                val selectedCount = selectedIds.size
+                LiquidGlassFloatingButton(
+                    text = stringResource(R.string.library_batch_import_fmt, selectedCount),
+                    icon = Icons.Rounded.Inventory2,
+                    backdrop = screenBackdrop,
+                    enabled = selectedCount > 0 && !managedBusy,
+                    onClick = {
+                        val targets = allWallpapers.filter { it.id in selectedIds && !it.isManaged }
+                        if (targets.isEmpty()) {
+                            exitSelectionMode()
+                        } else if (settings.deleteSourceOnLibraryImport) {
+                            pendingBatchImportItems = targets
+                        } else {
+                            exitSelectionMode()
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onBeforeImport()
+                            viewModel.importLibraryWallpapers(targets, deleteSourceAfterImport = false)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    pendingBatchImportItems?.let { targets ->
+        IosConfirmation(
+            title = stringResource(R.string.import_delete_confirm_title),
+            message = if (targets.size == 1) {
+                val item = targets.single()
+                stringResource(R.string.import_delete_single_confirm_message, item.title.ifBlank { item.fileName })
+            } else {
+                stringResource(R.string.import_delete_batch_confirm_message, targets.size)
+            },
+            confirm = stringResource(R.string.import_delete_confirm_action),
+            cancel = stringResource(R.string.action_cancel),
+            onConfirm = {
+                pendingBatchImportItems = null
+                if (!managedBusy) {
+                    exitSelectionMode()
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onBeforeImport()
+                    viewModel.importLibraryWallpapers(targets, deleteSourceAfterImport = true)
+                }
+            },
+            onDismiss = { pendingBatchImportItems = null },
+            destructive = true
+        )
     }
 
     pendingExtractItem?.let { target ->
@@ -549,16 +742,21 @@ private fun CompactSearchFilterBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ImmersiveWallpaperCard(
     item: WallpaperItem,
     isLifted: Boolean,
     isOpenInDetail: Boolean,
     isExtracted: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     canQuickExtract: Boolean,
     viewport: () -> LayoutCoordinates?,
     onCardClick: (Rect, () -> Rect?) -> Unit,
-    onQuickExtract: () -> Unit
+    onQuickExtract: () -> Unit,
+    onToggleSelect: () -> Unit,
+    onLongPress: () -> Unit
 ) {
     val quickExtractCd = stringResource(R.string.library_quick_extract_cd)
     var cardCoordinates by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
@@ -577,10 +775,20 @@ private fun ImmersiveWallpaperCard(
     val coverShape = com.kyant.shapes.RoundedRectangle(20.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val isManagedDimmed = isSelectionMode && item.isManaged
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && !isLifted) 0.965f else 1f,
+        targetValue = when {
+            isPressed && !isLifted && !isManagedDimmed -> 0.965f
+            isSelected -> 0.97f
+            else -> 1f
+        },
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
         label = "card-press-scale"
+    )
+    val dimAlpha by animateFloatAsState(
+        targetValue = if (isManagedDimmed) 0.52f else 1f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+        label = "card-dim-alpha"
     )
     Column {
         Surface(
@@ -589,22 +797,38 @@ private fun ImmersiveWallpaperCard(
                 .graphicsLayer {
                     scaleX = pressScale
                     scaleY = pressScale
-                    alpha = if (isLifted) 0f else 1f
+                    alpha = if (isLifted) 0f else dimAlpha
                 }
                 .clip(coverShape)
-                .clickable(
+                .combinedClickable(
                     interactionSource = interactionSource,
                     indication = null,
-                    enabled = !isOpenInDetail
-                ) {
-                    val gridSize = viewport()?.takeIf { it.isAttached }?.size
-                    onCardClick(visibleBounds() ?: Rect.Zero) {
-                        if (gridSize == viewport()?.takeIf { it.isAttached }?.size) visibleBounds() else null
+                    enabled = !isOpenInDetail && !isManagedDimmed,
+                    onClick = {
+                        if (isSelectionMode) {
+                            onToggleSelect()
+                        } else {
+                            val gridSize = viewport()?.takeIf { it.isAttached }?.size
+                            onCardClick(visibleBounds() ?: Rect.Zero) {
+                                if (gridSize == viewport()?.takeIf { it.isAttached }?.size) visibleBounds() else null
+                            }
+                        }
+                    },
+                    onLongClick = {
+                        if (!isSelectionMode) {
+                            onLongPress()
+                        } else if (!item.isManaged) {
+                            onToggleSelect()
+                        }
                     }
-                },
+                ),
             shape = coverShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = if (isSelected) {
+                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            } else {
+                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+            }
         ) {
             Box(contentAlignment = Alignment.Center) {
                 if (item.previewPath != null) {
@@ -621,6 +845,55 @@ private fun ImmersiveWallpaperCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(36.dp)
                     )
+                }
+                if (isSelectionMode) {
+                    if (item.isManaged) {
+                        val badgeColors = MaterialTheme.colorScheme
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .background(badgeColors.secondaryContainer.copy(alpha = 0.94f), CircleShape)
+                                .border(0.5.dp, badgeColors.secondary.copy(alpha = 0.35f), CircleShape)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.library_managed_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = badgeColors.onSecondaryContainer,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primary
+                                    else Color.Black.copy(alpha = 0.28f)
+                                )
+                                .border(
+                                    width = if (isSelected) 0.dp else 1.5.dp,
+                                    color = if (isSelected) Color.Transparent else Color.White.copy(alpha = 0.9f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
                 }
                 if (isExtracted) {
                     val badgeColors = MaterialTheme.colorScheme
@@ -653,7 +926,13 @@ private fun ImmersiveWallpaperCard(
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, start = 2.dp)
+                .graphicsLayer { alpha = dimAlpha },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f)) {
                 Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -666,9 +945,17 @@ private fun ImmersiveWallpaperCard(
                         )
                     }
                     val size = StorageAccess.formatFileSize(item.fileSize)
-                    val tex = item.texCount
+                    val subtitle = if (item.isTex) {
+                        val dims = if (item.texWidth != null && item.texHeight != null) {
+                            "${item.texWidth}×${item.texHeight}"
+                        } else null
+                        val fmt = item.texFormat?.takeIf { it.isNotBlank() } ?: "TEX"
+                        listOfNotNull(size, dims, fmt).joinToString(" · ")
+                    } else {
+                        "$size · ${item.texCount} TEX"
+                    }
                     Text(
-                        "$size · $tex TEX",
+                        subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -677,28 +964,30 @@ private fun ImmersiveWallpaperCard(
                     )
                 }
             }
-            val quickExtractEnabled = canQuickExtract && !isOpenInDetail
-            val colors = MaterialTheme.colorScheme
-            val isDark = LocalIsDarkTheme.current
-            Box(
-                Modifier.size(40.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = quickExtractEnabled, role = Role.Button, onClick = onQuickExtract),
-                contentAlignment = Alignment.Center
-            ) {
+            if (!isSelectionMode) {
+                val quickExtractEnabled = canQuickExtract && !isOpenInDetail
+                val colors = MaterialTheme.colorScheme
+                val isDark = LocalIsDarkTheme.current
                 Box(
-                    Modifier.size(32.dp).background(
-                        colors.primaryContainer.copy(alpha = if (isDark) 0.72f else 0.78f),
-                        CircleShape
-                    ),
+                    Modifier.size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = quickExtractEnabled, role = Role.Button, onClick = onQuickExtract),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Rounded.Download,
-                        quickExtractCd,
-                        Modifier.size(17.dp),
-                        tint = colors.primary.copy(alpha = if (quickExtractEnabled) 1f else 0.45f)
-                    )
+                    Box(
+                        Modifier.size(32.dp).background(
+                            colors.primaryContainer.copy(alpha = if (isDark) 0.72f else 0.78f),
+                            CircleShape
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Download,
+                            quickExtractCd,
+                            Modifier.size(17.dp),
+                            tint = colors.primary.copy(alpha = if (quickExtractEnabled) 1f else 0.45f)
+                        )
+                    }
                 }
             }
         }

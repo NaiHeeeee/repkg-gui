@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -164,12 +165,15 @@ fun WallpaperDetailOverlay(
     onPathCopied: () -> Unit,
     onOpenExtractedFolder: (String) -> Unit,
     onExtract: (WallpaperItem) -> Unit,
-    onDeleteManaged: (WallpaperItem) -> Unit
+    onDeleteManaged: (WallpaperItem) -> Unit,
+    isImportBusy: Boolean = false,
+    deleteSourceOnImport: Boolean = false,
+    onImportToManaged: (WallpaperItem, Boolean) -> Unit = { _, _ -> }
 ) {
     val item = origin.item
     val context = LocalContext.current
-    var descriptionExpanded by remember(item.id) { mutableStateOf(false) }
-    var descriptionOverflows by remember(item.id) { mutableStateOf(false) }
+    var descriptionExpanded by remember(item.description) { mutableStateOf(false) }
+    var descriptionOverflows by remember(item.description) { mutableStateOf(false) }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -187,6 +191,8 @@ fun WallpaperDetailOverlay(
     var backTouchDeltaY by remember { mutableFloatStateOf(0f) }
     var isPredictiveBackActive by remember { mutableStateOf(false) }
     var showDeleteConfirmation by remember(item.id) { mutableStateOf(false) }
+    var showImportDeleteConfirmation by remember(item.id) { mutableStateOf(false) }
+    var actionDispatched by remember(item.id) { mutableStateOf(false) }
     var closeStartRect by remember { mutableStateOf<Rect?>(null) }
     var closeStartCornerPx by remember { mutableFloatStateOf(0f) }
     var pendingCloseVelocity by remember { mutableFloatStateOf(0f) }
@@ -297,6 +303,7 @@ fun WallpaperDetailOverlay(
 
     LaunchedEffect(isOpen) {
         if (isOpen) {
+            actionDispatched = false
             pendingCloseVelocity = 0f
             dragReboundJob?.cancel()
             if (closeStartWeight.value > 0.001f) {
@@ -341,6 +348,7 @@ fun WallpaperDetailOverlay(
         } else {
             isPredictiveBackActive = false
             showDeleteConfirmation = false
+            showImportDeleteConfirmation = false
             dragReboundJob?.cancel()
             val initialVelocity = if (pendingCloseVelocity != 0f) {
                 pendingCloseVelocity.also { pendingCloseVelocity = 0f }
@@ -674,12 +682,45 @@ fun WallpaperDetailOverlay(
                                 )
                             }
                             SettingsGroupDivider(hasIcon = false)
-                            DetailSpecRow(stringResource(R.string.detail_size), StorageAccess.formatFileSize(item.fileSize))
-                            SettingsGroupDivider(hasIcon = false)
                             DetailSpecRow(
-                                stringResource(R.string.detail_entries),
-                                stringResource(R.string.detail_entries_fmt, item.entryCount, item.texCount)
+                                label = stringResource(R.string.detail_storage_source),
+                                value = stringResource(
+                                    when {
+                                        item.isManaged -> R.string.detail_source_managed
+                                        item.requiresRoot -> R.string.detail_source_root
+                                        else -> R.string.detail_source_local
+                                    }
+                                ),
+                                valueColor = if (item.isManaged) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
+                            SettingsGroupDivider(hasIcon = false)
+                            DetailSpecRow(stringResource(R.string.detail_size), StorageAccess.formatFileSize(item.fileSize))
+                            if (item.isTex) {
+                                if (item.texWidth != null && item.texHeight != null) {
+                                    SettingsGroupDivider(hasIcon = false)
+                                    DetailSpecRow(
+                                        stringResource(R.string.detail_resolution),
+                                        "${item.texWidth} × ${item.texHeight}"
+                                    )
+                                }
+                                if (!item.texFormat.isNullOrBlank()) {
+                                    SettingsGroupDivider(hasIcon = false)
+                                    DetailSpecRow(
+                                        stringResource(R.string.detail_tex_format),
+                                        item.texFormat
+                                    )
+                                }
+                            } else {
+                                SettingsGroupDivider(hasIcon = false)
+                                DetailSpecRow(
+                                    stringResource(R.string.detail_entries),
+                                    stringResource(R.string.detail_entries_fmt, item.entryCount, item.texCount)
+                                )
+                            }
                             SettingsGroupDivider(hasIcon = false)
                             DetailSpecRow(stringResource(R.string.detail_type), item.type ?: stringResource(R.string.detail_unknown))
                             SettingsGroupDivider(hasIcon = false)
@@ -811,8 +852,28 @@ fun WallpaperDetailOverlay(
                                 icon = Icons.Rounded.DeleteOutline,
                                 contentDescription = stringResource(R.string.detail_delete_managed),
                                 backdrop = detailBackdrop,
-                                enabled = isInteractive,
+                                enabled = isInteractive && !isImportBusy,
                                 onClick = { showDeleteConfirmation = true }
+                            )
+                        } else {
+                            LiquidGlassCircleIconButton(
+                                icon = Icons.Rounded.Inventory2,
+                                contentDescription = stringResource(R.string.detail_import_to_managed),
+                                backdrop = detailBackdrop,
+                                tintColor = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.secondary,
+                                enabled = isInteractive && !isImportBusy,
+                                onClick = {
+                                    if (actionDispatched) return@LiquidGlassCircleIconButton
+                                    if (deleteSourceOnImport) {
+                                        showImportDeleteConfirmation = true
+                                    } else if (isOpen) {
+                                        actionDispatched = true
+                                        triggerClose()
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onImportToManaged(item, false)
+                                    }
+                                }
                             )
                         }
                         if (extractedDir != null) {
@@ -856,11 +917,39 @@ fun WallpaperDetailOverlay(
             confirm = stringResource(R.string.action_delete),
             cancel = stringResource(R.string.action_cancel),
             onConfirm = {
+                if (!showDeleteConfirmation || actionDispatched) return@IosConfirmation
                 showDeleteConfirmation = false
-                triggerClose()
-                onDeleteManaged(item)
+                if (isOpen && !isImportBusy) {
+                    actionDispatched = true
+                    triggerClose()
+                    onDeleteManaged(item)
+                }
             },
             onDismiss = { showDeleteConfirmation = false },
+            destructive = true
+        )
+    }
+
+    if (showImportDeleteConfirmation) {
+        IosConfirmation(
+            title = stringResource(R.string.import_delete_confirm_title),
+            message = stringResource(
+                R.string.import_delete_single_confirm_message,
+                item.title.ifBlank { item.fileName }
+            ),
+            confirm = stringResource(R.string.import_delete_confirm_action),
+            cancel = stringResource(R.string.action_cancel),
+            onConfirm = {
+                if (!showImportDeleteConfirmation || actionDispatched) return@IosConfirmation
+                showImportDeleteConfirmation = false
+                if (isOpen && !isImportBusy) {
+                    actionDispatched = true
+                    triggerClose()
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onImportToManaged(item, true)
+                }
+            },
+            onDismiss = { showImportDeleteConfirmation = false },
             destructive = true
         )
     }

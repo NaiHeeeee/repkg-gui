@@ -8,6 +8,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import com.naihe.repkggui.core.NativeRepkg
 import com.naihe.repkggui.core.StorageAccess
+import com.naihe.repkggui.core.WallpaperPreviewCandidate
 import com.topjohnwu.superuser.Shell
 import com.topjohnwu.superuser.ipc.RootService
 import kotlinx.coroutines.CancellationException
@@ -120,24 +121,45 @@ object RootRepkgClient {
         }
     }
 
-    internal fun cachePreview(context: Context, remote: IRootRepkgService, dto: RootWallpaperInspectDto): String? {
-        val entry = dto.previewEntry ?: return null
-        val ext = entry.substringAfterLast('.', "jpg").lowercase(java.util.Locale.ROOT)
-            .takeIf { it.matches(Regex("[a-z0-9]{2,5}")) } ?: "jpg"
-        val key = listOf(dto.filePath, dto.lastModified, dto.fileSize, entry, dto.previewVersion).joinToString("|")
+    internal fun cachePreview(context: Context, remote: IRootRepkgService, dto: RootWallpaperInspectDto): String? =
+        dto.previewCandidates.firstNotNullOfOrNull { cachePreviewCandidate(context, remote, dto, it) }
+
+    private fun cachePreviewCandidate(
+        context: Context,
+        remote: IRootRepkgService,
+        dto: RootWallpaperInspectDto,
+        candidate: WallpaperPreviewCandidate
+    ): String? {
+        val entry = candidate.entry
+        val fallbackExt = entry.substringAfterLast('.', "jpg").lowercase(java.util.Locale.ROOT)
+            .takeIf { it.matches(Regex("[a-z0-9]{2,5}")) && it != "tex" } ?: "jpg"
+        val key = listOf("render-v3", dto.filePath, dto.lastModified, dto.fileSize, entry, candidate.embedded, candidate.version).joinToString("|")
         val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
             .joinToString("") { "%02x".format(it) }
         val directory = File(context.cacheDir, "wallpaper_thumbs").apply { mkdirs() }
-        val target = File(directory, "$digest.$ext")
-        if (target.isFile && target.length() > 0) return target.path
-        val descriptor = remote.openPreview(dto.filePath, entry, dto.previewEmbedded) ?: return null
+        for (ext in listOf("jpg", "png", "gif", "webp")) {
+            val existing = File(directory, "$digest.$ext")
+            if (existing.isFile && existing.length() > 0) return existing.path
+        }
+        val descriptor = remote.openPreview(dto.filePath, entry, candidate.embedded) ?: return null
         return ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
             val temp = File.createTempFile("thumb-", ".part", directory)
             try {
                 temp.outputStream().use { StorageAccess.copyBounded(input, it, MAX_ROOT_PREVIEW_BYTES) }
                 if (temp.length() == 0L) return@use null
-                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING).toFile().path
+                val detectedExt = StorageAccess.detectImageOrVideoExtension(temp, fallbackExt)
+                if (detectedExt == "mp4") {
+                    val jpgTarget = File(directory, "$digest.jpg")
+                    if (StorageAccess.extractVideoFirstFrame(temp, jpgTarget)) jpgTarget.path else null
+                } else {
+                    val target = File(directory, "$digest.$detectedExt")
+                    Files.move(
+                        temp.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING
+                    ).toFile().path
+                }
             } finally {
                 temp.delete()
             }

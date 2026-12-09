@@ -1,10 +1,25 @@
-use super::binary::{invalid, is_mp4};
+use super::binary::{invalid, is_mp4, read_bytes, SectionReader};
+use super::package::{read_package, EntryType};
+use super::tex_reader::{
+    can_animate_preview, read_preview_tex, MAX_PREVIEW_PIXELS, MAX_STATIC_PREVIEW_PIXELS,
+};
 use super::tex_types::*;
-use image::codecs::{gif::GifEncoder, png::PngEncoder};
+use image::codecs::{gif::GifEncoder, jpeg::JpegEncoder, png::PngEncoder};
 use image::imageops::{resize, FilterType};
 use image::{Delay, ExtendedColorType, Frame, GrayImage, ImageEncoder, RgbaImage};
 use std::borrow::Cow;
-use std::io;
+use std::fs::File;
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::path::Path;
+
+pub struct PreviewImage {
+    pub extension: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+const MAX_ANIMATED_GIF_PREVIEW_FRAMES: usize = 48;
+const MAX_PASSTHROUGH_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_VIDEO_PREVIEW_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct ConvertedTexture<'a> {
     pub extension: &'static str,
@@ -51,6 +66,288 @@ pub fn convert_tex(tex: &Tex) -> io::Result<ConvertedTexture<'_>> {
         extension,
         bytes: bytes.into(),
     })
+}
+
+/// Decodes a standalone `.tex` stream into a thumbnail capped at `max_edge` pixels on the longer side.
+/// Returns `mp4` bytes for video textures (caller can extract a frame with platform APIs),
+/// animated `gif` for reasonably sized GIF textures, or `jpg`/`png` for static textures.
+pub fn render_tex_preview(
+    reader: &mut (impl Read + Seek),
+    max_edge: u32,
+) -> io::Result<PreviewImage> {
+    let max_edge = max_edge.clamp(64, 4096);
+    let (mut tex, mipmap_index) = read_preview_tex(
+        reader,
+        max_edge,
+        MAX_ANIMATED_GIF_PREVIEW_FRAMES,
+        MAX_VIDEO_PREVIEW_BYTES,
+    )?;
+    let is_video = tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
+        || tex.image_format == FreeImageFormat::Mp4;
+
+    if is_video {
+        let mipmap = tex
+            .images
+            .first_mut()
+            .and_then(|img| img.mipmaps.first_mut())
+            .ok_or_else(|| invalid("Texture has no first mipmap"))?;
+        let bytes = take_preview_bytes(mipmap)?;
+        if !is_mp4(&bytes) {
+            return Err(invalid("Expected MP4 magic header"));
+        }
+        return Ok(PreviewImage {
+            extension: "mp4",
+            bytes,
+        });
+    }
+
+    if let Some(animation) = tex.animation.as_ref().filter(|animation| {
+        tex.header.flags.contains(TexFlags::IS_GIF) && !animation.frames.is_empty()
+    }) {
+        if can_animate_preview(animation, max_edge, MAX_ANIMATED_GIF_PREVIEW_FRAMES) {
+            if let Ok(bytes) = encode_gif(&tex) {
+                return Ok(PreviewImage {
+                    extension: "gif",
+                    bytes,
+                });
+            }
+        }
+        let frame = &animation.frames[0];
+        let mipmap = tex
+            .images
+            .get(frame.image_id)
+            .and_then(|img| img.mipmaps.first())
+            .ok_or_else(|| invalid("Invalid GIF frame image ID"))?;
+        return encode_rgba_preview(gif_frame(mipmap, frame)?, max_edge);
+    }
+
+    let mipmap = tex
+        .images
+        .first_mut()
+        .and_then(|img| img.mipmaps.get_mut(mipmap_index))
+        .ok_or_else(|| invalid("Selected TEX mipmap missing"))?;
+    let MipmapFormat::Image(format) = mipmap.format else {
+        return encode_raw_mipmap_preview(&tex.header, mipmap, max_edge);
+    };
+    let bytes = take_preview_bytes(mipmap)?;
+    let pixel_limit = if format == FreeImageFormat::Gif {
+        MAX_PREVIEW_PIXELS
+    } else {
+        MAX_STATIC_PREVIEW_PIXELS
+    };
+    let decoded = decode_preview_image(&bytes, pixel_limit)?;
+    if decoded.width().max(decoded.height()) <= max_edge && bytes.len() <= MAX_PASSTHROUGH_IMAGE_BYTES
+    {
+        let extension = match format {
+            FreeImageFormat::Gif => Some("gif"),
+            FreeImageFormat::Jpeg => Some("jpg"),
+            FreeImageFormat::Png => Some("png"),
+            _ => None,
+        };
+        if let Some(extension) = extension {
+            return Ok(PreviewImage { extension, bytes });
+        }
+    }
+    encode_rgba_preview(decoded.to_rgba8(), max_edge)
+}
+
+fn take_preview_bytes(mipmap: &mut TexMipmap) -> io::Result<Vec<u8>> {
+    if mipmap.lz4 {
+        return Err(invalid("Mipmap has not been decompressed"));
+    }
+    mipmap
+        .bytes
+        .take()
+        .ok_or_else(|| invalid("Missing mipmap bytes"))
+}
+
+/// Renders an entry inside a `.pkg`/`.mpkg` archive (either a `.tex` texture via zero-copy
+/// `SectionReader`, or an embedded image entry) into a thumbnail capped at `max_edge`.
+pub fn render_package_entry_preview(
+    pkg_path: &Path,
+    entry_name: &str,
+    max_edge: u32,
+    max_bytes: usize,
+) -> io::Result<PreviewImage> {
+    let mut reader = BufReader::new(File::open(pkg_path)?);
+    let package = read_package(&mut reader, false)?;
+    let entry = package
+        .entries
+        .iter()
+        .find(|e| e.path.eq_ignore_ascii_case(entry_name))
+        .ok_or_else(|| invalid(format!("Package entry not found: {entry_name}")))?;
+
+    let length = entry.length as usize;
+    if length == 0 {
+        return Err(invalid("Package preview entry size out of bounds"));
+    }
+    let start = package.data_start + u64::from(entry.offset);
+    if entry.kind == EntryType::Tex {
+        let mut section = SectionReader::new(&mut reader, start, u64::from(entry.length))?;
+        return render_tex_preview(&mut section, max_edge);
+    }
+
+    if length > max_bytes {
+        return Err(invalid("Package preview entry size out of bounds"));
+    }
+    reader.seek(SeekFrom::Start(start))?;
+    let bytes = read_bytes(&mut reader, length)?;
+    let ext = entry
+        .path
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let decoded = decode_preview_image(&bytes, MAX_PREVIEW_PIXELS)?;
+    let max_edge = max_edge.clamp(64, 4096);
+    if decoded.width().max(decoded.height()) > max_edge {
+        return encode_rgba_preview(decoded.to_rgba8(), max_edge);
+    }
+    let static_ext = match ext.as_str() {
+        "png" => "png",
+        "jpg" | "jpeg" => "jpg",
+        "gif" if bytes.len() <= MAX_PASSTHROUGH_IMAGE_BYTES => "gif",
+        "webp" if bytes.len() <= MAX_PASSTHROUGH_IMAGE_BYTES => "webp",
+        _ => return encode_rgba_preview(decoded.to_rgba8(), max_edge),
+    };
+    Ok(PreviewImage {
+        extension: static_ext,
+        bytes,
+    })
+}
+
+fn fit_dimensions(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest <= max_edge || longest == 0 {
+        return (width.max(1), height.max(1));
+    }
+    let scaled_w = ((u64::from(width) * u64::from(max_edge) + u64::from(longest) / 2)
+        / u64::from(longest))
+    .max(1) as u32;
+    let scaled_h = ((u64::from(height) * u64::from(max_edge) + u64::from(longest) / 2)
+        / u64::from(longest))
+    .max(1) as u32;
+    (scaled_w, scaled_h)
+}
+
+fn decode_preview_image(bytes: &[u8], max_pixels: u64) -> io::Result<image::DynamicImage> {
+    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut decoder = reader.into_decoder().map_err(io::Error::other)?;
+    let (width, height) = image::ImageDecoder::dimensions(&decoder);
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return Err(invalid("Embedded image exceeds preview pixel budget"));
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(max_pixels * 8);
+    image::ImageDecoder::set_limits(&mut decoder, limits).map_err(io::Error::other)?;
+    image::DynamicImage::from_decoder(decoder).map_err(io::Error::other)
+}
+
+fn encode_rgba_preview(rgba: RgbaImage, max_edge: u32) -> io::Result<PreviewImage> {
+    let (w, h) = rgba.dimensions();
+    let (target_w, target_h) = fit_dimensions(w, h, max_edge);
+    let final_img = if target_w != w || target_h != h {
+        resize(&rgba, target_w, target_h, FilterType::Triangle)
+    } else {
+        rgba
+    };
+    let has_transparency = final_img.pixels().any(|p| p.0[3] < 255);
+    if has_transparency {
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(final_img.as_raw(), target_w, target_h, ExtendedColorType::Rgba8)
+            .map_err(io::Error::other)?;
+        Ok(PreviewImage {
+            extension: "png",
+            bytes: png,
+        })
+    } else {
+        let mut rgb = Vec::with_capacity((target_w as usize) * (target_h as usize) * 3);
+        for pixel in final_img.pixels() {
+            rgb.extend_from_slice(&pixel.0[..3]);
+        }
+        let mut jpg = Vec::new();
+        JpegEncoder::new_with_quality(&mut jpg, 86)
+            .write_image(&rgb, target_w, target_h, ExtendedColorType::Rgb8)
+            .map_err(io::Error::other)?;
+        Ok(PreviewImage {
+            extension: "jpg",
+            bytes: jpg,
+        })
+    }
+}
+
+fn encode_raw_mipmap_preview(
+    header: &TexHeader,
+    mipmap: &mut TexMipmap,
+    max_edge: u32,
+) -> io::Result<PreviewImage> {
+    let (channels, _) = raw_layout(mipmap.format)?;
+    let pixels = raw_pixels(mipmap)?;
+    let active_length = |mip: u32, texture: u32, image: u32| -> u32 {
+        if texture > image && texture > 0 {
+            ((u64::from(mip) * u64::from(image) + u64::from(texture) / 2) / u64::from(texture))
+                .clamp(1, u64::from(mip)) as u32
+        } else {
+            mip.min(image.max(1)).max(1)
+        }
+    };
+    let crop_w = if header.image_width > 0 {
+        active_length(mipmap.width, header.texture_width, header.image_width)
+    } else {
+        mipmap.width.max(1)
+    };
+    let crop_h = if header.image_height > 0 {
+        active_length(mipmap.height, header.texture_height, header.image_height)
+    } else {
+        mipmap.height.max(1)
+    };
+    let cropped = if crop_w < mipmap.width || crop_h < mipmap.height {
+        crop_raw_pixels(&pixels, mipmap.width, crop_w, crop_h, channels)
+    } else {
+        match pixels {
+            Cow::Owned(bytes) => bytes,
+            Cow::Borrowed(bytes) => {
+                let pixel_length = bytes.len();
+                let mut buffer = mipmap.bytes.take().ok_or_else(|| invalid("Missing TEX pixels"))?;
+                buffer.truncate(pixel_length);
+                buffer
+            }
+        }
+    };
+    mipmap.bytes = None;
+
+    let (target_w, target_h) = if header.image_width > 0 && header.image_height > 0 {
+        fit_dimensions(header.image_width, header.image_height, max_edge)
+    } else {
+        fit_dimensions(crop_w, crop_h, max_edge)
+    };
+
+    if channels == 1 {
+        let gray = GrayImage::from_raw(crop_w, crop_h, cropped)
+            .ok_or_else(|| invalid("Invalid grayscale mipmap buffer"))?;
+        let final_img = if target_w != crop_w || target_h != crop_h {
+            resize(&gray, target_w, target_h, FilterType::Triangle)
+        } else {
+            gray
+        };
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(final_img.as_raw(), target_w, target_h, ExtendedColorType::L8)
+            .map_err(io::Error::other)?;
+        return Ok(PreviewImage {
+            extension: "png",
+            bytes: png,
+        });
+    }
+
+    let rgba = RgbaImage::from_raw(crop_w, crop_h, cropped)
+        .ok_or_else(|| invalid("Invalid RGBA mipmap buffer"))?;
+    let final_rgba = if target_w != crop_w || target_h != crop_h {
+        resize(&rgba, target_w, target_h, FilterType::Triangle)
+    } else {
+        rgba
+    };
+    encode_rgba_preview(final_rgba, max_edge)
 }
 
 fn first_mipmap(tex: &Tex) -> io::Result<&TexMipmap> {

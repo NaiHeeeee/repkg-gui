@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import com.naihe.repkggui.service.ExtractionNotifications
 import com.naihe.repkggui.service.ExtractionState
+import com.naihe.repkggui.service.LibraryImportState
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,10 +22,12 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -80,6 +83,7 @@ import com.naihe.repkggui.core.ExtractedRecordAvailability
 import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.ui.MainViewModel
 import com.naihe.repkggui.ui.components.FloatingExtractionPill
+import com.naihe.repkggui.ui.components.FloatingImportPill
 import com.naihe.repkggui.ui.dock.DockDestination
 import com.naihe.repkggui.ui.dock.LiquidGlassDock
 import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
@@ -256,8 +260,13 @@ private fun RePkgAppScaffold(
     val shareZipFailed = stringResource(R.string.extract_share_zip_failed)
     val pathCopiedMessage = stringResource(R.string.detail_path_copied)
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val allWallpapers by viewModel.allWallpapers.collectAsStateWithLifecycle()
+    val isScanningLibrary by viewModel.isScanningLibrary.collectAsStateWithLifecycle()
     val extractionState by viewModel.extractionState.collectAsStateWithLifecycle()
+    val libraryImportState by viewModel.libraryImportState.collectAsStateWithLifecycle()
     val extractedRecords by viewModel.extractedRecords.collectAsStateWithLifecycle()
+    val managedStorageBusy by viewModel.managedStorageBusy.collectAsStateWithLifecycle()
     val queue by viewModel.extractQueue.collectAsStateWithLifecycle()
     val showStartPill = selectedTab == 1 && queue.isNotEmpty() && !extractionState.isRunning
     val extractionSlot = when {
@@ -268,12 +277,15 @@ private fun RePkgAppScaffold(
         else -> null
     }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
-    val showDock = selectedTab != 2 || settingsPage == null
+    var isLibrarySelectionMode by remember { mutableStateOf(false) }
+    val showDock = (selectedTab != 2 || settingsPage == null) && !(selectedTab == 0 && isLibrarySelectionMode)
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     var bottomChromeHeight by remember { mutableStateOf(0.dp) }
-    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-        bottomChromeHeight + 12.dp
+    var floatingPillsHeight by remember { mutableStateOf(0.dp) }
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomInset = navBarsBottom + bottomChromeHeight + 12.dp
+    val pillsBottomInset = navBarsBottom + floatingPillsHeight + 14.dp
     var nextNoticeId by remember { mutableLongStateOf(1L) }
     var activeNotice by remember { mutableStateOf<TopNoticeBanner?>(null) }
 
@@ -322,8 +334,39 @@ private fun RePkgAppScaffold(
     val openWallpaperId = detailSessions.lastOrNull { it.isOpen }?.origin?.item?.id
 
     LaunchedEffect(selectedTab) {
-        if (selectedTab != 0 && detailSessions.any { it.isOpen }) {
-            detailSessions = detailSessions.map { if (it.isOpen) it.copy(isOpen = false) else it }
+        if (selectedTab != 0) {
+            isLibrarySelectionMode = false
+            if (detailSessions.any { it.isOpen }) {
+                detailSessions = detailSessions.map { if (it.isOpen) it.copy(isOpen = false) else it }
+            }
+        }
+    }
+
+    LaunchedEffect(allWallpapers, isScanningLibrary) {
+        if (detailSessions.isEmpty() || isScanningLibrary) return@LaunchedEffect
+        val byId = allWallpapers.associateBy { it.id }
+        val byFingerprint = allWallpapers
+            .filter { !it.contentFingerprint.isNullOrBlank() }
+            .associateBy { it.contentFingerprint!! }
+        var changed = false
+        val synced = detailSessions.map { session ->
+            val current = session.origin.item
+            val updated = byId[current.id]
+                ?: current.contentFingerprint?.takeIf { it.isNotBlank() }?.let { byFingerprint[it] }
+            when {
+                updated != null && updated != current -> {
+                    changed = true
+                    session.copy(origin = session.origin.copy(item = updated))
+                }
+                updated == null && session.isOpen -> {
+                    changed = true
+                    session.copy(isOpen = false)
+                }
+                else -> session
+            }
+        }
+        if (changed) {
+            detailSessions = synced
         }
     }
 
@@ -393,8 +436,11 @@ private fun RePkgAppScaffold(
                         0 -> LibraryScreen(
                             viewModel = viewModel,
                             bottomInset = bottomInset,
+                            pillsBottomInset = pillsBottomInset,
                             hiddenWallpaperIds = hiddenWallpaperIds,
                             openWallpaperId = openWallpaperId,
+                            isSelectionMode = isLibrarySelectionMode,
+                            onSelectionModeChange = { isLibrarySelectionMode = it },
                             onOpenWallpaperDetail = { item, bounds, liveBounds ->
                                 detailSessions = openOrReopenDetailSession(
                                     sessions = detailSessions,
@@ -405,7 +451,8 @@ private fun RePkgAppScaffold(
                                 )
                             },
                             onOpenExtractedFolder = ::openExtractedFolder,
-                            onBeforeExtract = onEnsureNotificationPermission
+                            onBeforeExtract = onEnsureNotificationPermission,
+                            onBeforeImport = onEnsureNotificationPermission
                         )
                         1 -> ExtractScreen(
                             viewModel = viewModel,
@@ -437,80 +484,132 @@ private fun RePkgAppScaffold(
                     .onSizeChanged { bottomChromeHeight = with(density) { it.height.toDp() } },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                AnimatedContent(
-                    targetState = extractionSlot,
-                    contentKey = { it?.javaClass },
-                    transitionSpec = {
-                        val slotSlideSpec = spring<androidx.compose.ui.unit.IntOffset>(
-                            dampingRatio = 0.88f,
-                            stiffness = 460f
-                        )
-                        val slotScaleSpec = spring<Float>(dampingRatio = 0.88f, stiffness = 460f)
-                        (slideInVertically(slotSlideSpec) { it / 3 } + fadeIn(tween(150)) + scaleIn(slotScaleSpec, initialScale = 0.96f))
-                            .togetherWith(
-                                slideOutVertically(slotSlideSpec) { it / 3 } + fadeOut(tween(120)) + scaleOut(slotScaleSpec, targetScale = 0.96f)
-                            )
-                    },
-                    contentAlignment = Alignment.BottomCenter,
-                    label = "extraction-slot"
-                ) { slot ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (slot is ExtractionSlot.Progress) {
-                            FloatingExtractionPill(
-                                state = slot.state,
+                Column(
+                    modifier = Modifier.onSizeChanged { floatingPillsHeight = with(density) { it.height.toDp() } },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    val importPillSlideSpec = remember {
+                        spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.88f, stiffness = 460f)
+                    }
+                    val importPillSizeSpec = remember {
+                        spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 0.92f, stiffness = 460f)
+                    }
+                    val importPillScaleSpec = remember {
+                        spring<Float>(dampingRatio = 0.88f, stiffness = 460f)
+                    }
+                    var renderedImportState by remember { mutableStateOf<LibraryImportState?>(null) }
+                    if (libraryImportState.hasActiveSession()) {
+                        renderedImportState = libraryImportState
+                    }
+                    AnimatedVisibility(
+                        visible = libraryImportState.hasActiveSession(),
+                        enter = expandVertically(importPillSizeSpec, expandFrom = Alignment.Top) +
+                            slideInVertically(importPillSlideSpec) { it / 3 } +
+                            fadeIn(tween(150)) +
+                            scaleIn(importPillScaleSpec, initialScale = 0.96f),
+                        exit = shrinkVertically(importPillSizeSpec, shrinkTowards = Alignment.Top) +
+                            slideOutVertically(importPillSlideSpec) { it / 3 } +
+                            fadeOut(tween(120)) +
+                            scaleOut(importPillScaleSpec, targetScale = 0.96f)
+                    ) {
+                        val activeImport = renderedImportState
+                        if (activeImport != null) {
+                            FloatingImportPill(
+                                state = activeImport,
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                                 backdrop = backdrop,
-                                isPreparingShareZip = isPreparingShareZip,
-                                onCancel = { viewModel.cancelExtraction() },
-                                onDismiss = { viewModel.dismissExtractionResult() },
-                                onOpenFolder = ::openExtractedFolder,
-                                onShareZip = { outputDir, files ->
-                                    if (isPreparingShareZip) return@FloatingExtractionPill
-                                    isPreparingShareZip = true
-                                    coroutineScope.launch {
-                                        val zipFile = withContext(Dispatchers.IO) {
-                                            StorageAccess.createZipArchive(
-                                                cacheRootDir = context.cacheDir,
-                                                baseOutputDir = outputDir,
-                                                filePaths = files
-                                            )
-                                        }
-                                        isPreparingShareZip = false
-                                        if (zipFile == null || !StorageAccess.shareZipArchive(context, zipFile)) {
-                                            postTopNotice(shareZipFailed, isError = true)
-                                        }
+                                onCancel = { viewModel.cancelImport() },
+                                onDismiss = { viewModel.dismissImportResult() },
+                                onOpenFolder = { dirPath ->
+                                    if (!StorageAccess.openFolder(context, dirPath)) {
+                                        postTopNotice(openFolderUnavailable, isError = true)
                                     }
                                 }
                             )
                         }
-                        val startCount = when (slot) {
-                            is ExtractionSlot.Start -> slot.count
-                            is ExtractionSlot.Progress -> slot.startCount
-                            null -> 0
-                        }
-                        if (startCount > 0) {
-                            LiquidGlassFloatingButton(
-                                text = stringResource(R.string.extract_start_count_fmt, startCount),
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                                icon = Icons.Rounded.PlayArrow,
-                                backdrop = backdrop,
-                                enabled = showStartPill,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onEnsureNotificationPermission()
-                                    viewModel.startQueueExtraction()
-                                }
+                    }
+                    AnimatedContent(
+                        targetState = extractionSlot,
+                        contentKey = { it?.javaClass },
+                        transitionSpec = {
+                            val slotSlideSpec = spring<androidx.compose.ui.unit.IntOffset>(
+                                dampingRatio = 0.88f,
+                                stiffness = 460f
                             )
+                            val slotScaleSpec = spring<Float>(dampingRatio = 0.88f, stiffness = 460f)
+                            (slideInVertically(slotSlideSpec) { it / 3 } + fadeIn(tween(150)) + scaleIn(slotScaleSpec, initialScale = 0.96f))
+                                .togetherWith(
+                                    slideOutVertically(slotSlideSpec) { it / 3 } + fadeOut(tween(120)) + scaleOut(slotScaleSpec, targetScale = 0.96f)
+                                )
+                        },
+                        contentAlignment = Alignment.BottomCenter,
+                        label = "extraction-slot"
+                    ) { slot ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (slot is ExtractionSlot.Progress) {
+                                FloatingExtractionPill(
+                                    state = slot.state,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                                    backdrop = backdrop,
+                                    isPreparingShareZip = isPreparingShareZip,
+                                    onCancel = { viewModel.cancelExtraction() },
+                                    onDismiss = { viewModel.dismissExtractionResult() },
+                                    onOpenFolder = ::openExtractedFolder,
+                                    onShareZip = { outputDir, files ->
+                                        if (isPreparingShareZip) return@FloatingExtractionPill
+                                        isPreparingShareZip = true
+                                        coroutineScope.launch {
+                                            val zipFile = withContext(Dispatchers.IO) {
+                                                StorageAccess.createZipArchive(
+                                                    cacheRootDir = context.cacheDir,
+                                                    baseOutputDir = outputDir,
+                                                    filePaths = files
+                                                )
+                                            }
+                                            isPreparingShareZip = false
+                                            if (zipFile == null || !StorageAccess.shareZipArchive(context, zipFile)) {
+                                                postTopNotice(shareZipFailed, isError = true)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            val startCount = when (slot) {
+                                is ExtractionSlot.Start -> slot.count
+                                is ExtractionSlot.Progress -> slot.startCount
+                                null -> 0
+                            }
+                            if (startCount > 0) {
+                                LiquidGlassFloatingButton(
+                                    text = stringResource(R.string.extract_start_count_fmt, startCount),
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                                    icon = Icons.Rounded.PlayArrow,
+                                    backdrop = backdrop,
+                                    enabled = showStartPill,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onEnsureNotificationPermission()
+                                        viewModel.startQueueExtraction()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
                 val dockSlideSpec = remember {
                     spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.88f, stiffness = 480f)
                 }
+                val dockSizeSpec = remember {
+                    spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 0.92f, stiffness = 480f)
+                }
                 AnimatedVisibility(
                     visible = showDock,
-                    enter = slideInVertically(dockSlideSpec) { it / 2 } + fadeIn(tween(160)),
-                    exit = slideOutVertically(dockSlideSpec) { it / 2 } + fadeOut(tween(130))
+                    enter = expandVertically(dockSizeSpec, expandFrom = Alignment.Top) +
+                        slideInVertically(dockSlideSpec) { it / 2 } +
+                        fadeIn(tween(160)),
+                    exit = shrinkVertically(dockSizeSpec, shrinkTowards = Alignment.Top) +
+                        slideOutVertically(dockSlideSpec) { it / 2 } +
+                        fadeOut(tween(130))
                 ) {
                     LiquidGlassDock(
                         destinations = destinations,
@@ -550,6 +649,15 @@ private fun RePkgAppScaffold(
                                 },
                                 onDeleteManaged = { item ->
                                     viewModel.deleteManagedWallpaper(item)
+                                },
+                                isImportBusy = managedStorageBusy,
+                                deleteSourceOnImport = settings.deleteSourceOnLibraryImport,
+                                onImportToManaged = { item, deleteSource ->
+                                    onEnsureNotificationPermission()
+                                    viewModel.importLibraryWallpapers(
+                                        listOf(item),
+                                        deleteSourceAfterImport = deleteSource
+                                    )
                                 }
                             )
                         }

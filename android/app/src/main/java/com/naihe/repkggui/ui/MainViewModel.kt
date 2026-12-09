@@ -35,7 +35,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import com.naihe.repkggui.service.ExtractionCoordinator
 import com.naihe.repkggui.service.ExtractionJobItem
+import com.naihe.repkggui.service.ExtractionNotifications
 import com.naihe.repkggui.service.ExtractionState
+import com.naihe.repkggui.service.LibraryImportCoordinator
+import com.naihe.repkggui.service.LibraryImportJobItem
+import com.naihe.repkggui.service.LibraryImportState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,7 +66,9 @@ data class QueueFileItem(
     val path: String,
     val name: String,
     val sizeBytes: Long,
-    val cached: Boolean = false
+    val cached: Boolean = false,
+    val previewPath: String? = null,
+    val detailLabel: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -81,6 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val liveAccentPreviewArgb: StateFlow<Int?> = _liveAccentPreviewArgb.asStateFlow()
 
     val extractionState: StateFlow<ExtractionState> = ExtractionCoordinator.state
+    val libraryImportState: StateFlow<LibraryImportState> = LibraryImportCoordinator.state
     val extractedRecords: StateFlow<Map<String, ExtractedWallpaperRecord>> = extractedStore.records
     val rootStatus: StateFlow<RootStatus> = RootRepkgClient.status
 
@@ -97,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
 
     private val _allWallpapers = MutableStateFlow<List<WallpaperItem>>(emptyList())
+    val allWallpapers: StateFlow<List<WallpaperItem>> = _allWallpapers.asStateFlow()
     data class ManagedDirectoryChange(val source: String, val target: String)
 
     private val managedStorageMutex = Mutex()
@@ -105,7 +113,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _managedDirectoryChange = MutableStateFlow<ManagedDirectoryChange?>(null)
     val managedDirectoryChange = _managedDirectoryChange.asStateFlow()
     private val _managedStorageBusy = MutableStateFlow(false)
-    val managedStorageBusy = _managedStorageBusy.asStateFlow()
+    val managedStorageBusy: StateFlow<Boolean> = combine(
+        _managedStorageBusy,
+        libraryImportState
+    ) { storageBusy, importState ->
+        storageBusy || importState.isRunning
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = false
+    )
 
     private val _isScanningLibrary = MutableStateFlow(false)
     val isScanningLibrary: StateFlow<Boolean> = _isScanningLibrary.asStateFlow()
@@ -170,6 +187,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var scanGeneration = 0L
     private var pendingScan: AppSettings? = null
     private var queueGeneration = 0L
+    private var queuePreviewJob: Job? = null
 
     init {
         viewModelScope.launch(Dispatchers.IO) { extractedStore.loadIfNeeded() }
@@ -179,6 +197,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (initial.autoCheckUpdates && !autoUpdateChecked) {
                 autoUpdateChecked = true
                 checkForUpdates()
+            }
+        }
+        viewModelScope.launch {
+            LibraryImportCoordinator.completedBatches.collect { state ->
+                val current = settingsStore.settingsFlow.first()
+                managedStorageMutex.withLock {
+                    updateManagedLibraryStats(current)
+                }
+                if (state.importedCount > 0 || state.deletedSourceCount > 0) {
+                    refreshLibraryInternal(current)
+                }
             }
         }
     }
@@ -263,7 +292,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pendingScan = null
                 val generation = scanGeneration
                 try {
-                    val result = repository.scanLibrary(next.scanDirectories, next.managedLibraryDir, next.rootModeEnabled)
+                    val result = repository.scanLibrary(
+                        scanDirs = next.scanDirectories,
+                        managedDir = next.managedLibraryDir,
+                        rootModeEnabled = next.rootModeEnabled
+                    )
                     withContext(Dispatchers.IO) {
                         extractedStore.pruneMissing()
                     }
@@ -384,6 +417,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun changeManagedStorage(message: Int, operation: suspend (AppSettings) -> AppSettings?) {
         viewModelScope.launch {
             val rescan = managedStorageMutex.withLock {
+                if (libraryImportState.value.isRunning) {
+                    _messages.tryEmit(appContext.getString(R.string.managed_busy_notice))
+                    return@withLock null
+                }
                 _managedStorageBusy.value = true
                 try {
                     operation(settingsStore.settingsFlow.first())
@@ -402,27 +439,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importWallpapers(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        changeManagedStorage(R.string.library_import_failed) { current ->
-            val result = repository.importWallpaperUris(uris, current.managedLibraryDir)
-            updateManagedLibraryStats(current)
-            val summaryParts = buildList {
-                if (result.imported > 0) {
-                    add(appContext.getString(R.string.library_import_success_fmt, result.imported))
+        if (_managedStorageBusy.value || libraryImportState.value.isRunning) {
+            _messages.tryEmit(appContext.getString(R.string.managed_busy_notice))
+            return
+        }
+        val jobs = uris.map { LibraryImportJobItem.ExternalUri(it) }
+        LibraryImportCoordinator.startImport(appContext, jobs, settings.value)
+    }
+
+    fun importLibraryWallpapers(
+        items: List<WallpaperItem>,
+        deleteSourceAfterImport: Boolean? = null
+    ) {
+        val candidates = items.filterNot { it.isManaged }
+        if (candidates.isEmpty()) return
+        viewModelScope.launch {
+            managedStorageMutex.withLock {
+                if (libraryImportState.value.isRunning) {
+                    _messages.tryEmit(appContext.getString(R.string.managed_busy_notice))
+                    return@withLock
                 }
-                if (result.duplicates > 0) {
-                    add(appContext.getString(R.string.library_import_duplicates_fmt, result.duplicates))
-                }
-                if (result.skippedUnsupported > 0) {
-                    add(appContext.getString(R.string.library_import_unsupported_fmt, result.skippedUnsupported))
+                _managedStorageBusy.value = true
+                try {
+                    val current = settingsStore.settingsFlow.first()
+                    val jobs = candidates.map { LibraryImportJobItem.LibraryItem(it) }
+                    val deleteOriginals = deleteSourceAfterImport ?: current.deleteSourceOnLibraryImport
+                    LibraryImportCoordinator.startImport(
+                        context = appContext,
+                        items = jobs,
+                        settings = current,
+                        deleteSourceAfterImport = deleteOriginals
+                    )
+                } finally {
+                    _managedStorageBusy.value = false
                 }
             }
-            val summary = summaryParts.joinToString(" · ").takeIf { it.isNotEmpty() }
-            val failure = result.firstError?.let { appContext.getString(R.string.library_import_failed, it) }
-            val message = listOfNotNull(summary, failure).joinToString("\n")
-            if (message.isNotEmpty()) {
-                _messages.emit(message)
-            }
-            current.takeIf { result.imported > 0 }
         }
     }
 
@@ -599,8 +650,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val fresh = items.filter { existingPaths.add(it.path) }
         if (fresh.isNotEmpty()) {
             _extractQueue.value = current + fresh
+            loadQueuePreviewsAsync(fresh)
         }
         return fresh.size
+    }
+
+    private fun loadQueuePreviewsAsync(items: List<QueueFileItem>) {
+        val generation = queueGeneration
+        val previousJob = queuePreviewJob
+        queuePreviewJob = viewModelScope.launch {
+            previousJob?.join()
+            for (item in items) {
+                if (generation != queueGeneration) break
+                if (_extractQueue.value.none { it.path == item.path }) continue
+                val info = try {
+                    repository.inspectQueueFilePreview(item.path, settings.value.rootModeEnabled)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    continue
+                }
+                if (info.previewPath == null && info.detailLabel == null) continue
+                if (generation != queueGeneration) break
+                val currentQueue = _extractQueue.value
+                if (currentQueue.none { it.path == item.path }) continue
+                _extractQueue.value = currentQueue.map { existing ->
+                    if (existing.path == item.path) {
+                        existing.copy(
+                            previewPath = info.previewPath ?: existing.previewPath,
+                            detailLabel = info.detailLabel ?: existing.detailLabel
+                        )
+                    } else {
+                        existing
+                    }
+                }
+            }
+        }
     }
 
     fun removeQueueItem(path: String) {
@@ -611,6 +696,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearQueue() {
         queueGeneration++
+        queuePreviewJob?.cancel()
+        queuePreviewJob = null
         val removed = _extractQueue.value
         _extractQueue.value = emptyList()
         removeCachedItems(removed)
@@ -649,6 +736,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissExtractionResult() {
         ExtractionCoordinator.dismissResult()
+        ExtractionNotifications.clearFinished(appContext)
+    }
+
+    fun cancelImport() {
+        LibraryImportCoordinator.requestCancel()
+    }
+
+    fun dismissImportResult() {
+        LibraryImportCoordinator.dismissResult(appContext)
     }
 
     fun setLiveAccentPreview(argb: Int?) {
@@ -676,14 +772,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetSettings() {
         viewModelScope.launch {
-            _liveAccentPreviewArgb.value = null
-            RootRepkgClient.disconnect(appContext)
-            _rootAuthFailed.value = false
             val defaults = managedStorageMutex.withLock {
-                settingsStore.resetToDefaults()
-                settingsStore.settingsFlow.first().also { updateManagedLibraryStats(it) }
+                if (libraryImportState.value.isRunning) {
+                    _messages.tryEmit(appContext.getString(R.string.managed_busy_notice))
+                    return@withLock null
+                }
+                _managedStorageBusy.value = true
+                try {
+                    _liveAccentPreviewArgb.value = null
+                    RootRepkgClient.disconnect(appContext)
+                    _rootAuthFailed.value = false
+                    settingsStore.resetToDefaults()
+                    settingsStore.settingsFlow.first().also { updateManagedLibraryStats(it) }
+                } finally {
+                    _managedStorageBusy.value = false
+                }
             }
-            refreshLibraryInternal(defaults)
+            if (defaults != null) refreshLibraryInternal(defaults)
         }
     }
 

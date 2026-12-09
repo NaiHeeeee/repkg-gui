@@ -60,13 +60,27 @@
     <string name="library_scanning">正在掃描…</string>
     <string name="library_import_success_fmt">已匯入 %1$d 張桌布</string>
     <string name="library_import_failed">匯入失敗：%1$s</string>
+    <string name="library_managed_badge">已匯入</string>
+    <string name="library_selected_count_fmt">已選擇 %1$d 項</string>
+    <string name="library_select_all_unmanaged">全選未匯入</string>
+    <string name="library_deselect_all">取消全選</string>
+    <string name="library_batch_import_fmt">匯入至匯入儲存（%1$d）</string>
+    <string name="library_importing_progress_fmt">正在匯入 %1$d/%2$d · %3$s</string>
+    <string name="library_all_already_managed">目前桌布皆已在匯入儲存中</string>
 
     <!-- Wallpaper Detail Sheet -->
+    <string name="detail_storage_source">儲存來源</string>
+    <string name="detail_source_managed">匯入儲存</string>
+    <string name="detail_source_local">本機掃描資料夾</string>
+    <string name="detail_source_root">私有目錄（Root）</string>
+    <string name="detail_import_to_managed">匯入至匯入儲存</string>
     <string name="detail_type">類型</string>
     <string name="detail_rating">分級</string>
     <string name="detail_size">檔案大小</string>
     <string name="detail_entries">包內項目</string>
     <string name="detail_tex_count">TEX 資源</string>
+    <string name="detail_resolution">解析度</string>
+    <string name="detail_tex_format">紋理格式</string>
     <string name="detail_path">檔案路徑</string>
     <string name="detail_description">簡介</string>
     <string name="detail_tags">標籤</string>
@@ -106,13 +120,29 @@
     <!-- Notification -->
     <string name="notif_title_running">正在提取桌布</string>
     <string name="notif_title_done">提取完成</string>
+    <string name="notif_title_importing">正在匯入桌布</string>
+    <string name="notif_title_import_done">匯入完成</string>
+    <string name="notif_title_import_failed">匯入失敗</string>
     <string name="notif_action_cancel">取消</string>
-    <string name="notif_channel_live_name">桌布提取即時更新</string>
-    <string name="notif_channel_live_desc">顯示桌布提取進度和結果</string>
+    <string name="notif_channel_tasks_name">桌布提取與匯入</string>
+    <string name="notif_channel_tasks_desc">顯示桌布提取與匯入的進度及完成結果。</string>
     <string name="notif_chip_extracting">提取中</string>
+    <string name="notif_chip_importing">匯入中</string>
     <string name="notif_chip_done">完成</string>
     <string name="notif_chip_errors">含錯誤</string>
     <string name="notif_action_dismiss">關閉</string>
+    <string name="import_cancelled_msg">已取消匯入</string>
+    <string name="import_timeout">匯入已逾時</string>
+    <string name="import_failed_count_fmt">失敗 %1$d 項</string>
+    <string name="import_open_folder">開啟匯入儲存</string>
+    <string name="import_deleted_sources_fmt">已刪除 %1$d 個原檔案</string>
+    <string name="import_delete_source_failed_fmt">%1$d 個原檔案未刪除</string>
+    <string name="managed_delete_source_after_import">匯入後刪除原檔案</string>
+    <string name="managed_delete_source_after_import_desc">從桌布庫匯入至匯入儲存後刪除原檔案，每次匯入前將二次確認</string>
+    <string name="import_delete_confirm_title">匯入並刪除原檔案？</string>
+    <string name="import_delete_single_confirm_message">將「%1$s」的桌布檔案（.pkg、.mpkg 或 .tex）匯入至匯入儲存後，永久刪除原桌布檔案。同資料夾中獨立的 project.json 和預覽圖會留在原處。匯入失敗時保留原桌布檔案。</string>
+    <string name="import_delete_batch_confirm_message">將所選 %1$d 個桌布檔案（.pkg、.mpkg 或 .tex）匯入至匯入儲存後，永久刪除原桌布檔案？同資料夾中獨立的 project.json 和預覽圖會留在原處。匯入失敗的項目會保留原桌布檔案。</string>
+    <string name="import_delete_confirm_action">匯入並刪除</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">設定</string>
@@ -253,6 +283,7 @@
     <string name="managed_migrate">移動並切換</string>
     <string name="managed_switch_only">僅切換資料夾</string>
     <string name="managed_operation_failed">操作失敗：%1$s</string>
+    <string name="managed_busy_notice">匯入儲存正在忙碌，請稍候</string>
     <string name="managed_clear_result">已刪除 %1$d 個檔案 · %2$d 個失敗</string>
     <string name="managed_migrate_result">已移動 %1$d 個檔案 · %2$d 個原檔未刪除</string>
     <string name="library_import_skipped">已匯入 %1$d 個 · 略過 %2$d 個不支援的檔案</string>

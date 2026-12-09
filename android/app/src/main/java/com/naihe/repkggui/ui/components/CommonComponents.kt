@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +61,8 @@ import com.kyant.backdrop.effects.vibrancy
 import com.naihe.repkggui.R
 import com.naihe.repkggui.service.ExtractionNotificationSpec
 import com.naihe.repkggui.service.ExtractionState
+import com.naihe.repkggui.service.LibraryImportState
+import com.naihe.repkggui.service.formatLibraryImportSummary
 
 @Composable
 fun AllFilesPermissionCard(
@@ -339,7 +342,7 @@ fun FloatingExtractionPill(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = stringResource(R.string.extract_cancel),
+                                text = stringResource(R.string.action_cancel),
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
@@ -446,6 +449,215 @@ fun FloatingExtractionPill(
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.extract_dismiss),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (state.errors.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = state.errors.first(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Global floating library-import status capsule matching [FloatingExtractionPill],
+ * remaining visible across all tabs during import and completion.
+ */
+@Composable
+fun FloatingImportPill(
+    state: LibraryImportState,
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit,
+    onOpenFolder: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val tint = MaterialTheme.colorScheme.surfaceContainerLow
+    Box(
+        modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { RoundedCornerShape(24.dp) },
+                effects = {
+                    vibrancy()
+                    blur(10.dp.toPx())
+                    lens(9.dp.toPx(), 11.dp.toPx())
+                },
+                onDrawSurface = { drawRect(tint.copy(alpha = 0.82f)) }
+            )
+    ) {
+        AnimatedContent(
+            targetState = state.isRunning,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            transitionSpec = {
+                val pillScaleSpec = spring<Float>(dampingRatio = 0.88f, stiffness = 460f)
+                (fadeIn(tween(150)) + scaleIn(pillScaleSpec, initialScale = 0.96f))
+                    .togetherWith(fadeOut(tween(120)) + scaleOut(pillScaleSpec, targetScale = 0.98f))
+                    .using(null)
+            },
+            label = "Import pill state"
+        ) { isRunning ->
+            if (isRunning) {
+                Column {
+                    val progress = ExtractionNotificationSpec.progress(
+                        currentFileIndex = state.currentFileIndex,
+                        totalFiles = state.totalFiles,
+                        currentEntry = if (state.currentFileHasByteProgress) state.currentFileProgressPermille else 0,
+                        totalEntries = if (state.currentFileHasByteProgress) 1000 else 0,
+                        extractingLabel = ""
+                    )
+                    val percent = progress.percent
+                    val targetProgress = percent / 100f
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = targetProgress,
+                        animationSpec = spring(dampingRatio = 1f, stiffness = 280f, visibilityThreshold = 0.001f),
+                        label = "Import batch progress"
+                    )
+                    val indeterminate = progress.indeterminate
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!indeterminate) {
+                            CircularProgressIndicator(
+                                progress = { animatedProgress },
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.6.dp,
+                                strokeCap = StrokeCap.Round
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.6.dp
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.library_importing_progress_fmt,
+                                    state.currentFileIndex.coerceAtLeast(1),
+                                    state.totalFiles.coerceAtLeast(1),
+                                    state.currentFileName
+                                ),
+                                modifier = Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!indeterminate) {
+                                val displayedPercent = if (animatedProgress == targetProgress) {
+                                    percent
+                                } else {
+                                    (animatedProgress * 100).toInt()
+                                }
+                                Text(
+                                    text = "$displayedPercent%",
+                                    modifier = Modifier
+                                        .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = onCancel,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_cancel),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    ExtractionProgressBar(
+                        progress = { animatedProgress },
+                        indeterminate = indeterminate,
+                        running = state.isRunning
+                    )
+                }
+            } else {
+                Column {
+                    val hasError = state.hasErrors() || state.cancelled
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (hasError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(when {
+                                    state.cancelled -> R.string.import_cancelled_msg
+                                    state.batchError != null -> R.string.notif_title_import_failed
+                                    else -> R.string.notif_title_import_done
+                                }),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val summary = formatLibraryImportSummary(context, state)
+                            if (summary.isNotEmpty()) {
+                                Text(
+                                    text = summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (state.targetDir.isNotBlank() && state.importedCount > 0) {
+                            IconButton(
+                                onClick = { onOpenFolder(state.targetDir) },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = stringResource(R.string.import_open_folder),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_close),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )

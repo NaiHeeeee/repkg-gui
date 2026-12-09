@@ -174,9 +174,14 @@ pub fn extract_package_entry_to_file(
     let Some(bytes) = read_package_entry_by_name(package_path, entry_name, max_bytes)? else {
         return Ok(false);
     };
-    if let Some(parent) = out_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(out_path, bytes)?;
+    let parent = out_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(&bytes)?;
+    temp.flush()?;
+    temp.persist(out_path).map_err(|err| err.error)?;
     Ok(true)
 }

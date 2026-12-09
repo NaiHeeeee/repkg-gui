@@ -1,8 +1,9 @@
 use jni::objects::{JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
-use repkg_core::info::{inspect_package_summary, PackageInspection};
+use repkg_core::info::{inspect_package_summary, inspect_tex_summary, PackageInspection, TexInspection};
 use repkg_core::package::{extract_package_entry_to_file, read_package_entry_by_name};
+use repkg_core::tex_converter::{render_package_entry_preview, render_tex_preview};
 use repkg_core::{
     extract_file_preserving_entries, path_safety, ExtractProgress, ExtractRequest, FilterMode,
 };
@@ -131,6 +132,14 @@ pub struct MobileExtractResponse {
 pub struct MobileInspectResponse {
     pub ok: bool,
     pub inspection: Option<PackageInspection>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileTexInspectResponse {
+    pub ok: bool,
+    pub inspection: Option<TexInspection>,
     pub error: Option<String>,
 }
 
@@ -564,6 +573,102 @@ pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_extractPreviewTo
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_inspectTex<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jstring {
+    let response = match env.get_string(&path) {
+        Ok(jstr) => {
+            let path_str = jstr.to_string_lossy();
+            match inspect_tex_summary(Path::new(path_str.as_ref())) {
+                Ok(inspection) => MobileTexInspectResponse {
+                    ok: true,
+                    inspection: Some(inspection),
+                    error: None,
+                },
+                Err(err) => MobileTexInspectResponse {
+                    ok: false,
+                    inspection: None,
+                    error: Some(err.to_string()),
+                },
+            }
+        }
+        Err(err) => MobileTexInspectResponse {
+            ok: false,
+            inspection: None,
+            error: Some(format!("Invalid path string: {err}")),
+        },
+    };
+    let json = serde_json::to_string(&response).unwrap_or_else(|_| {
+        r#"{"ok":false,"inspection":null,"error":"JSON serialization failed"}"#.to_owned()
+    });
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_renderPreviewToFile<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    input_path: JString<'local>,
+    entry_name: JString<'local>,
+    max_edge: jint,
+    out_base_path: JString<'local>,
+) -> jstring {
+    let rendered = (|| -> Result<String, String> {
+        let input = env
+            .get_string(&input_path)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned();
+        let entry = if entry_name.is_null() {
+            String::new()
+        } else {
+            env.get_string(&entry_name)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .into_owned()
+        };
+        let out_base = env
+            .get_string(&out_base_path)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned();
+        let max_edge = max_edge.clamp(64, 4096) as u32;
+        let preview = if entry.is_empty() {
+            let file = fs::File::open(&input).map_err(|e| e.to_string())?;
+            let mut reader = io::BufReader::new(file);
+            render_tex_preview(&mut reader, max_edge).map_err(|e| e.to_string())?
+        } else {
+            render_package_entry_preview(
+                Path::new(&input),
+                &entry,
+                max_edge,
+                MAX_EMBEDDED_PREVIEW_BYTES,
+            )
+            .map_err(|e| e.to_string())?
+        };
+        let final_path = format!("{out_base}.{}", preview.extension);
+        let final_ref = Path::new(&final_path);
+        let parent = final_ref
+            .parent()
+            .ok_or_else(|| "Missing output parent directory".to_owned())?;
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        temp.write_all(&preview.bytes).map_err(|e| e.to_string())?;
+        temp.flush().map_err(|e| e.to_string())?;
+        temp.persist(final_ref).map_err(|e| e.to_string())?;
+        Ok(final_path)
+    })();
+
+    match rendered {
+        Ok(path) => to_jstring(&mut env, &path),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_extractFile<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
@@ -649,6 +754,173 @@ pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_cancelExtraction
     token_id: jlong,
 ) {
     request_cancel(token_id);
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn unlink_regular_if_unchanged(
+    path: &str,
+    expected_dev: i64,
+    expected_ino: i64,
+    expected_size: i64,
+    expected_mtime_sec: i64,
+    expected_mtime_nsec: i64,
+) -> bool {
+    use std::ffi::CString;
+    if !path.starts_with('/') || path.contains('\0') || expected_size < 0 || expected_mtime_nsec < 0 {
+        return false;
+    }
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() || segments.iter().any(|&s| s == "." || s == "..") {
+        return false;
+    }
+    let Some(root_c) = CString::new("/").ok() else {
+        return false;
+    };
+    let mut dir_fd = unsafe {
+        libc::open(
+            root_c.as_ptr(),
+            libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_DIRECTORY,
+        )
+    };
+    if dir_fd < 0 {
+        return false;
+    }
+    for part in &segments[..segments.len() - 1] {
+        let Ok(part_c) = CString::new(*part) else {
+            unsafe { libc::close(dir_fd) };
+            return false;
+        };
+        let next_fd = unsafe {
+            libc::openat(
+                dir_fd,
+                part_c.as_ptr(),
+                libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_DIRECTORY,
+            )
+        };
+        unsafe { libc::close(dir_fd) };
+        if next_fd < 0 {
+            return false;
+        }
+        dir_fd = next_fd;
+    }
+    let Ok(leaf_c) = CString::new(*segments.last().unwrap()) else {
+        unsafe { libc::close(dir_fd) };
+        return false;
+    };
+    let matches_source = |fd, name: &std::ffi::CStr| {
+        let mut stat_buf: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstatat(fd, name.as_ptr(), &mut stat_buf, libc::AT_SYMLINK_NOFOLLOW) }
+            != 0
+        {
+            return false;
+        }
+        let is_regular = (stat_buf.st_mode as u32 & libc::S_IFMT as u32) == libc::S_IFREG as u32;
+        let matches_dev = (stat_buf.st_dev as u64) == (expected_dev as u64);
+        let matches_ino = (stat_buf.st_ino as u64) == (expected_ino as u64);
+        let matches_size = (stat_buf.st_size as i64) == expected_size;
+        let matches_mtime = (stat_buf.st_mtime as i64) == expected_mtime_sec
+            && (stat_buf.st_mtime_nsec as i64) == expected_mtime_nsec;
+        is_regular && matches_dev && matches_ino && matches_size && matches_mtime
+    };
+    let unlinked = matches_source(dir_fd, &leaf_c)
+        && isolate_and_unlink(dir_fd, &leaf_c, matches_source);
+    unsafe { libc::close(dir_fd) };
+    unlinked
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn isolate_and_unlink(
+    source_fd: libc::c_int,
+    leaf: &std::ffi::CStr,
+    matches_source: impl Fn(libc::c_int, &std::ffi::CStr) -> bool,
+) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let anchored_parent = format!("/proc/self/fd/{source_fd}");
+    let Ok(temp) = tempfile::Builder::new()
+        .prefix(".repkg-import-recovery-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(anchored_parent)
+    else {
+        return false;
+    };
+    // A mismatched file must survive even if restoration fails or a new file occupies its name.
+    let recovery = temp.keep();
+    let name = std::ffi::CString::new(recovery.file_name().unwrap().as_bytes()).unwrap();
+    let recovery_fd = unsafe {
+        libc::openat(
+            source_fd,
+            name.as_ptr(),
+            libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_DIRECTORY,
+        )
+    };
+    let mut removed = false;
+    if recovery_fd >= 0 {
+        if unsafe { libc::renameat(source_fd, leaf.as_ptr(), recovery_fd, leaf.as_ptr()) } == 0 {
+            removed = matches_source(recovery_fd, leaf)
+                && unsafe { libc::unlinkat(recovery_fd, leaf.as_ptr(), 0) } == 0;
+            if !removed {
+                unsafe {
+                    libc::syscall(
+                        libc::SYS_renameat2,
+                        recovery_fd,
+                        leaf.as_ptr(),
+                        source_fd,
+                        leaf.as_ptr(),
+                        libc::RENAME_NOREPLACE,
+                    );
+                }
+            }
+        }
+        unsafe { libc::close(recovery_fd) };
+    }
+    unsafe { libc::unlinkat(source_fd, name.as_ptr(), libc::AT_REMOVEDIR) };
+    removed
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn unlink_regular_if_unchanged(
+    _path: &str,
+    _expected_dev: i64,
+    _expected_ino: i64,
+    _expected_size: i64,
+    _expected_mtime_sec: i64,
+    _expected_mtime_nsec: i64,
+) -> bool {
+    false
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_unlinkRegularIfUnchanged<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+    expected_dev: jlong,
+    expected_ino: jlong,
+    expected_size: jlong,
+    expected_mtime_sec: jlong,
+    expected_mtime_nsec: jlong,
+) -> jboolean {
+    let ok = env
+        .get_string(&path)
+        .ok()
+        .map(|s| {
+            unlink_regular_if_unchanged(
+                s.to_string_lossy().as_ref(),
+                expected_dev,
+                expected_ino,
+                expected_size,
+                expected_mtime_sec,
+                expected_mtime_nsec,
+            )
+        })
+        .unwrap_or(false);
+    if ok {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }
 
 #[cfg(test)]
@@ -807,5 +1079,90 @@ mod tests {
         assert!(!resp.ok);
         assert!(resp.cancelled);
         assert!(!out_dir.join("cancel_folder").exists());
+    }
+
+    #[test]
+    fn mobile_inspection_serializes_bounded_preview_candidates_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.pkg");
+        let mut package = Package {
+            magic: "PKGV0001".into(),
+            entries: [
+                "materials/background.tex",
+                "cover.png",
+                "materials/bg_mask.tex",
+                "effects/particle.tex",
+            ]
+            .into_iter()
+            .map(|name| PackageEntry::new(name.into(), vec![1]))
+            .collect(),
+            data_start: 0,
+        };
+        write_package(&mut fs::File::create(&path).unwrap(), &mut package).unwrap();
+        let response = MobileInspectResponse {
+            ok: true,
+            inspection: Some(inspect_package_summary(&path).unwrap()),
+            error: None,
+        };
+        let json = serde_json::to_value(response).unwrap();
+        assert_eq!(
+            json["inspection"]["preview_candidates"],
+            serde_json::json!(["materials/background.tex", "cover.png", "materials/bg_mask.tex"])
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn isolation_retains_both_files_when_original_name_is_reused() {
+        use std::os::fd::AsRawFd;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.pkg");
+        fs::write(&path, "unmatched package").unwrap();
+        let parent = fs::File::open(dir.path()).unwrap();
+        let leaf = std::ffi::CString::new("source.pkg").unwrap();
+        assert!(!isolate_and_unlink(parent.as_raw_fd(), &leaf, |_, _| {
+            assert!(!path.exists());
+            fs::write(&path, "new package").unwrap();
+            false
+        }));
+        let retained = fs::read_dir(dir.path()).unwrap().flatten()
+            .find(|entry| entry.file_type().unwrap().is_dir()).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), "new package");
+        assert_eq!(fs::read_to_string(retained.path().join("source.pkg")).unwrap(), "unmatched package");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unlink_refuses_replacement_inode_and_symlink_ancestor() {
+        use std::os::unix::fs::{symlink, MetadataExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.pkg");
+        fs::write(&source, "old package").unwrap();
+        let opened = fs::File::open(&source).unwrap();
+        let identity = opened.metadata().unwrap();
+        let unlink = |path: &Path| {
+            unlink_regular_if_unchanged(
+                path.to_str().unwrap(),
+                identity.dev() as i64,
+                identity.ino() as i64,
+                identity.size() as i64,
+                identity.mtime(),
+                identity.mtime_nsec(),
+            )
+        };
+        let moved = dir.path().join("moved.pkg");
+        fs::rename(&source, &moved).unwrap();
+        fs::write(&source, "new package").unwrap();
+        assert!(!unlink(&source));
+        assert_eq!(fs::read_to_string(&source).unwrap(), "new package");
+
+        let alias = dir.path().join("alias");
+        symlink(dir.path(), &alias).unwrap();
+        assert!(!unlink(&alias.join("moved.pkg")));
+        assert!(moved.is_file());
+        assert!(unlink(&moved));
+        assert!(!moved.exists());
     }
 }

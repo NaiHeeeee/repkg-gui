@@ -60,13 +60,27 @@
     <string name="library_scanning">Scanning…</string>
     <string name="library_import_success_fmt">Imported %1$d wallpaper(s)</string>
     <string name="library_import_failed">Import failed: %1$s</string>
+    <string name="library_managed_badge">Imported</string>
+    <string name="library_selected_count_fmt">%1$d selected</string>
+    <string name="library_select_all_unmanaged">Select all unimported</string>
+    <string name="library_deselect_all">Deselect all</string>
+    <string name="library_batch_import_fmt">Import to Storage (%1$d)</string>
+    <string name="library_importing_progress_fmt">Importing %1$d/%2$d · %3$s</string>
+    <string name="library_all_already_managed">All visible wallpapers are already in Import Storage</string>
 
     <!-- Wallpaper Detail Sheet -->
+    <string name="detail_storage_source">Source</string>
+    <string name="detail_source_managed">Import Storage</string>
+    <string name="detail_source_local">Local Scan Folder</string>
+    <string name="detail_source_root">Private Folder (Root)</string>
+    <string name="detail_import_to_managed">Import to Storage</string>
     <string name="detail_type">Type</string>
     <string name="detail_rating">Rating</string>
     <string name="detail_size">File Size</string>
     <string name="detail_entries">Entries</string>
     <string name="detail_tex_count">TEX Assets</string>
+    <string name="detail_resolution">Resolution</string>
+    <string name="detail_tex_format">Texture Format</string>
     <string name="detail_path">Location</string>
     <string name="detail_description">Description</string>
     <string name="detail_tags">Tags</string>
@@ -106,13 +120,29 @@
     <!-- Notification -->
     <string name="notif_title_running">Extracting Wallpapers</string>
     <string name="notif_title_done">Extraction Complete</string>
+    <string name="notif_title_importing">Importing Wallpapers</string>
+    <string name="notif_title_import_done">Import Complete</string>
+    <string name="notif_title_import_failed">Import Failed</string>
     <string name="notif_action_cancel">Cancel</string>
-    <string name="notif_channel_live_name">Wallpaper Extraction Live Updates</string>
-    <string name="notif_channel_live_desc">Shows wallpaper extraction progress and results</string>
+    <string name="notif_channel_tasks_name">Wallpaper Extraction and Import</string>
+    <string name="notif_channel_tasks_desc">Shows progress and completion results for wallpaper extraction and import.</string>
     <string name="notif_chip_extracting">Extract</string>
+    <string name="notif_chip_importing">Import</string>
     <string name="notif_chip_done">Done</string>
     <string name="notif_chip_errors">Errors</string>
     <string name="notif_action_dismiss">Dismiss</string>
+    <string name="import_cancelled_msg">Import cancelled</string>
+    <string name="import_timeout">Import timed out</string>
+    <string name="import_failed_count_fmt">%1$d failed</string>
+    <string name="import_open_folder">Open Import Storage</string>
+    <string name="import_deleted_sources_fmt">Deleted %1$d original(s)</string>
+    <string name="import_delete_source_failed_fmt">%1$d original(s) could not be deleted</string>
+    <string name="managed_delete_source_after_import">Delete Original After Import</string>
+    <string name="managed_delete_source_after_import_desc">Delete source files after importing from Library to Import Storage (asks for confirmation each time)</string>
+    <string name="import_delete_confirm_title">Import and Delete Original?</string>
+    <string name="import_delete_single_confirm_message">“%1$s” will be imported to Import Storage, then its original wallpaper file (.pkg, .mpkg, or .tex) will be permanently deleted. Any separate project.json and preview images stay in the original folder. The original wallpaper file is kept if import fails.</string>
+    <string name="import_delete_batch_confirm_message">Import %1$d selected wallpaper files (.pkg, .mpkg, or .tex) and permanently delete the originals? Any separate project.json and preview images stay in the original folders. Original wallpaper files are kept for items that fail to import.</string>
+    <string name="import_delete_confirm_action">Import &amp; Delete</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">Settings</string>
@@ -253,6 +283,7 @@
     <string name="managed_migrate">Move and Switch</string>
     <string name="managed_switch_only">Switch Only</string>
     <string name="managed_operation_failed">Operation failed: %1$s</string>
+    <string name="managed_busy_notice">Import storage is busy, please wait</string>
     <string name="managed_clear_result">Deleted %1$d · %2$d failed</string>
     <string name="managed_migrate_result">Moved %1$d · %2$d originals kept</string>
     <string name="library_import_skipped">Imported %1$d · skipped %2$d unsupported</string>

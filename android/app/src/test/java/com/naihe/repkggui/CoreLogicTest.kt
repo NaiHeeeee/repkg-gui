@@ -7,6 +7,7 @@ import com.naihe.repkggui.core.AppSettings
 import com.naihe.repkggui.core.ExtractFilterMode
 import com.naihe.repkggui.core.ExtractedRecordAvailability
 import com.naihe.repkggui.core.ExtractedWallpaperRecord
+import com.naihe.repkggui.core.ExtractedTexOutput
 import com.naihe.repkggui.core.ExtractedWallpaperStore
 import com.naihe.repkggui.core.LibrarySortMode
 import com.naihe.repkggui.core.ManagedLibraryStats
@@ -210,7 +211,7 @@ class CoreLogicTest {
     fun managedImportFiltersExtensionsAndDiscardsInterruptedCopy() {
         val root = createTempDirectory().toFile()
         try {
-            for (name in listOf(null, "", "wallpaper", "wallpaper.pkg.exe", "wallpaper.tex")) {
+            for (name in listOf(null, "", "wallpaper", "wallpaper.pkg.exe", "notes.txt")) {
                 assertEquals(
                     PackageImportOutcome.UNSUPPORTED,
                     ManagedWallpaperFiles.importPackage(root, name) {
@@ -225,6 +226,10 @@ class CoreLogicTest {
             assertEquals(
                 PackageImportOutcome.IMPORTED,
                 ManagedWallpaperFiles.importPackage(root, "two.mpkg") { "two".byteInputStream() }
+            )
+            assertEquals(
+                PackageImportOutcome.IMPORTED,
+                ManagedWallpaperFiles.importPackage(root, "three.tex") { "three".byteInputStream() }
             )
             assertThrows(IOException::class.java) {
                 ManagedWallpaperFiles.importPackage(root, "interrupted.pkg") {
@@ -241,9 +246,10 @@ class CoreLogicTest {
                     }
                 }
             }
-            assertEquals(setOf("one.PKG", "two.mpkg"), root.list()!!.asList().toSet())
+            assertEquals(setOf("one.PKG", "two.mpkg", "three.tex"), root.list()!!.asList().toSet())
             assertEquals("one", File(root, "one.PKG").readText())
             assertEquals("two", File(root, "two.mpkg").readText())
+            assertEquals("three", File(root, "three.tex").readText())
         } finally {
             root.deleteRecursively()
         }
@@ -297,6 +303,184 @@ class CoreLogicTest {
             )
             assertEquals("payload-alpha", File(root, "existing.pkg").readText())
             assertEquals("updated-content", File(root, "existing_1.pkg").readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun preferredLibraryImportFileNameUsesSanitizedTitleAndPreservesExtension() {
+        assertEquals(
+            "亚托莉 4K.mpkg",
+            ManagedWallpaperFiles.preferredLibraryImportFileName("亚托莉 4K", "3326873240.mpkg")
+        )
+        assertEquals(
+            "Night_City_4K.pkg",
+            ManagedWallpaperFiles.preferredLibraryImportFileName("Night:City/4K?", "scene.PKG")
+        )
+        assertEquals(
+            "Demo.mpkg",
+            ManagedWallpaperFiles.preferredLibraryImportFileName("Demo.mpkg", "12345.mpkg")
+        )
+        assertEquals(
+            "fallback.mpkg",
+            ManagedWallpaperFiles.preferredLibraryImportFileName("   ", "fallback.mpkg")
+        )
+        assertEquals(
+            "fallback.pkg",
+            ManagedWallpaperFiles.preferredLibraryImportFileName("...", "fallback.pkg")
+        )
+        assertEquals(
+            "fallback.pkg",
+            ManagedWallpaperFiles.preferredLibraryImportFileName("???///", "fallback.pkg")
+        )
+
+        val longAscii = "A".repeat(260)
+        val longAsciiResult = ManagedWallpaperFiles.preferredLibraryImportFileName(longAscii, "99.mpkg")
+        assertTrue(longAsciiResult.endsWith(".mpkg"))
+        assertTrue(longAsciiResult.toByteArray(Charsets.UTF_8).size <= 205)
+
+        val longCjk = "星".repeat(100) // 300 UTF-8 bytes
+        val longCjkResult = ManagedWallpaperFiles.preferredLibraryImportFileName(longCjk, "99.mpkg")
+        assertTrue(longCjkResult.endsWith(".mpkg"))
+        assertTrue(longCjkResult.toByteArray(Charsets.UTF_8).size <= 205)
+
+        val emojiTitle = "A".repeat(198) + "🌸🌸"
+        val emojiResult = ManagedWallpaperFiles.preferredLibraryImportFileName(emojiTitle, "99.mpkg")
+        assertTrue(emojiResult.endsWith(".mpkg"))
+        assertFalse(emojiResult.any { Character.isHighSurrogate(it) || Character.isLowSurrogate(it) })
+        assertTrue(emojiResult.toByteArray(Charsets.UTF_8).size <= 205)
+    }
+
+    @Test
+    fun libraryImportWithTitleNameDeduplicatesAgainstNumericManagedFile() {
+        val root = createTempDirectory("repkg-title-import").toFile()
+        try {
+            File(root, "3326873240.mpkg").writeText("shared-wallpaper-bytes")
+            val index = ManagedWallpaperFiles.createDuplicateIndex(root)
+            val preferred = ManagedWallpaperFiles.preferredLibraryImportFileName("星空的回忆", "3326873240.mpkg")
+            assertEquals("星空的回忆.mpkg", preferred)
+
+            assertEquals(
+                PackageImportOutcome.DUPLICATE,
+                ManagedWallpaperFiles.importPackage(root, preferred, index) {
+                    "shared-wallpaper-bytes".byteInputStream()
+                }
+            )
+            assertEquals(
+                PackageImportOutcome.IMPORTED,
+                ManagedWallpaperFiles.importPackage(root, preferred, index) {
+                    "new-wallpaper-bytes".byteInputStream()
+                }
+            )
+            assertEquals(setOf("3326873240.mpkg", "星空的回忆.mpkg"), root.list()!!.asList().toSet())
+            assertEquals("new-wallpaper-bytes", File(root, "星空的回忆.mpkg").readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun managedImportReportsByteProgressAndCleansTempOnCancel() {
+        val root = createTempDirectory("repkg-import-progress").toFile()
+        try {
+            val payload = ByteArray(150 * 1024) { (it % 127).toByte() }
+            val progressTicks = mutableListOf<Long>()
+            assertEquals(
+                PackageImportOutcome.IMPORTED,
+                ManagedWallpaperFiles.importPackage(
+                    root = root,
+                    displayName = "progress.mpkg",
+                    onBytesCopied = { progressTicks.add(it) }
+                ) { payload.inputStream() }
+            )
+            assertTrue(progressTicks.isNotEmpty())
+            assertEquals(payload.size.toLong(), progressTicks.last())
+
+            var cancelAfterFirstChunk = false
+            assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+                ManagedWallpaperFiles.importPackage(
+                    root = root,
+                    displayName = "cancelled.mpkg",
+                    isCancelled = { cancelAfterFirstChunk },
+                    onBytesCopied = { cancelAfterFirstChunk = true }
+                ) { payload.inputStream() }
+            }
+            assertEquals(setOf("progress.mpkg"), root.list()!!.asList().toSet())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun extractedOutputTexExclusionPreservesManagedAndExternalTex() {
+        val outputDir = "/storage/emulated/0/Download/RePKG-GUI"
+        val managedDir = "$outputDir/Library"
+        val output = "$outputDir/MyWallpaper/materials/bg.tex"
+        val managed = "$managedDir/hero.tex"
+        val known = mapOf(output to ExtractedTexOutput(10, 1), managed to ExtractedTexOutput(10, 1))
+        fun skips(path: String, mtime: Long = 1) =
+            WallpaperRepository.shouldSkipExtractedTex(path, 10, mtime, known, managedDir)
+        assertTrue(skips(output))
+        assertFalse(skips(output, mtime = 2))
+        assertFalse(skips(managed))
+        assertFalse(skips("$outputDir/MyWallpaper/standalone.tex"))
+    }
+
+    @Test
+    fun cancellationAfterAtomicPublishStillReturnsImportedOutcome() {
+        val managed = createTempDirectory("repkg-publish").toFile()
+        try {
+            var cancelled = false
+            val outcome = ManagedWallpaperFiles.importPackage(
+                root = managed,
+                displayName = "scene.pkg",
+                isCancelled = { cancelled },
+                onDestination = { file, duplicateHash ->
+                    assertEquals("package bytes", file.readText())
+                    assertNull(duplicateHash)
+                    cancelled = true
+                }
+            ) { "package bytes".byteInputStream() }
+            assertTrue(cancelled)
+            assertEquals(PackageImportOutcome.IMPORTED, outcome)
+            assertEquals(listOf("scene.pkg"), managed.list()?.toList())
+        } finally {
+            managed.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun onlyExternalSupportedFilesAreEligibleForSourceDeletionAndDeletionDefaultsOff() {
+        assertFalse(AppSettings().deleteSourceOnLibraryImport)
+
+        val root = createTempDirectory("repkg-delete-source").toFile()
+        try {
+            val managed = File(root, "managed").apply { mkdir() }
+            val scan = File(root, "scan").apply { mkdir() }
+            val managedFile = File(managed, "inside.mpkg").apply { writeText("keep") }
+            val externalPkg = File(scan, "scene.pkg").apply { writeText("pkg") }
+            val externalTex = File(scan, "hero.tex").apply { writeText("tex") }
+            val externalTxt = File(scan, "notes.txt").apply { writeText("txt") }
+
+            assertFalse(ManagedWallpaperFiles.isExternalImportSource(managedFile, managed))
+            assertFalse(ManagedWallpaperFiles.isExternalImportSource(externalTxt, managed))
+            assertTrue(ManagedWallpaperFiles.isExternalImportSource(externalPkg, managed))
+            assertTrue(ManagedWallpaperFiles.isExternalImportSource(externalTex, managed))
+            assertFalse(ManagedWallpaperFiles.isExternalImportSource(File(scan, "../scan/scene.pkg"), managed))
+
+            val heicFile = File(scan, "photo.heic").apply {
+                writeBytes(byteArrayOf(0, 0, 0, 24, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'h'.code.toByte(), 'e'.code.toByte(), 'i'.code.toByte(), 'c'.code.toByte()))
+            }
+            assertEquals("jpg", StorageAccess.detectImageOrVideoExtension(heicFile, "jpg"))
+            val mp4File = File(scan, "clip.bin").apply {
+                writeBytes(byteArrayOf(0, 0, 0, 24, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte()))
+            }
+            assertEquals("mp4", StorageAccess.detectImageOrVideoExtension(mp4File, "jpg"))
+
+            assertThrows(IllegalArgumentException::class.java) {
+                requireAbsolutePath("//")
+            }
         } finally {
             root.deleteRecursively()
         }
@@ -910,7 +1094,8 @@ class CoreLogicTest {
         assertFalse(StorageAccess.isSupportedExtractFile("readme.txt"))
 
         assertTrue(StorageAccess.isSupportedLibraryFile("wall.mpkg"))
-        assertFalse(StorageAccess.isSupportedLibraryFile("bg.tex"))
+        assertTrue(StorageAccess.isSupportedLibraryFile("bg.tex"))
+        assertFalse(StorageAccess.isSupportedLibraryFile("readme.txt"))
 
         assertEquals("a_b_c.mpkg", StorageAccess.sanitizeLocalFileName("a:b/c.mpkg"))
         assertEquals("1.0 KB", StorageAccess.formatFileSize(1024L))

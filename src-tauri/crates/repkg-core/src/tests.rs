@@ -1524,3 +1524,478 @@ fn inspect_package_summary_reads_embedded_project_json_and_preview() {
         io::ErrorKind::InvalidData
     );
 }
+
+#[test]
+fn fallback_preview_selection_and_tex_preview_rendering_work_for_pkg_and_tex() {
+    let root = tempfile::tempdir().unwrap();
+
+    // Build a multi-mipmap RGBA8888 texture (16x16 mip0 + 8x8 mip1)
+    let mip0 = [200u8, 80, 40, 255].repeat(16 * 16);
+    let mip1 = [200u8, 80, 40, 255].repeat(8 * 8);
+    let opaque_tex = Tex {
+        header: TexHeader {
+            format: TexFormat::Rgba8888,
+            flags: TexFlags::NONE,
+            texture_width: 16,
+            texture_height: 16,
+            image_width: 16,
+            image_height: 12,
+            unknown: 0,
+        },
+        version: TexImageContainerVersion::V3,
+        image_format: FreeImageFormat::Unknown,
+        images: vec![TexImage {
+            mipmaps: vec![
+                TexMipmap {
+                    width: 16,
+                    height: 16,
+                    format: MipmapFormat::Rgba8888,
+                    lz4: false,
+                    decompressed_length: mip0.len(),
+                    stored_length: mip0.len(),
+                    condition_json: None,
+                    bytes: Some(mip0),
+                },
+                TexMipmap {
+                    width: 8,
+                    height: 8,
+                    format: MipmapFormat::Rgba8888,
+                    lz4: false,
+                    decompressed_length: mip1.len(),
+                    stored_length: mip1.len(),
+                    condition_json: None,
+                    bytes: Some(mip1),
+                },
+            ],
+        }],
+        animation: None,
+    };
+    let tex_bytes = serialized(&opaque_tex);
+    let tex_path = root.path().join("hero.tex");
+    fs::write(&tex_path, &tex_bytes).unwrap();
+
+    let tex_info = info::inspect_tex_summary(&tex_path).unwrap();
+    assert_eq!(tex_info.width, 16);
+    assert_eq!(tex_info.height, 12);
+    assert_eq!(tex_info.format, "RGBA8888");
+    assert_eq!(tex_info.mipmap_count, 2);
+    assert!(!tex_info.is_gif);
+    assert!(!tex_info.is_video);
+
+    let preview = tex_converter::render_tex_preview(&mut Cursor::new(&tex_bytes), 720).unwrap();
+    assert_eq!(preview.extension, "jpg");
+    let decoded = image::load_from_memory(&preview.bytes).unwrap();
+    assert_eq!(decoded.width(), 16);
+    assert_eq!(decoded.height(), 12);
+
+    // Build a standalone scene.pkg with NO preview.jpg, containing a large mask + effects + main background
+    let pkg_path = root.path().join("scene.pkg");
+    package(
+        &pkg_path,
+        vec![
+            PackageEntry::new("effects/spark_particle.tex".into(), vec![0u8; 4096]),
+            PackageEntry::new("materials/bg_mask.tex".into(), vec![0u8; 8192]),
+            PackageEntry::new("materials/background.tex".into(), tex_bytes.clone()),
+        ],
+    );
+
+    let pkg_info = info::inspect_package_summary(&pkg_path).unwrap();
+    assert_eq!(pkg_info.embedded_preview_entry, None);
+    assert_eq!(
+        pkg_info.fallback_preview_entry.as_deref(),
+        Some("materials/background.tex")
+    );
+
+    let pkg_preview = tex_converter::render_package_entry_preview(
+        &pkg_path,
+        "materials/background.tex",
+        720,
+        64 * 1024 * 1024,
+    )
+    .unwrap();
+    assert_eq!(pkg_preview.extension, "jpg");
+    let pkg_img = image::load_from_memory(&pkg_preview.bytes).unwrap();
+    assert_eq!(pkg_img.width(), 16);
+    assert_eq!(pkg_img.height(), 12);
+
+    // Token-boundary auxiliary matching must NOT demote spring_bg / starry_sky / twilight_wallpaper
+    let named_pkg = root.path().join("named.pkg");
+    package(
+        &named_pkg,
+        vec![
+            PackageEntry::new("materials/glow_particle.tex".into(), vec![0u8; 4096]),
+            PackageEntry::new("materials/spring_bg.tex".into(), vec![0u8; 512]),
+            PackageEntry::new("materials/starry_sky.tex".into(), vec![0u8; 256]),
+        ],
+    );
+    let named_info = info::inspect_package_summary(&named_pkg).unwrap();
+    assert_eq!(
+        named_info.fallback_preview_entry.as_deref(),
+        Some("materials/spring_bg.tex")
+    );
+
+    // Squashed texture (texture < image) must preserve target image aspect ratio
+    let squashed_mip = [40u8, 120, 220, 255].repeat(8 * 8);
+    let squashed_tex = Tex {
+        header: TexHeader {
+            format: TexFormat::Rgba8888,
+            flags: TexFlags::NONE,
+            texture_width: 8,
+            texture_height: 8,
+            image_width: 16,
+            image_height: 8,
+            unknown: 0,
+        },
+        version: TexImageContainerVersion::V3,
+        image_format: FreeImageFormat::Unknown,
+        images: vec![TexImage {
+            mipmaps: vec![TexMipmap {
+                width: 8,
+                height: 8,
+                format: MipmapFormat::Rgba8888,
+                lz4: false,
+                decompressed_length: squashed_mip.len(),
+                stored_length: squashed_mip.len(),
+                condition_json: None,
+                bytes: Some(squashed_mip),
+            }],
+        }],
+        animation: None,
+    };
+    let squashed_bytes = serialized(&squashed_tex);
+    let squashed_preview =
+        tex_converter::render_tex_preview(&mut Cursor::new(&squashed_bytes), 720).unwrap();
+    let squashed_img = image::load_from_memory(&squashed_preview.bytes).unwrap();
+    assert_eq!(squashed_img.width(), 16);
+    assert_eq!(squashed_img.height(), 8);
+}
+
+fn small_gif_preview_texture() -> Tex {
+    let mut gif = texture(
+        TexImageContainerVersion::V3,
+        TexFormat::Rgba8888,
+        &[255, 0, 0, 255].repeat(16),
+    );
+    gif.header.flags = TexFlags::IS_GIF;
+    let second_image = texture(
+        TexImageContainerVersion::V3,
+        TexFormat::Rgba8888,
+        &[0, 255, 0, 255].repeat(16),
+    )
+    .images
+    .pop()
+    .unwrap();
+    gif.images.push(second_image);
+    gif.animation = Some(TexFrameInfoContainer {
+        version: FrameVersion::V3,
+        width: 1,
+        height: 1,
+        frames: (0..2)
+            .map(|image_id| TexFrameInfo {
+                image_id,
+                time: 0.1,
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                width_y: 0.0,
+                height_x: 0.0,
+                height: 1.0,
+            })
+            .collect(),
+    });
+    gif
+}
+
+#[test]
+fn gif_preview_loads_only_atlases_referenced_by_frames() {
+    let mut gif = small_gif_preview_texture();
+    let mut unused = texture(TexImageContainerVersion::V3, TexFormat::Rgba8888, &[0; 64])
+        .images
+        .pop()
+        .unwrap();
+    unused.mipmaps[0].width = 8192;
+    unused.mipmaps[0].height = 8192;
+    unused.mipmaps[0].lz4 = true;
+    unused.mipmaps[0].decompressed_length = 80 * 1024 * 1024;
+    gif.images.push(unused);
+    let preview = tex_converter::render_tex_preview(&mut Cursor::new(serialized(&gif)), 720)
+        .unwrap();
+    assert_eq!(preview.extension, "gif");
+    let frames = read_gif(&preview.bytes);
+    assert_eq!(
+        frames,
+        vec![((100, 1), vec![255, 0, 0, 255]), ((100, 1), vec![0, 255, 0, 255])]
+    );
+}
+
+#[test]
+fn gif_preview_rejects_cumulative_atlas_pixels_before_decompression() {
+    let mut gif = small_gif_preview_texture();
+    for image in &mut gif.images {
+        image.mipmaps[0].width = 4096;
+        image.mipmaps[0].height = 4096;
+    }
+    let error = tex_converter::render_tex_preview(&mut Cursor::new(serialized(&gif)), 720)
+        .err()
+        .expect("combined atlases exceed the preview pixel budget");
+    assert_eq!(error.to_string(), "TEX mipmaps exceed cumulative preview budget");
+}
+
+#[test]
+fn gif_preview_rejects_single_and_cumulative_lz4_output_before_decompression() {
+    let mut gif = small_gif_preview_texture();
+    for image in &mut gif.images {
+        image.mipmaps[0].lz4 = true;
+        image.mipmaps[0].decompressed_length = 50 * 1024 * 1024;
+    }
+    let check = |gif: &Tex, expected| {
+        let error = tex_converter::render_tex_preview(&mut Cursor::new(serialized(gif)), 720)
+            .err()
+            .expect("declared LZ4 output exceeds the preview budget");
+        assert_eq!(error.to_string(), expected);
+    };
+    check(&gif, "TEX mipmaps exceed cumulative preview budget");
+    gif.images[0].mipmaps[0].decompressed_length = 65 * 1024 * 1024;
+    check(&gif, "TEX mipmap exceeds preview budget");
+}
+
+#[test]
+fn package_tex_larger_than_whole_image_limit_renders_small_mipmap() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    let mut tex = texture(TexImageContainerVersion::V1, TexFormat::Rgba8888, &[0; 4]);
+    tex.header.texture_width = 8192;
+    tex.header.texture_height = 4096;
+    tex.header.image_width = 8192;
+    tex.header.image_height = 4096;
+    tex.images[0].mipmaps[0].width = 8192;
+    tex.images[0].mipmaps[0].height = 4096;
+    let first_payload = serialized(&tex).len() - 4;
+    let small_payload = [240, 80, 12, 255].repeat(64 * 32);
+    let mut small = texture(TexImageContainerVersion::V1, TexFormat::Rgba8888, &small_payload)
+        .images.pop().unwrap().mipmaps.pop().unwrap();
+    small.width = 64;
+    small.height = 32;
+    tex.images[0].mipmaps.push(small);
+    let mut encoded = serialized(&tex);
+    let large_mip_bytes = 8192u32 * 4096 * 4;
+    encoded[first_payload - 4..first_payload].copy_from_slice(&large_mip_bytes.to_le_bytes());
+    let length = u32::try_from(encoded.len() - 4).unwrap() + large_mip_bytes;
+    let mut entry = PackageEntry::new("materials/main.tex".into(), Vec::new());
+    entry.length = length;
+    let mut package = Package { magic: PKG_MAGIC.into(), entries: vec![entry], data_start: 0 };
+    let mut file = File::create(&path).unwrap();
+    package::write_package_header(&mut file, &mut package).unwrap();
+    file.write_all(&encoded[..first_payload]).unwrap();
+    file.seek(SeekFrom::Current(i64::from(large_mip_bytes))).unwrap();
+    file.write_all(&encoded[first_payload + 4..]).unwrap();
+    drop(file);
+    let max_bytes = 64 * 1024 * 1024;
+    assert!(length as usize > max_bytes);
+    let preview =
+        tex_converter::render_package_entry_preview(&path, "materials/main.tex", 64, max_bytes)
+            .unwrap();
+    let image = image::load_from_memory(&preview.bytes).unwrap().into_rgb8();
+    assert_eq!(image.dimensions(), (64, 32));
+    let [r, g, b] = image.get_pixel(0, 0).0;
+    assert!(r > 220 && (65..=95).contains(&g) && b < 30);
+}
+
+#[test]
+fn package_binary_preview_still_obeys_whole_image_byte_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    let tex = texture(TexImageContainerVersion::V1, TexFormat::R8, &[80; 16]);
+    let png = convert_tex(&tex).unwrap().bytes.into_owned();
+    let limit = png.len() - 1;
+    package(
+        &path,
+        vec![
+            PackageEntry::new("preview.png".into(), png),
+            PackageEntry::new("empty.tex".into(), Vec::new()),
+        ],
+    );
+    for name in ["preview.png", "empty.tex"] {
+        let result = tex_converter::render_package_entry_preview(&path, name, 720, limit);
+        assert_eq!(
+            result.err().expect("invalid entry size").to_string(),
+            "Package preview entry size out of bounds"
+        );
+    }
+}
+
+#[test]
+fn embedded_webp_and_oversized_gif_render_with_android_preview_bounds() {
+    use image::codecs::{gif::GifEncoder, webp::WebPEncoder};
+    use image::ImageEncoder;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("previews.mpkg");
+    let mut webp = Vec::new();
+    WebPEncoder::new_lossless(&mut webp)
+        .write_image(&[80; 4 * 4 * 3], 4, 4, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    let mut gif = Vec::new();
+    GifEncoder::new(&mut gif)
+        .encode_frame(image::Frame::new(image::RgbaImage::from_pixel(800, 400, image::Rgba([20, 40, 60, 255]))))
+        .unwrap();
+    package(&path, vec![
+        PackageEntry::new("preview.webp".into(), webp.clone()),
+        PackageEntry::new("preview.gif".into(), gif),
+    ]);
+    let preview = tex_converter::render_package_entry_preview(&path, "preview.webp", 720, 1024 * 1024).unwrap();
+    assert_eq!(preview.extension, "webp");
+    assert_eq!(preview.bytes, webp);
+    let preview = tex_converter::render_package_entry_preview(&path, "preview.gif", 720, 1024 * 1024).unwrap();
+    assert_ne!(preview.extension, "gif");
+    let image = image::load_from_memory(&preview.bytes).unwrap();
+    assert_eq!((image.width(), image.height()), (720, 360));
+}
+
+#[test]
+fn ranked_package_preview_falls_back_from_broken_tex_to_valid_png() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    let png = convert_tex(&texture(TexImageContainerVersion::V1, TexFormat::R8, &[120; 16]))
+        .unwrap()
+        .bytes
+        .into_owned();
+    package(
+        &path,
+        vec![
+            PackageEntry::new("materials/background.tex".into(), b"invalid TEX".to_vec()),
+            PackageEntry::new("cover.png".into(), png),
+            PackageEntry::new("materials/bg_mask.tex".into(), vec![0; 512]),
+            PackageEntry::new("effects/spark_particle.tex".into(), vec![0; 256]),
+        ],
+    );
+    let inspection = info::inspect_package_summary(&path).unwrap();
+    assert_eq!(
+        inspection.preview_candidates,
+        ["materials/background.tex", "cover.png", "materials/bg_mask.tex"]
+    );
+    let render = |name| tex_converter::render_package_entry_preview(&path, name, 720, 1024);
+    assert!(render(&inspection.preview_candidates[0]).is_err());
+    let (name, preview) = inspection
+        .preview_candidates
+        .iter()
+        .find_map(|name| render(name).ok().map(|preview| (name, preview)))
+        .unwrap();
+    assert_eq!(name, "cover.png");
+    assert_eq!(preview.extension, "png");
+    assert_eq!(image::load_from_memory(&preview.bytes).unwrap().into_luma8().get_pixel(0, 0).0, [120]);
+}
+
+
+#[test]
+fn raw_channel_maps_rank_below_color_and_embedded_color_ignores_raw_format() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    let color = texture(TexImageContainerVersion::V1, TexFormat::Rgba8888, &[64; 64]);
+    let embedded_png = convert_tex(&color).unwrap().bytes.into_owned();
+    let mut embedded = texture(TexImageContainerVersion::V3, TexFormat::R8, &embedded_png);
+    embedded.image_format = FreeImageFormat::Png;
+    embedded.images[0].mipmaps[0].format = MipmapFormat::Image(FreeImageFormat::Png);
+    let grayscale = |format, bytes: &[u8]| {
+        serialized(&texture(TexImageContainerVersion::V1, format, bytes))
+    };
+    package(
+        &path,
+        vec![
+            PackageEntry::new("project.json".into(), br#"{"preview":"background.tex"}"#.to_vec()),
+            PackageEntry::new("background.tex".into(), grayscale(TexFormat::R8, &[1; 256])),
+            PackageEntry::new("main.tex".into(), grayscale(TexFormat::Rg88, &[2; 256])),
+            PackageEntry::new("materials/texture7.tex".into(), serialized(&color)),
+            PackageEntry::new("materials/scene.tex".into(), serialized(&embedded)),
+        ],
+    );
+    let inspection = info::inspect_package_summary(&path).unwrap();
+    assert_eq!(inspection.embedded_preview_entry, None);
+    assert_eq!(
+        inspection.preview_candidates,
+        ["materials/scene.tex", "materials/texture7.tex", "background.tex"]
+    );
+}
+
+#[test]
+fn scene_visible_base_texture_wins_over_effects_secondary_slots_and_hidden_layers() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    let texture_entry = |name: &str, bytes: usize| {
+        PackageEntry::new(name.into(), serialized(&texture(
+            TexImageContainerVersion::V1, TexFormat::Rgba8888, &vec![1; bytes],
+        )))
+    };
+    let json = |name: &str, bytes: &[u8]| PackageEntry::new(name.into(), bytes.to_vec());
+    package(
+        &path,
+        vec![
+            json("scene.json", br#"{"objects":[
+                {"image":"MODELS\\visible.json","effects":[
+                    {"passes":[{"textures":["background_effect","extra"]}]},
+                    {"file":"effects/depthparallax/effect.json"}
+                ]},
+                {"image":"models/hidden.json","visible":{"value":false}}
+            ]}"#),
+            json("models/visible.json", br#"{"material":"materials/layer.json"}"#),
+            json("models/hidden.json", br#"{"material":"materials/hidden.json"}"#),
+            json("materials/layer.json", br#"{"passes":[{"textures":["layers/texture3", "main_second"]},{"textures":["extra"]}]}"#),
+            json("materials/hidden.json", br#"{"passes":[{"textures":["hidden"]}]}"#),
+            json("effects/depthparallax/effect.json", br#"{"passes":[{"material":"materials/effect.json"}]}"#),
+            json("materials/effect.json", br#"{"passes":[{"textures":["main_effect","layers/texture3"]}]}"#),
+            texture_entry("materials/main_effect.tex", 1024),
+            texture_entry("materials/main_second.tex", 1024),
+            texture_entry("materials/background_effect.tex", 1024),
+            texture_entry("materials/hidden.tex", 2048),
+            texture_entry("materials/extra.tex", 1024),
+            texture_entry("materials/layers/texture3.tex", 64),
+        ],
+    );
+    let inspection = info::inspect_package_summary(&path).unwrap();
+    assert_eq!(
+        inspection.preview_candidates,
+        ["materials/layers/texture3.tex", "materials/hidden.tex", "materials/extra.tex"]
+    );
+}
+
+#[test]
+fn parallax_and_depthmap_names_rank_below_unnamed_color_tex() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    package(
+        &path,
+        vec![
+            PackageEntry::new("materials/backgroundParallax.tex".into(), vec![0; 1024]),
+            PackageEntry::new("materials/main_depthmap.tex".into(), vec![0; 512]),
+            PackageEntry::new("materials/image1.tex".into(), vec![0; 64]),
+        ],
+    );
+    let inspection = info::inspect_package_summary(&path).unwrap();
+    assert_eq!(
+        inspection.preview_candidates,
+        ["materials/image1.tex", "materials/backgroundParallax.tex", "materials/main_depthmap.tex"]
+    );
+}
+
+
+#[test]
+fn oversized_scene_metadata_preserves_name_based_preview_ranking() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    let mut scene = br#"{"objects":[{"material":"materials/layer.json"}]}"#.to_vec();
+    scene.resize(1024 * 1024 + 1, b' ');
+    package(
+        &path,
+        vec![
+            PackageEntry::new("scene.json".into(), scene),
+            PackageEntry::new(
+                "materials/layer.json".into(),
+                br#"{"passes":[{"textures":["other"]}]}"#.to_vec(),
+            ),
+            PackageEntry::new("materials/main.tex".into(), vec![0; 64]),
+            PackageEntry::new("materials/other.tex".into(), vec![0; 256]),
+        ],
+    );
+    let inspection = info::inspect_package_summary(&path).unwrap();
+    assert_eq!(inspection.preview_candidates, ["materials/main.tex", "materials/other.tex"]);
+}

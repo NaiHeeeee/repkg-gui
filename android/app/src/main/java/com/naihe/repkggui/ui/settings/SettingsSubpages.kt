@@ -23,6 +23,7 @@ import com.naihe.repkggui.ui.components.IosNavigationBar
 import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
+import com.naihe.repkggui.ui.components.SettingsSwitchRow
 
 enum class SettingsPage(val title: Int) {
     APPEARANCE(R.string.settings_appearance_title),
@@ -117,6 +118,8 @@ internal fun ManagedDirectoryPage(
     usage: String,
     isBusy: Boolean,
     canClear: Boolean,
+    deleteSourceOnLibraryImport: Boolean,
+    onDeleteSourceOnLibraryImportChange: (Boolean) -> Unit,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onPick: () -> Unit,
@@ -133,6 +136,17 @@ internal fun ManagedDirectoryPage(
         DirectoryPath(path, usage)
         SettingsGroupDivider(hasIcon = false)
         SettingsNavRow(icon = Icons.Rounded.FolderOpen, title = stringResource(R.string.managed_open), onClick = onOpen)
+    }
+    Spacer(Modifier.height(18.dp))
+    SettingsGroupCard {
+        SettingsSwitchRow(
+            icon = Icons.Rounded.DeleteSweep,
+            title = stringResource(R.string.managed_delete_source_after_import),
+            subtitle = stringResource(R.string.managed_delete_source_after_import_desc),
+            checked = deleteSourceOnLibraryImport,
+            enabled = !isBusy,
+            onCheckedChange = onDeleteSourceOnLibraryImportChange
+        )
     }
     Spacer(Modifier.height(18.dp))
     SettingsGroupCard(title = stringResource(R.string.managed_change)) {

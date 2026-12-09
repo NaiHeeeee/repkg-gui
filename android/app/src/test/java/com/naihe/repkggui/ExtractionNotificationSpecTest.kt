@@ -62,10 +62,19 @@ class ExtractionNotificationSpecTest {
     }
 
     @Test
-    fun completionIsSuppressedForCancellationOrForeground() {
-        for (sdk in 31..37) {
+    fun completionShowsLiveUpdateInForegroundAndSuppressesStandardOrCancelled() {
+        for (sdk in 31..35) {
             assertEquals(Completion.NONE, ExtractionNotificationSpec.completion(true, false, sdk, true, NotificationManager.IMPORTANCE_DEFAULT))
             assertEquals(Completion.NONE, ExtractionNotificationSpec.completion(false, true, sdk, true, NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        for (sdk in 36..37) {
+            assertEquals(Completion.NONE, ExtractionNotificationSpec.completion(true, false, sdk, true, NotificationManager.IMPORTANCE_DEFAULT))
+            assertEquals(Completion.NONE, ExtractionNotificationSpec.completion(true, true, sdk, true, NotificationManager.IMPORTANCE_DEFAULT))
+            // Promoted Live Updates ("岛") also display when the app is open in foreground
+            assertEquals(Completion.LIVE_UPDATE, ExtractionNotificationSpec.completion(false, true, sdk, true, NotificationManager.IMPORTANCE_DEFAULT))
+            // Without Live Update promotion, foreground still suppresses standard shade notifications
+            assertEquals(Completion.NONE, ExtractionNotificationSpec.completion(false, true, sdk, false, NotificationManager.IMPORTANCE_DEFAULT))
+            assertEquals(Completion.NONE, ExtractionNotificationSpec.completion(false, true, sdk, true, NotificationManager.IMPORTANCE_MIN))
         }
     }
 
@@ -103,7 +112,8 @@ class ExtractionNotificationSpecTest {
     @Test
     fun foregroundReturnClearsFinishedNotificationOnlyWhenIdle() {
         assertFalse(ExtractionNotificationSpec.shouldClearFinished(isRunning = true))
-        assertTrue(ExtractionNotificationSpec.shouldClearFinished(isRunning = false))
+        assertFalse(ExtractionNotificationSpec.shouldClearFinished(isRunning = false, hasActiveResult = true))
+        assertTrue(ExtractionNotificationSpec.shouldClearFinished(isRunning = false, hasActiveResult = false))
     }
 
     private fun progress(file: Int, files: Int, entry: Int, entries: Int): Progress =

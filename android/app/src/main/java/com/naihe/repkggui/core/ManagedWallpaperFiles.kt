@@ -1,10 +1,17 @@
 package com.naihe.repkggui.core
 
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructStat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
@@ -18,6 +25,8 @@ data class ManagedLibraryStats(val count: Int = 0, val bytes: Long = 0L)
 
 internal data class ManagedFileResult(val completed: Int, val failed: Int)
 
+internal class ImportFileSyncException(cause: IOException) : IOException(cause.message, cause)
+
 internal enum class PackageImportOutcome {
     IMPORTED,
     DUPLICATE,
@@ -29,25 +38,25 @@ internal class ImportDuplicateIndex internal constructor(
     private val filesBySize: MutableMap<Long, MutableList<File>>
 ) {
     private val fileHashes = HashMap<File, String>()
-    private val seenHashes = HashSet<String>()
+    private val filesByHash = HashMap<String, File>()
 
-    fun isDuplicate(size: Long, sha256Hex: String): Boolean {
-        if (sha256Hex in seenHashes) return true
-        val candidates = filesBySize[size] ?: return false
+    fun findDuplicate(size: Long, sha256Hex: String): File? {
+        filesByHash[sha256Hex]?.let { return it }
+        val candidates = filesBySize[size] ?: return null
         for (candidate in candidates) {
             val hash = fileHashes.getOrPut(candidate) {
                 ManagedWallpaperFiles.sha256Hex(root, candidate) ?: ""
             }
             if (hash.isNotEmpty()) {
-                seenHashes.add(hash)
-                if (hash == sha256Hex) return true
+                filesByHash[hash] = candidate
+                if (hash == sha256Hex) return candidate
             }
         }
-        return false
+        return null
     }
 
     fun recordImported(file: File, size: Long, sha256Hex: String) {
-        seenHashes.add(sha256Hex)
+        filesByHash[sha256Hex] = file
         fileHashes[file] = sha256Hex
         filesBySize.getOrPut(size) { mutableListOf() }.add(file)
     }
@@ -65,15 +74,18 @@ internal object ManagedWallpaperFiles {
 
     internal fun sha256Hex(root: File, file: File): String? = runCatching {
         val safe = StorageAccess.containedRegularFile(root, file) ?: return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        DigestInputStream(Files.newInputStream(safe.toPath(), NOFOLLOW_LINKS), digest).use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (input.read(buffer) != -1) {
-                // Streaming updates the SHA-256 digest.
-            }
-        }
-        digest.digest().toHexStringLower()
+        Files.newInputStream(safe.toPath(), NOFOLLOW_LINKS).use(::sha256Hex)
     }.getOrNull()
+
+    private fun sha256Hex(input: InputStream): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val digested = DigestInputStream(input, digest)
+        val buffer = ByteArray(64 * 1024)
+        while (digested.read(buffer) != -1) {
+            // Streaming updates the SHA-256 digest.
+        }
+        return digest.digest().toHexStringLower()
+    }
 
     fun directory(path: String, writable: Boolean = false): File {
         val root = File(path)
@@ -103,13 +115,122 @@ internal object ManagedWallpaperFiles {
 
     fun delete(root: File, file: File): Boolean = runCatching {
         val safe = StorageAccess.containedRegularFile(root, file) ?: return false
-        StorageAccess.isSupportedLibraryFile(safe.name) && Files.deleteIfExists(safe.toPath())
+        if (!StorageAccess.isSupportedLibraryFile(safe.name) || !Files.deleteIfExists(safe.toPath())) return false
+        runCatching { ManagedWallpaperMetadata.remove(safe) }
+        true
     }.getOrDefault(false)
+
+    fun openImportSource(source: File): FileInputStream =
+        Os.open(source.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or
+            OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0).let { fd ->
+            try {
+                ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd))
+            } finally {
+                Os.close(fd)
+            }
+        }
+
+    fun isExternalImportSource(source: File, managedRoot: File): Boolean {
+        if (!source.isAbsolute || !StorageAccess.isSupportedLibraryFile(source.name)) return false
+        val path = source.toPath()
+        return path == path.normalize() &&
+            !path.startsWith(managedRoot.toPath().normalize()) &&
+            !source.canonicalFile.toPath().startsWith(managedRoot.canonicalFile.toPath())
+    }
+
+    fun deleteSourceFile(
+        source: File,
+        expected: StructStat
+    ): Boolean = NativeRepkg.unlinkRegularIfUnchanged(
+            path = source.path,
+            expectedDev = expected.st_dev,
+            expectedIno = expected.st_ino,
+            expectedSize = expected.st_size,
+            expectedMtimeSec = expected.st_mtime,
+            expectedMtimeNsec = expected.st_mtim.tv_nsec
+        )
+
+    fun syncImportDestination(root: File, destination: File, duplicateHash: String?) {
+        val safe = StorageAccess.containedRegularFile(root, destination)
+            ?: throw IOException("Import destination is inaccessible")
+        if (duplicateHash != null) {
+            openImportSource(safe).use {
+                if (sha256Hex(it) != duplicateHash) throw IOException("Duplicate import destination changed")
+                it.fd.sync()
+            }
+        }
+        syncDirectory(safe.parentFile!!)
+    }
+
+    internal fun syncDirectory(directory: File) {
+        val parent = Os.open(directory.path, OsConstants.O_RDONLY or
+            OsConstants.O_NONBLOCK or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
+        try {
+            if (!OsConstants.S_ISDIR(Os.fstat(parent).st_mode)) {
+                throw IOException("Import destination parent is not a directory")
+            }
+            Os.fsync(parent)
+        } finally {
+            Os.close(parent)
+        }
+    }
+
+    fun preferredLibraryImportFileName(title: String?, fallbackFileName: String): String {
+        val safeFallback = StorageAccess.sanitizeLocalFileName(fallbackFileName.trim())
+        val ext = File(safeFallback).extension.lowercase()
+        if (ext !in StorageAccess.SUPPORTED_LIBRARY_EXTENSIONS) {
+            return safeFallback
+        }
+        val rawTitle = title?.trim().orEmpty()
+        if (rawTitle.isEmpty()) return safeFallback
+        val sanitizedTitle = StorageAccess.sanitizeLocalFileName(rawTitle)
+        val withoutDupExt = if (sanitizedTitle.endsWith(".$ext", ignoreCase = true)) {
+            sanitizedTitle.dropLast(ext.length + 1)
+        } else {
+            sanitizedTitle
+        }
+        val trimmed = withoutDupExt.trim('.', ' ', '_')
+        val stem = truncateUtf8Bytes(trimmed, MAX_IMPORT_TITLE_STEM_UTF8_BYTES)
+            .trimEnd('.', ' ', '_')
+        return if (stem.isNotEmpty() && stem != "." && stem != "..") {
+            "$stem.$ext"
+        } else {
+            safeFallback
+        }
+    }
+
+    private fun truncateUtf8Bytes(value: String, maxBytes: Int): String {
+        if (value.toByteArray(Charsets.UTF_8).size <= maxBytes) return value
+        val out = StringBuilder()
+        var usedBytes = 0
+        var offset = 0
+        while (offset < value.length) {
+            val codePoint = value.codePointAt(offset)
+            val charCount = Character.charCount(codePoint)
+            val utf8Len = when {
+                codePoint <= 0x7F -> 1
+                codePoint <= 0x7FF -> 2
+                codePoint <= 0xFFFF -> 3
+                else -> 4
+            }
+            if (usedBytes + utf8Len > maxBytes) break
+            out.appendCodePoint(codePoint)
+            usedBytes += utf8Len
+            offset += charCount
+        }
+        return out.toString()
+    }
+
+    private const val MAX_IMPORT_TITLE_STEM_UTF8_BYTES = 200
 
     fun importPackage(
         root: File,
         displayName: String?,
         duplicateIndex: ImportDuplicateIndex? = null,
+        durableDirectory: Boolean = false,
+        isCancelled: () -> Boolean = { false },
+        onBytesCopied: (Long) -> Unit = {},
+        onDestination: (File, String?) -> Unit = { _, _ -> },
         open: () -> InputStream
     ): PackageImportOutcome {
         val rawName = displayName?.trim() ?: return PackageImportOutcome.UNSUPPORTED
@@ -117,27 +238,74 @@ internal object ManagedWallpaperFiles {
         val name = StorageAccess.sanitizeLocalFileName(rawName)
         val index = duplicateIndex ?: createDuplicateIndex(root)
         val directory = directory(root.path, writable = true).toPath()
-        Files.createDirectories(directory)
+        if (durableDirectory) createDurableImportDirectory(directory.toFile()) else Files.createDirectories(directory)
         val temporary = Files.createTempFile(directory, ".repkg-", ".tmp")
+        var published = false
         try {
+            if (isCancelled()) throw CancellationException("Import cancelled")
             val digest = MessageDigest.getInstance("SHA-256")
             val copied = open().use { input ->
                 DigestInputStream(input, digest).use { hashedInput ->
-                    Files.newOutputStream(temporary).use { output ->
-                        hashedInput.copyTo(output, bufferSize = 64 * 1024)
+                    FileOutputStream(temporary.toFile()).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var totalCopied = 0L
+                        while (true) {
+                            if (isCancelled()) throw CancellationException("Import cancelled")
+                            val read = hashedInput.read(buffer)
+                            if (read < 0) break
+                            if (read > 0) {
+                                output.write(buffer, 0, read)
+                                totalCopied += read
+                                onBytesCopied(totalCopied)
+                            }
+                        }
+                        if (isCancelled()) throw CancellationException("Import cancelled")
+                        try {
+                            output.fd.sync()
+                        } catch (error: IOException) {
+                            throw ImportFileSyncException(error)
+                        }
+                        totalCopied
                     }
                 }
             }
+            if (isCancelled()) throw CancellationException("Import cancelled")
             val sha256Hex = digest.digest().toHexStringLower()
-            if (index.isDuplicate(copied, sha256Hex)) {
+            val duplicate = index.findDuplicate(copied, sha256Hex)
+            if (duplicate != null) {
+                onDestination(duplicate, sha256Hex)
                 return PackageImportOutcome.DUPLICATE
             }
             val destination = resolveUniqueDestination(directory, name)
-            val published = Files.move(temporary, destination, ATOMIC_MOVE).toFile()
-            index.recordImported(published, copied, sha256Hex)
+            if (isCancelled()) throw CancellationException("Import cancelled")
+            val destinationFile = Files.move(temporary, destination, ATOMIC_MOVE).toFile()
+            published = true
+            index.recordImported(destinationFile, copied, sha256Hex)
+            onDestination(destinationFile, null)
             return PackageImportOutcome.IMPORTED
         } finally {
-            Files.deleteIfExists(temporary)
+            if (!published) Files.deleteIfExists(temporary)
+        }
+    }
+
+    internal fun createDurableImportDirectory(directory: File, sync: (File) -> Unit = ::syncDirectory) {
+        val requested = directory.toPath()
+        val missing = generateSequence(requested) { it.parent }
+            .takeWhile { !Files.exists(it, NOFOLLOW_LINKS) }.toList()
+        val created = mutableListOf<java.nio.file.Path>()
+        try {
+            for (path in missing.asReversed()) {
+                try {
+                    Files.createDirectory(path)
+                    created.add(path)
+                } catch (error: java.nio.file.FileAlreadyExistsException) {
+                    if (!Files.isDirectory(path, NOFOLLOW_LINKS)) throw error
+                }
+                sync(path.parent.toFile())
+            }
+        } catch (error: Exception) {
+            created.asReversed().forEach { runCatching { Files.deleteIfExists(it) } }
+            throw ImportFileSyncException(IOException(error))
         }
     }
 
@@ -155,9 +323,11 @@ internal object ManagedWallpaperFiles {
                 currentCoroutineContext().ensureActive()
                 val safe = StorageAccess.containedRegularFile(source, file) ?: throw IOException(file.name)
                 val before = attributes(safe)
-                copies += publish(target, safe.name, verify = true) {
+                val copy = publish(target, safe.name, verify = true) {
                     Files.newInputStream(safe.toPath(), NOFOLLOW_LINKS)
                 }
+                copies += copy
+                ManagedWallpaperMetadata.read(safe)?.let { ManagedWallpaperMetadata.write(copy, it) }
                 check(unchanged(source, file, before)) { file.name }
                 originals += file to before
             }

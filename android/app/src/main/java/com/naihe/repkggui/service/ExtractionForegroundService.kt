@@ -237,7 +237,7 @@ class ExtractionForegroundService : Service() {
         serviceScope.launch {
             val themeObserver = launch {
                 SettingsStore(applicationContext).settingsFlow
-                    .distinctUntilChangedBy { it.themeMode to it.customAccentArgb }
+                    .distinctUntilChangedBy { Triple(it.themeMode, it.customAccentArgb, it.useDynamicColor) }
                     .catch { error ->
                         if (error !is IOException) throw error
                         Log.w(TAG, "Could not read notification theme settings", error)

@@ -110,7 +110,8 @@ data class AppSettings(
     val librarySortMode: LibrarySortMode = LibrarySortMode.MODIFIED,
     val librarySortDirection: SortDirection = SortDirection.ASCENDING,
     val amoledDark: Boolean = false,
-    val useDynamicColor: Boolean = false
+    val useDynamicColor: Boolean = false,
+    val deleteSourceOnLibraryImport: Boolean = false
 ) {
     fun parsedFilterExts(): List<String> =
         filterExts.split(',', ';', ' ')
@@ -168,6 +169,7 @@ class SettingsStore(private val context: Context) {
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LIBRARY_SORT_MODE = stringPreferencesKey("library_sort_mode")
         val LIBRARY_SORT_DIRECTION = stringPreferencesKey("library_sort_direction")
+        val DELETE_SOURCE_ON_LIBRARY_IMPORT = booleanPreferencesKey("delete_source_on_library_import")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -207,6 +209,7 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
             prefs[Keys.LIBRARY_SORT_MODE] = updated.librarySortMode.wireValue
             prefs[Keys.LIBRARY_SORT_DIRECTION] = updated.librarySortDirection.wireValue
+            prefs[Keys.DELETE_SOURCE_ON_LIBRARY_IMPORT] = updated.deleteSourceOnLibraryImport
         }
     }
 
@@ -247,7 +250,9 @@ class SettingsStore(private val context: Context) {
             overwriteFiles = prefs[Keys.OVERWRITE_FILES] ?: defaults.overwriteFiles,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: defaults.autoCheckUpdates,
             librarySortMode = LibrarySortMode.fromWire(prefs[Keys.LIBRARY_SORT_MODE]),
-            librarySortDirection = SortDirection.fromWire(prefs[Keys.LIBRARY_SORT_DIRECTION])
+            librarySortDirection = SortDirection.fromWire(prefs[Keys.LIBRARY_SORT_DIRECTION]),
+            deleteSourceOnLibraryImport = prefs[Keys.DELETE_SOURCE_ON_LIBRARY_IMPORT]
+                ?: defaults.deleteSourceOnLibraryImport
         )
     }
 }

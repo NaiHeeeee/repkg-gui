@@ -31,7 +31,8 @@ data class ExtractedWallpaperRecord(
     val dedicatedFolder: Boolean = true,
     val sampleFilePath: String? = null,
     val sourceFingerprint: String? = null,
-    val sampleFilePaths: List<String> = emptyList()
+    val sampleFilePaths: List<String> = emptyList(),
+    val texOutputs: Map<String, ExtractedTexOutput> = emptyMap()
 ) {
     internal fun matchesSourceFingerprint(currentFingerprint: String?): Boolean =
         sourceFingerprint == null || sourceFingerprint == currentFingerprint
@@ -39,6 +40,9 @@ data class ExtractedWallpaperRecord(
     internal fun samples(): List<String> =
         sampleFilePaths.ifEmpty { listOfNotNull(sampleFilePath?.takeIf { it.isNotBlank() }) }
 }
+
+@Serializable
+data class ExtractedTexOutput(val size: Long, val lastModified: Long)
 
 internal enum class ExtractedRecordAvailability { VALID, MISSING, UNAVAILABLE }
 
@@ -94,6 +98,8 @@ class ExtractedWallpaperStore private constructor(
             .take(8)
             .map(Path::toString)
             .toList()
+        val previousTexOutputs = current[key]?.takeIf { canonicalPath(it.outputDir) == output }
+            ?.texOutputs.orEmpty()
         val record = samples.firstOrNull()?.let { firstSample ->
             ExtractedWallpaperRecord(
                 outputDir = outputDir,
@@ -102,7 +108,13 @@ class ExtractedWallpaperStore private constructor(
                 dedicatedFolder = base != null && output != base && output.startsWith(base),
                 sampleFilePath = firstSample,
                 sourceFingerprint = sourceFingerprint,
-                sampleFilePaths = samples
+                sampleFilePaths = samples,
+                texOutputs = previousTexOutputs + writtenPaths.asSequence()
+                    .filter { isSampleInOutput(it, output) && it.toFile().extension.equals("tex", ignoreCase = true) }
+                    .mapNotNull { path ->
+                        val file = path.toFile()
+                        if (file.isFile) path.toString() to ExtractedTexOutput(file.length(), file.lastModified()) else null
+                    }.toMap()
             )
         }
         val retained = withoutOverwrittenSamples(current, key, writtenPaths)

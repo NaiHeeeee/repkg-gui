@@ -675,6 +675,10 @@ fun SettingsScreen(
                                 usage = managedUsage,
                                 isBusy = managedBusy,
                                 canClear = (managedStats?.count ?: 0) > 0,
+                                deleteSourceOnLibraryImport = settings.deleteSourceOnLibraryImport,
+                                onDeleteSourceOnLibraryImportChange = { enabled ->
+                                    viewModel.updateSettings { it.copy(deleteSourceOnLibraryImport = enabled) }
+                                },
                                 onOpen = {
                                     if (!StorageAccess.openFolder(context, settings.managedLibraryDir)) {
                                         viewModel.showMessage(managedOpenUnavailable)

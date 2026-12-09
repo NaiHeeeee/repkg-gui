@@ -60,13 +60,27 @@
     <string name="library_scanning">スキャン中…</string>
     <string name="library_import_success_fmt">%1$d 件をインポートしました</string>
     <string name="library_import_failed">インポート失敗：%1$s</string>
+    <string name="library_managed_badge">保存済</string>
+    <string name="library_selected_count_fmt">%1$d 件を選択中</string>
+    <string name="library_select_all_unmanaged">未保存をすべて選択</string>
+    <string name="library_deselect_all">選択をすべて解除</string>
+    <string name="library_batch_import_fmt">インポート先へ保存（%1$d）</string>
+    <string name="library_importing_progress_fmt">インポート中 %1$d/%2$d · %3$s</string>
+    <string name="library_all_already_managed">表示中の壁紙はすべてインポート先に保存済みです</string>
 
     <!-- Wallpaper Detail Sheet -->
+    <string name="detail_storage_source">保存元</string>
+    <string name="detail_source_managed">インポート先</string>
+    <string name="detail_source_local">ローカルスキャン</string>
+    <string name="detail_source_root">プライベート領域（Root）</string>
+    <string name="detail_import_to_managed">インポート先へ保存</string>
     <string name="detail_type">種類</string>
     <string name="detail_rating">レーティング</string>
     <string name="detail_size">ファイルサイズ</string>
     <string name="detail_entries">収録エントリ</string>
     <string name="detail_tex_count">TEX リソース</string>
+    <string name="detail_resolution">解像度</string>
+    <string name="detail_tex_format">テクスチャ形式</string>
     <string name="detail_path">場所</string>
     <string name="detail_description">説明</string>
     <string name="detail_tags">タグ</string>
@@ -106,13 +120,29 @@
     <!-- Notification -->
     <string name="notif_title_running">壁紙を抽出中</string>
     <string name="notif_title_done">抽出完了</string>
+    <string name="notif_title_importing">壁紙をインポート中</string>
+    <string name="notif_title_import_done">インポート完了</string>
+    <string name="notif_title_import_failed">インポート失敗</string>
     <string name="notif_action_cancel">キャンセル</string>
-    <string name="notif_channel_live_name">壁紙抽出のライブ更新</string>
-    <string name="notif_channel_live_desc">壁紙抽出の進捗と結果を表示します</string>
+    <string name="notif_channel_tasks_name">壁紙の抽出とインポート</string>
+    <string name="notif_channel_tasks_desc">壁紙の抽出とインポートの進捗および完了結果を表示します。</string>
     <string name="notif_chip_extracting">抽出中</string>
+    <string name="notif_chip_importing">保存中</string>
     <string name="notif_chip_done">完了</string>
     <string name="notif_chip_errors">エラー有</string>
     <string name="notif_action_dismiss">閉じる</string>
+    <string name="import_cancelled_msg">インポートをキャンセルしました</string>
+    <string name="import_timeout">インポートがタイムアウトしました</string>
+    <string name="import_failed_count_fmt">失敗 %1$d 件</string>
+    <string name="import_open_folder">インポート先を開く</string>
+    <string name="import_deleted_sources_fmt">元ファイル %1$d 件を削除</string>
+    <string name="import_delete_source_failed_fmt">元ファイル %1$d 件を削除できませんでした</string>
+    <string name="managed_delete_source_after_import">インポート後に元ファイルを削除</string>
+    <string name="managed_delete_source_after_import_desc">ライブラリからインポート先へ保存後に元ファイルを削除します（毎回確認を表示）</string>
+    <string name="import_delete_confirm_title">インポートして元ファイルを削除しますか？</string>
+    <string name="import_delete_single_confirm_message">「%1$s」の壁紙ファイル（.pkg、.mpkg、.tex）をインポート先へ保存し、元の壁紙ファイルを完全に削除します。同じフォルダーにある個別の project.json とプレビュー画像は元の場所に残ります。インポートに失敗した場合は元の壁紙ファイルを保持します。</string>
+    <string name="import_delete_batch_confirm_message">選択した %1$d 件の壁紙ファイル（.pkg、.mpkg、.tex）をインポート先へ保存し、元の壁紙ファイルを完全に削除しますか？同じフォルダーにある個別の project.json とプレビュー画像は元の場所に残ります。失敗した項目の元の壁紙ファイルは保持されます。</string>
+    <string name="import_delete_confirm_action">保存して削除</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">設定</string>
@@ -253,6 +283,7 @@
     <string name="managed_migrate">移動して切り替え</string>
     <string name="managed_switch_only">切り替えのみ</string>
     <string name="managed_operation_failed">操作に失敗しました：%1$s</string>
+    <string name="managed_busy_notice">インポート先の処理中です。しばらくお待ちください</string>
     <string name="managed_clear_result">%1$d 件削除 · %2$d 件失敗</string>
     <string name="managed_migrate_result">%1$d 件移動 · 元ファイル %2$d 件未削除</string>
     <string name="library_import_skipped">%1$d 件インポート · 非対応 %2$d 件をスキップ</string>

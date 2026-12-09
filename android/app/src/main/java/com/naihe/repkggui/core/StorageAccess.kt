@@ -11,6 +11,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
+import androidx.core.graphics.scale
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.InputStream
@@ -36,7 +37,7 @@ object StorageAccess {
     private val incomingLock = Any()
     private var incomingInitialized = false
     val SUPPORTED_EXTRACT_EXTENSIONS = setOf("pkg", "mpkg", "tex")
-    val SUPPORTED_LIBRARY_EXTENSIONS = setOf("pkg", "mpkg")
+    val SUPPORTED_LIBRARY_EXTENSIONS = setOf("pkg", "mpkg", "tex")
     private val GALLERY_EXTENSIONS = setOf(
         "png", "jpg", "jpeg", "gif", "webp", "bmp", "mp4", "webm", "mkv", "mov", "avi"
     )
@@ -116,16 +117,30 @@ object StorageAccess {
         }
     }
 
-    fun queryDisplayName(context: Context, uri: Uri): String? {
+    fun queryDisplayName(context: Context, uri: Uri, signal: android.os.CancellationSignal? = null): String? {
         if (uri.scheme == "file") {
             return uri.path?.let { File(it).name }
         }
         return runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null, signal)
                 ?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    fun queryFileSize(context: Context, uri: Uri, signal: android.os.CancellationSignal? = null): Long? {
+        if (uri.scheme == "file") {
+            return uri.path?.let { File(it).length().takeIf { len -> len > 0L } }
+        }
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null, signal)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                        cursor.getLong(0).takeIf { it > 0L }
+                    } else null
+                }
+        }.getOrNull()
     }
 
     internal data class IncomingFile(val file: File, val displayName: String, val cached: Boolean)
@@ -585,6 +600,98 @@ object StorageAccess {
         }
         return runCatching { context.startActivity(chooser) }.isSuccess
     }
+
+    internal fun videoThumbnailSize(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
+        val longest = maxOf(width, height)
+        if (longest <= maxEdge) return width to height
+        return (width.toLong() * maxEdge / longest).toInt().coerceAtLeast(1) to
+            (height.toLong() * maxEdge / longest).toInt().coerceAtLeast(1)
+    }
+
+    fun extractVideoFirstFrame(videoFile: File, targetJpg: File, maxEdge: Int = 720): Boolean {
+        if (maxEdge <= 0) return false
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(videoFile.absolutePath)
+            val bitmap = retriever.getScaledFrameAtTime(
+                0L,
+                android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                maxEdge,
+                maxEdge
+            ) ?: retriever.getFrameAtTime(0L)?.let { original ->
+                val (width, height) = videoThumbnailSize(original.width, original.height, maxEdge)
+                if (width == original.width && height == original.height) {
+                    original
+                } else {
+                    try {
+                        original.scale(width, height, filter = true)
+                    } finally {
+                        original.recycle()
+                    }
+                }
+            } ?: return false
+            try {
+                targetJpg.parentFile?.mkdirs()
+                val temp = File.createTempFile("vthumb-", ".part", targetJpg.parentFile)
+                try {
+                    temp.outputStream().use { out ->
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, out)
+                    }
+                    if (temp.length() == 0L) return false
+                    Files.move(
+                        temp.toPath(),
+                        targetJpg.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                    )
+                    true
+                } finally {
+                    temp.delete()
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    fun detectImageOrVideoExtension(file: File, fallbackExt: String = "jpg"): String {
+        val header = ByteArray(16)
+        val read = runCatching {
+            file.inputStream().use { it.read(header) }
+        }.getOrDefault(0)
+        if (read >= 8 && header[0] == 0x89.toByte() && header[1] == 'P'.code.toByte() &&
+            header[2] == 'N'.code.toByte() && header[3] == 'G'.code.toByte()
+        ) return "png"
+        if (read >= 3 && header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() &&
+            header[2] == 0xFF.toByte()
+        ) return "jpg"
+        if (read >= 6 && header[0] == 'G'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == '8'.code.toByte()
+        ) return "gif"
+        if (read >= 12 && header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte() &&
+            header[10] == 'B'.code.toByte() && header[11] == 'P'.code.toByte()
+        ) return "webp"
+        if (read >= 12 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+            header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+        ) {
+            val brand = String(header, 8, 4, Charsets.US_ASCII)
+            if (MP4_BRANDS.any { it.equals(brand, ignoreCase = true) }) {
+                return "mp4"
+            }
+        }
+        return fallbackExt
+    }
+
+    private val MP4_BRANDS = arrayOf(
+        "isom", "msnv", "mp42", "mp41", "iso2", "iso3", "iso4", "iso5", "iso6",
+        "avc1", "M4V ", "dash", "qt  "
+    )
 
     fun formatFileSize(bytes: Long): String {
         if (bytes < 1024L) return "$bytes B"

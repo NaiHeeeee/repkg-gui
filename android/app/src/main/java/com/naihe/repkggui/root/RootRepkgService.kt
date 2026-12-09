@@ -11,7 +11,9 @@ import com.naihe.repkggui.core.MobileExtractRequest
 import com.naihe.repkggui.core.MobileExtractResponse
 import com.naihe.repkggui.core.NativeRepkg
 import com.naihe.repkggui.core.StorageAccess
+import com.naihe.repkggui.core.WallpaperPreviewCandidate
 import com.naihe.repkggui.core.WallpaperProjectJson
+import com.naihe.repkggui.core.orderedPreviews
 import com.topjohnwu.superuser.ipc.RootService
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -42,14 +44,18 @@ data class RootWallpaperInspectDto(
     val type: String? = null,
     val contentRating: String = "Everyone",
     val tags: List<String> = emptyList(),
-    val previewEntry: String? = null,
-    val previewEmbedded: Boolean = false,
-    val previewVersion: String? = null,
+    val previewCandidates: List<WallpaperPreviewCandidate> = emptyList(),
     val fileSize: Long = 0L,
     val lastModified: Long = 0L,
     val entryCount: Int = 0,
     val texCount: Int = 0,
     val isMpkg: Boolean = false,
+    val isTex: Boolean = false,
+    val texWidth: Int? = null,
+    val texHeight: Int? = null,
+    val texFormat: String? = null,
+    val texIsGif: Boolean = false,
+    val texIsVideo: Boolean = false,
     val contentFingerprint: String? = null,
     val error: String? = null
 )
@@ -100,17 +106,66 @@ class RootRepkgService : RootService() {
             }
             require(entry.isNotBlank() && entry.length <= 4096)
             val staging = Files.createTempDirectory(File(ROOT_TEMP_DIR).toPath(), "repkg-preview-").toFile()
-            val target = File(staging, "preview")
+            val targetBase = File(staging, "preview")
+            var renderedFile: File? = null
             try {
                 val existed = openRegular(file, Long.MAX_VALUE) ?: return null
                 return existed.use { pkg ->
-                    if (!NativeRepkg.extractPreviewToFile(fdPath(pkg), entry, target.absolutePath)) null
-                    else openRegular(target, MAX_ROOT_PREVIEW_BYTES)
+                    val isStandaloneTex = entry == STANDALONE_TEX_PREVIEW_ENTRY &&
+                        file.extension.equals("tex", ignoreCase = true)
+                    val renderedPath = NativeRepkg.renderPreviewToFile(
+                        inputPath = fdPath(pkg),
+                        entryName = if (isStandaloneTex) null else entry,
+                        maxEdge = 720,
+                        outBasePath = targetBase.absolutePath
+                    ) ?: return null
+                    val rendered = File(renderedPath)
+                    renderedFile = rendered
+                    openRegular(rendered, MAX_ROOT_PREVIEW_BYTES)
                 }
             } finally {
-                target.delete()
+                renderedFile?.delete()
+                targetBase.delete()
                 staging.delete()
             }
+        }
+
+        override fun openPackage(filePath: String): ParcelFileDescriptor? {
+            verifyCaller()
+            val file = requireAbsolutePath(filePath)
+            require(file.canonicalFile == file) { "Symbolic link in package path: $file" }
+            require(StorageAccess.isSupportedLibraryFile(file.name)) { "Unsupported package file: ${file.name}" }
+            return openRegular(file, Long.MAX_VALUE)
+        }
+
+        override fun deletePackage(
+            filePath: String,
+            managedDirPath: String,
+            expectedDev: Long,
+            expectedIno: Long,
+            expectedSize: Long,
+            expectedMtimeSec: Long,
+            expectedMtimeNsec: Long
+        ): Boolean {
+            verifyCaller()
+            require(managedDirPath.isNotBlank()) { "Managed directory path is required" }
+            val file = requireAbsolutePath(filePath)
+            val managed = requireAbsolutePath(managedDirPath)
+            require(StorageAccess.isSupportedLibraryFile(file.name)) { "Unsupported package file: ${file.name}" }
+            val normFile = file.toPath().normalize()
+            val normManaged = managed.toPath().normalize()
+            require(!normFile.startsWith(normManaged)) { "Refusing to delete file inside managed directory" }
+            val canonicalFile = file.canonicalFile.toPath()
+            val canonicalManaged = managed.canonicalFile.toPath()
+            require(!canonicalFile.startsWith(canonicalManaged)) { "Refusing to delete file inside managed directory" }
+            return NativeRepkg.unlinkRegularIfUnchanged(
+                path = file.path,
+                expectedDev = expectedDev,
+                expectedIno = expectedIno,
+                expectedSize = expectedSize,
+                expectedMtimeSec = expectedMtimeSec,
+                expectedMtimeNsec = expectedMtimeNsec
+            )
         }
 
         override fun extractFile(
@@ -159,12 +214,51 @@ class RootRepkgService : RootService() {
     private fun inspectWallpaperInternal(file: File): RootWallpaperInspectDto {
         val handle = openRegular(file, Long.MAX_VALUE)
             ?: return RootWallpaperInspectDto(ok = false, filePath = file.absolutePath, error = "Unreadable")
-        val (inspectResp, fingerprint) = handle.use { descriptor ->
+        val isTex = file.extension.equals("tex", ignoreCase = true)
+        if (isTex) {
+            val (texResp, fingerprint, stat) = handle.use { descriptor ->
+                val st = Os.fstat(descriptor.fileDescriptor)
+                val resp = NativeRepkg.inspectTexParsed(fdPath(descriptor))
+                val fp = runCatching {
+                    StorageAccess.computeQuickContentFingerprint(FileInputStream(descriptor.fileDescriptor).channel)
+                }.getOrNull()
+                Triple(resp, fp, st)
+            }
+            check(texResp.ok) { texResp.error ?: "Could not inspect $file" }
+            val tex = texResp.inspection
+            return RootWallpaperInspectDto(
+                ok = true,
+                filePath = file.absolutePath,
+                fileName = file.name,
+                title = file.nameWithoutExtension,
+                type = when {
+                    tex?.isVideo == true -> "TEX (MP4)"
+                    tex?.isGif == true -> "TEX (GIF)"
+                    else -> "TEX"
+                },
+                contentRating = "Everyone",
+                previewCandidates = listOf(WallpaperPreviewCandidate(STANDALONE_TEX_PREVIEW_ENTRY, embedded = true)),
+                fileSize = stat.st_size,
+                lastModified = stat.st_mtime * 1000L + stat.st_mtim.tv_nsec / 1_000_000L,
+                entryCount = 1,
+                texCount = 1,
+                isMpkg = false,
+                isTex = true,
+                texWidth = tex?.width?.takeIf { it > 0 },
+                texHeight = tex?.height?.takeIf { it > 0 },
+                texFormat = tex?.format?.takeIf { it.isNotBlank() },
+                texIsGif = tex?.isGif == true,
+                texIsVideo = tex?.isVideo == true,
+                contentFingerprint = fingerprint
+            )
+        }
+        val (inspectResp, fingerprint, stat) = handle.use { descriptor ->
+            val st = Os.fstat(descriptor.fileDescriptor)
             val resp = NativeRepkg.inspectPackageParsed(fdPath(descriptor))
             val fp = runCatching {
                 StorageAccess.computeQuickContentFingerprint(FileInputStream(descriptor.fileDescriptor).channel)
             }.getOrNull()
-            resp to fp
+            Triple(resp, fp, st)
         }
         check(inspectResp.ok) { inspectResp.error ?: "Could not inspect $file" }
         val inspection = inspectResp.inspection
@@ -191,9 +285,9 @@ class RootRepkgService : RootService() {
             }.getOrNull()
         }
 
-        val embedded = inspection?.embeddedPreviewEntry
-        val sibling = if (isMpkg && embedded != null) null else siblingPreview(file, project?.preview)
-        val previewEntry = sibling?.first ?: embedded
+        val sibling = siblingPreview(file, project?.preview)?.let { (entry, version) ->
+            WallpaperPreviewCandidate(entry, embedded = false, version = version)
+        }
 
         return RootWallpaperInspectDto(
             ok = true,
@@ -204,11 +298,9 @@ class RootRepkgService : RootService() {
             type = project?.type?.takeIf { it.isNotBlank() },
             contentRating = project?.contentrating?.takeIf { it.isNotBlank() } ?: "Everyone",
             tags = project?.tags?.filter { it.isNotBlank() } ?: emptyList(),
-            previewEntry = previewEntry,
-            previewEmbedded = previewEntry != null && sibling == null,
-            previewVersion = sibling?.second,
-            fileSize = file.length(),
-            lastModified = file.lastModified(),
+            previewCandidates = inspection.orderedPreviews(isMpkg, sibling),
+            fileSize = stat.st_size,
+            lastModified = stat.st_mtime * 1000L + stat.st_mtim.tv_nsec / 1_000_000L,
             entryCount = inspection?.entryCount ?: 0,
             texCount = inspection?.texCount ?: 0,
             isMpkg = isMpkg,
@@ -217,8 +309,10 @@ class RootRepkgService : RootService() {
     }
 
     private fun siblingPreview(file: File, declared: String?): Pair<String, String>? {
-        val candidates = listOfNotNull(declared?.takeIf(::validSiblingName),
-            "preview.jpg", "preview.png", "preview.gif", "preview.webp", "preview.jpeg")
+        val candidates = listOfNotNull(
+            declared?.takeIf { validSiblingName(it) && !it.equals("project.json", ignoreCase = true) },
+            "preview.jpg", "preview.png", "preview.gif", "preview.webp", "preview.jpeg"
+        )
         for (entry in candidates) {
             openRegular(File(file.parentFile, entry), MAX_ROOT_PREVIEW_BYTES)?.use { descriptor ->
                 val stat = Os.fstat(descriptor.fileDescriptor)
@@ -302,6 +396,7 @@ class RootRepkgService : RootService() {
         const val LINUX_O_PATH = 0x200000
         const val ROOT_TEMP_DIR = "/data/local/tmp"
         const val MAX_PROJECT_BYTES = 4L * 1024 * 1024
+        const val STANDALONE_TEX_PREVIEW_ENTRY = "__tex__"
         val pipeWriters = Executors.newCachedThreadPool()
     }
 }
@@ -313,5 +408,7 @@ internal fun requireAbsolutePath(value: String): File {
         value.split('/').none { it == "." || it == ".." } && '\u0000' !in value) {
         "Invalid absolute path"
     }
-    return File(value).absoluteFile
+    val file = File(value).absoluteFile
+    require(file.parentFile != null) { "Root path is not allowed" }
+    return file
 }

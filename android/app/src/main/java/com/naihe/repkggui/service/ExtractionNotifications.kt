@@ -28,6 +28,7 @@ import java.util.UUID
 internal class ExtractionNotifications(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private var lastRunning: RunningSnapshot? = null
+    private var lastImportRunning: RunningSnapshot? = null
     private var runningChannelId = CHANNEL_ID
 
     private data class RunningSnapshot(
@@ -42,8 +43,8 @@ internal class ExtractionNotifications(private val context: Context) {
             ?: ExtractionNotificationSpec.initialChannelImportance(
                 manager.getNotificationChannel(LEGACY_CHANNEL_ID)?.importance
             )
-        val channel = NotificationChannel(CHANNEL_ID, context.getString(R.string.notif_channel_live_name), importance).apply {
-            description = context.getString(R.string.notif_channel_live_desc)
+        val channel = NotificationChannel(CHANNEL_ID, context.getString(R.string.notif_channel_tasks_name), importance).apply {
+            description = context.getString(R.string.notif_channel_tasks_desc)
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)
@@ -53,64 +54,121 @@ internal class ExtractionNotifications(private val context: Context) {
 
     fun startRunning(state: ExtractionState, batchId: Long, settings: AppSettings): Notification {
         clearFinished(context)
-        // Android can raise a new channel's importance on its first foreground-service post.
-        runningChannelId = if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE &&
-            manager.getNotificationChannel(LEGACY_CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
-        ) LEGACY_CHANNEL_ID else CHANNEL_ID
+        runningChannelId = resolveRunningChannelId()
         val snapshot = runningSnapshot(state, settings)
-        return buildRunning(snapshot, batchId).also { lastRunning = snapshot }
+        return buildRunning(snapshot, cancelPendingIntent(batchId)).also { lastRunning = snapshot }
     }
 
     fun updateRunning(state: ExtractionState, batchId: Long, settings: AppSettings) {
         val snapshot = runningSnapshot(state, settings)
         if (snapshot == lastRunning) return
         lastRunning = snapshot
-        post(NOTIF_ID_RUNNING) { buildRunning(snapshot, batchId) }
+        post(NOTIF_ID_RUNNING) { buildRunning(snapshot, cancelPendingIntent(batchId)) }
     }
 
+    fun startRunningImport(state: LibraryImportState, batchId: Long, settings: AppSettings): Notification {
+        clearImportFinished(context)
+        runningChannelId = resolveRunningChannelId()
+        val snapshot = runningImportSnapshot(state, settings)
+        return buildRunning(snapshot, cancelImportPendingIntent(batchId)).also { lastImportRunning = snapshot }
+    }
+
+    fun updateRunningImport(state: LibraryImportState, batchId: Long, settings: AppSettings) {
+        val snapshot = runningImportSnapshot(state, settings)
+        if (snapshot == lastImportRunning) return
+        lastImportRunning = snapshot
+        post(NOTIF_ID_IMPORT_RUNNING) { buildRunning(snapshot, cancelImportPendingIntent(batchId)) }
+    }
+
+    private fun resolveRunningChannelId(): String =
+        // Android can raise a new channel's importance on its first foreground-service post.
+        if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE &&
+            manager.getNotificationChannel(LEGACY_CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        ) LEGACY_CHANNEL_ID else CHANNEL_ID
+
     fun postCompletion(state: ExtractionState, appInForeground: Boolean, settings: AppSettings) {
+        val hasErrors = state.failedCount > 0
+        val text = if (hasErrors) {
+            context.getString(
+                R.string.extract_done_with_errors_fmt,
+                state.processedCount,
+                state.failedCount,
+                state.extractedFiles.size
+            )
+        } else {
+            context.getString(R.string.extract_done_summary_fmt, state.processedCount, state.extractedFiles.size)
+        }
+        postCompletionNotification(
+            notifId = NOTIF_ID_RESULT,
+            title = context.getString(R.string.notif_title_done),
+            text = text,
+            hasErrors = hasErrors,
+            cancelled = state.cancelled,
+            appInForeground = appInForeground,
+            settings = settings,
+            clearPrevious = { clearFinished(context) }
+        )
+    }
+
+    fun postImportCompletion(state: LibraryImportState, appInForeground: Boolean, settings: AppSettings) {
+        val hasErrors = state.hasErrors()
+        val text = formatLibraryImportSummary(context, state)
+        postCompletionNotification(
+            notifId = NOTIF_ID_IMPORT_RESULT,
+            title = context.getString(if (state.batchError == null) R.string.notif_title_import_done else R.string.notif_title_import_failed),
+            text = text,
+            hasErrors = hasErrors,
+            cancelled = state.cancelled,
+            appInForeground = appInForeground,
+            settings = settings,
+            clearPrevious = { clearImportFinished(context) }
+        )
+    }
+
+    private fun postCompletionNotification(
+        notifId: Int,
+        title: String,
+        text: String,
+        hasErrors: Boolean,
+        cancelled: Boolean,
+        appInForeground: Boolean,
+        settings: AppSettings,
+        clearPrevious: () -> Unit
+    ) {
         val promotionAvailable = Build.VERSION.SDK_INT >= LIVE_UPDATES_API &&
             runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
         val channelImportance = manager.getNotificationChannel(CHANNEL_ID)?.importance
         val completion = ExtractionNotificationSpec.completion(
-            state.cancelled, appInForeground, Build.VERSION.SDK_INT, promotionAvailable, channelImportance
+            cancelled, appInForeground, Build.VERSION.SDK_INT, promotionAvailable, channelImportance
         )
         if (completion == Completion.NONE) return
 
         val colors = notificationColors(settings)
-        val hasErrors = state.failedCount > 0
         val resultColor = if (hasErrors) colors.errorArgb else colors.successArgb
         val resultTag = UUID.randomUUID().toString()
-        clearFinished(context)
-        post(NOTIF_ID_RESULT, resultTag) {
-            val text = if (hasErrors) {
-                context.getString(
-                    R.string.extract_done_with_errors_fmt,
-                    state.processedCount,
-                    state.failedCount,
-                    state.extractedFiles.size
+        val icon = ExtractionNotificationSpec.completionIcon(hasErrors)
+        val notification = if (completion == Completion.LIVE_UPDATE && Build.VERSION.SDK_INT >= LIVE_UPDATES_API) {
+            val label = if (hasErrors) R.string.notif_chip_errors else R.string.notif_chip_done
+            val liveUpdate = baseBuilder(icon, title, text, resultColor)
+                .setOngoing(true)
+                .applyLiveProgress(
+                    ExtractionNotificationSpec.Progress(
+                        100, false, ExtractionNotificationSpec.chipLabel(context.getString(label))
+                    ),
+                    resultColor
                 )
-            } else {
-                context.getString(R.string.extract_done_summary_fmt, state.processedCount, state.extractedFiles.size)
+                .addAction(0, context.getString(R.string.notif_action_dismiss), dismissPendingIntent(resultTag, notifId))
+                .build()
+            when {
+                liveUpdate.hasPromotableCharacteristics() -> liveUpdate
+                appInForeground -> return
+                else -> baseBuilder(icon, title, text, resultColor).setAutoCancel(true).build()
             }
-            val title = context.getString(R.string.notif_title_done)
-            val icon = ExtractionNotificationSpec.completionIcon(hasErrors)
-            if (completion == Completion.LIVE_UPDATE && Build.VERSION.SDK_INT >= LIVE_UPDATES_API) {
-                val label = if (hasErrors) R.string.notif_chip_errors else R.string.notif_chip_done
-                val liveUpdate = baseBuilder(icon, title, text, resultColor)
-                    .setOngoing(true)
-                    .applyLiveProgress(
-                        ExtractionNotificationSpec.Progress(
-                            100, false, ExtractionNotificationSpec.chipLabel(context.getString(label))
-                        ),
-                        resultColor
-                    )
-                    .addAction(0, context.getString(R.string.notif_action_dismiss), dismissPendingIntent(resultTag))
-                    .build()
-                if (liveUpdate.hasPromotableCharacteristics()) return@post liveUpdate
-            }
+        } else {
             baseBuilder(icon, title, text, resultColor).setAutoCancel(true).build()
         }
+        clearPrevious()
+        post(notifId, resultTag) { notification }
     }
 
     private fun notificationColors(settings: AppSettings) = resolveNotificationColors(
@@ -145,12 +203,30 @@ internal class ExtractionNotifications(private val context: Context) {
         }
     }
 
-    private fun buildRunning(snapshot: RunningSnapshot, batchId: Long): Notification {
+    private fun runningImportSnapshot(state: LibraryImportState, settings: AppSettings): RunningSnapshot {
+        val accentArgb = notificationColors(settings).accentArgb
+        val file = context.getString(
+            R.string.library_importing_progress_fmt,
+            state.currentFileIndex.coerceAtLeast(1),
+            state.totalFiles.coerceAtLeast(1),
+            state.currentFileName
+        )
+        val progress = ExtractionNotificationSpec.progress(
+            currentFileIndex = state.currentFileIndex,
+            totalFiles = state.totalFiles,
+            currentEntry = if (state.currentFileHasByteProgress) state.currentFileProgressPermille else 0,
+            totalEntries = if (state.currentFileHasByteProgress) 1000 else 0,
+            extractingLabel = context.getString(R.string.notif_chip_importing)
+        )
+        return RunningSnapshot(context.getString(R.string.notif_title_importing), file, progress, accentArgb)
+    }
+
+    private fun buildRunning(snapshot: RunningSnapshot, cancelIntent: PendingIntent): Notification {
         val builder = baseBuilder(
             R.drawable.ic_stat_extract, snapshot.title, snapshot.text, snapshot.accentArgb, runningChannelId
         )
             .setOngoing(true)
-            .addAction(0, context.getString(R.string.notif_action_cancel), cancelPendingIntent(batchId))
+            .addAction(0, context.getString(R.string.notif_action_cancel), cancelIntent)
         val progress = snapshot.progress
         if (Build.VERSION.SDK_INT >= LIVE_UPDATES_API) {
             builder.applyLiveProgress(progress, snapshot.accentArgb)
@@ -204,11 +280,21 @@ internal class ExtractionNotifications(private val context: Context) {
         return PendingIntent.getService(context, 1, intent, INTENT_FLAGS)
     }
 
-    private fun dismissPendingIntent(resultTag: String): PendingIntent {
+    private fun cancelImportPendingIntent(batchId: Long): PendingIntent {
+        val intent = Intent(context, LibraryImportForegroundService::class.java).apply {
+            action = LibraryImportForegroundService.ACTION_CANCEL
+            putExtra(LibraryImportForegroundService.EXTRA_BATCH, batchId)
+            data = Uri.parse("repkg:cancel-import/$batchId")
+        }
+        return PendingIntent.getService(context, 2, intent, INTENT_FLAGS)
+    }
+
+    private fun dismissPendingIntent(resultTag: String, notifId: Int): PendingIntent {
         val intent = Intent(context, ExtractionNotificationReceiver::class.java).apply {
             action = ExtractionNotificationReceiver.ACTION_DISMISS_RESULT
             putExtra(ExtractionNotificationReceiver.EXTRA_RESULT_TAG, resultTag)
-            data = Uri.parse("repkg:dismiss/$resultTag")
+            putExtra(ExtractionNotificationReceiver.EXTRA_NOTIF_ID, notifId)
+            data = Uri.parse("repkg:dismiss/$notifId/$resultTag")
         }
         return PendingIntent.getBroadcast(context, 0, intent, INTENT_FLAGS)
     }
@@ -216,23 +302,67 @@ internal class ExtractionNotifications(private val context: Context) {
     companion object {
         const val NOTIF_ID_RUNNING = 1001
         const val NOTIF_ID_RESULT = 1002
+        const val NOTIF_ID_IMPORT_RUNNING = 1003
+        const val NOTIF_ID_IMPORT_RESULT = 1004
         private const val CHANNEL_ID = "repkg_extraction_live_v2"
         private const val LEGACY_CHANNEL_ID = "repkg_extraction_progress"
         private const val INTENT_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
         fun clearFinishedIfIdle(context: Context) {
-            if (ExtractionNotificationSpec.shouldClearFinished(ExtractionCoordinator.state.value.isRunning)) {
+            val extractState = ExtractionCoordinator.state.value
+            if (ExtractionNotificationSpec.shouldClearFinished(
+                    isRunning = extractState.isRunning,
+                    hasActiveResult = extractState.completed || extractState.cancelled
+                )
+            ) {
                 clearFinished(context)
+            } else {
+                clearStandardFinished(context, NOTIF_ID_RESULT)
+            }
+
+            val importState = LibraryImportCoordinator.state.value
+            if (ExtractionNotificationSpec.shouldClearFinished(
+                    isRunning = importState.isRunning,
+                    hasActiveResult = importState.completed || importState.cancelled
+                )
+            ) {
+                clearImportFinished(context)
+            } else {
+                clearStandardFinished(context, NOTIF_ID_IMPORT_RESULT)
             }
         }
 
         fun clearFinished(context: Context) {
+            clearById(context, NOTIF_ID_RESULT)
+        }
+
+        fun clearImportFinished(context: Context) {
+            clearById(context, NOTIF_ID_IMPORT_RESULT)
+        }
+
+        private fun clearById(context: Context, notifId: Int) {
             val manager = context.getSystemService(NotificationManager::class.java)
-            runCatching { manager.cancel(NOTIF_ID_RESULT) }
+            runCatching { manager.cancel(notifId) }
             runCatching {
                 for (notification in manager.activeNotifications) {
-                    if (notification.id == NOTIF_ID_RESULT && notification.tag != null) {
-                        manager.cancel(notification.tag, NOTIF_ID_RESULT)
+                    if (notification.id == notifId && notification.tag != null) {
+                        manager.cancel(notification.tag, notifId)
+                    }
+                }
+            }
+        }
+
+        private fun clearStandardFinished(context: Context, notifId: Int) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            runCatching {
+                for (notification in manager.activeNotifications) {
+                    val isOngoing = (notification.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+                    if (notification.id == notifId && !isOngoing) {
+                        if (notification.tag != null) {
+                            manager.cancel(notification.tag, notifId)
+                        } else {
+                            manager.cancel(notifId)
+                        }
                     }
                 }
             }
