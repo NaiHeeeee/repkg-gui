@@ -19,7 +19,16 @@ interface ProjectInfo {
   contentrating?: unknown;
 }
 
-interface BackgroundFile {
+export interface BackgroundCandidate {
+  name: string;
+  extension: string;
+  width: number;
+  height: number;
+  size: number;
+  thumbnail: number[];
+}
+
+export interface BackgroundFile {
   filePath: string;
   fileName: string;
   fileSize: number;
@@ -110,6 +119,8 @@ interface CommandResults {
   retry_extract_recovery: ExtractionRecovery;
   find_wallpaper_engine_steamapps: string | null;
   import_to_wallpaper_editor: string;
+  inspect_background: BackgroundCandidate[];
+  cache_wallpaper_background: BackgroundFile;
   select_background_file: BackgroundFile | null;
   resolve_background_file: string | null;
   refresh_background_webview: boolean;

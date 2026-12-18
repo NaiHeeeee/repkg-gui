@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{self, BufReader, Seek, SeekFrom};
 use std::path::Path;
 
-mod scene_preview;
+pub(crate) mod scene_preview;
 
 use scene_preview::{normalize_asset_path, SceneTextureUsage, TextureUsage};
 
@@ -240,7 +240,7 @@ fn preview_candidate_tier(
     None
 }
 
-fn is_auxiliary_texture(normalized_path: &str, stem: &str) -> bool {
+pub(crate) fn is_auxiliary_texture(normalized_path: &str, stem: &str) -> bool {
     if AUX_TEXTURE_DIRS
         .iter()
         .any(|dir| normalized_path.starts_with(dir) || normalized_path.contains(&format!("/{dir}")))

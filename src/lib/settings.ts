@@ -20,6 +20,7 @@ function isExtractFilterMode(value: unknown): value is ExtractFilterMode {
 }
 export type MediaType = 'image' | 'video';
 export interface BackgroundSettings {
+  wallpaperName?: string | null;
   enabled: boolean;
   url: string | null;
   type: MediaType | null;
@@ -140,6 +141,7 @@ function readBackground(value: unknown): BackgroundSettings | null {
     url,
     type: (local || url) && (data.type === 'image' || data.type === 'video') ? data.type : null,
     isLocalFile: local,
+    ...(local && typeof data.wallpaperName === 'string' ? { wallpaperName: data.wallpaperName } : {}),
     fileName: local && typeof data.fileName === 'string' ? data.fileName : null,
     fileSize: local && typeof size === 'number' && Number.isSafeInteger(size) && size >= 0 ? size : null,
     fileType: local && typeof data.fileType === 'string' ? data.fileType : null,
@@ -589,7 +591,7 @@ function isValidBackground(value: unknown) {
   if ('isLocalFile' in data && typeof data.isLocalFile !== 'boolean') return false;
   if ('type' in data && data.type !== null && data.type !== 'image' && data.type !== 'video') return false;
   if ('url' in data && data.url !== null && !parseBackgroundUrl(data.url)) return false;
-  for (const field of ['fileName', 'fileType', 'filePath'] as const) {
+  for (const field of ['fileName', 'fileType', 'filePath', 'wallpaperName'] as const) {
     if (field in data && data[field] !== null && typeof data[field] !== 'string') return false;
   }
   if ('fileSize' in data && data.fileSize !== null

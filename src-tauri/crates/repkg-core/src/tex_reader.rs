@@ -37,6 +37,19 @@ pub fn read_tex(
     read_tex_with_mipmaps(reader, bytes, decompress, None)
 }
 
+pub(crate) fn background_header(reader: &mut (impl Read + Seek)) -> io::Result<(Tex, u64)> {
+    let mut offsets = Vec::new();
+    let tex = read_tex_with_mipmaps(
+        reader,
+        MipmapBytes::None,
+        DecompressMode::None,
+        Some(&mut offsets),
+    )?;
+    let start = *offsets.first().and_then(|m| m.first())
+        .ok_or_else(|| invalid("Missing texture"))?;
+    Ok((tex, start))
+}
+
 pub(super) fn read_conversion_tex(reader: &mut (impl Read + Seek)) -> io::Result<Tex> {
     read_tex_with_mipmaps(reader, MipmapBytes::First, DecompressMode::First, None)
 }

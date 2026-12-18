@@ -3,7 +3,7 @@
     <div ref="menu" id="wallpaper-context-menu"
       class="fixed z-50 min-w-52 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] py-1 shadow-lg"
       role="menu" :style="position" @contextmenu.prevent>
-      <button v-for="(item, index) in actions" :key="item.key" type="button" role="menuitem"
+      <button v-for="(item, index) in visibleActions" :key="item.key" type="button" role="menuitem"
         class="px-4 py-2 w-full text-left text-sm hover:bg-[var(--bg-tertiary)]"
         :class="{ 'border-t border-[var(--border-color)]': index === 1 }" @click="run(item.action)">
         <span aria-hidden="true">
@@ -18,11 +18,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import type { CardSelection } from '../lib/details';
 import { extractWallpaper, importWallpaper, openExtractPath, openFolder, openWorkshop } from '../lib/extraction';
+import { openPicker } from '../lib/wallpaper-background';
 import { settings } from '../lib/settings';
 
 const props = defineProps<{ selection: CardSelection & { x: number; y: number } }>();
@@ -33,10 +34,13 @@ const folderIcon = 'M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-
 const actions: { key: TranslationKey; icon?: string; action: () => Promise<void> }[] = [
   { key: 'buttons.open_in_workshop', action: () => openWorkshop(props.selection.wallpaper) },
   { key: 'buttons.open_wallpaper_folder', icon: folderIcon, action: () => openFolder(props.selection.wallpaper.path) },
+  { key: 'background.set', icon: 'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h1', action: () => openPicker(props.selection.wallpaper) },
   { key: 'buttons.extract_start', icon: 'M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2zM14 2v6h6m-8 4v6m3-3-3-3-3 3', action: () => extractWallpaper(props.selection.wallpaper) },
   { key: 'buttons.open_extract_folder', icon: folderIcon, action: () => openExtractPath(settings['extract-path']) },
   { key: 'buttons.import_wallpaper_editor', icon: 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5ZM15 5l4 4', action: () => importWallpaper(props.selection.wallpaper) }
 ];
+
+const visibleActions = computed(() => actions.filter(item => item.key !== 'background.set' || props.selection.wallpaper.previewKey));
 
 function place() {
   if (!menu.value) return;

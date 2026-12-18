@@ -53,6 +53,18 @@
         <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('background.supported_formats') }}</p>
       </div>
 
+      <div v-if="isDesktop()">
+        <label for="select-bg-wallpaper" class="mb-2 block text-sm font-medium leading-5">{{ t('extract.local_wallpapers') }}</label>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="select-bg-wallpaper" type="button"
+            class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+            @click="openPicker()">{{ t('background.pick') }}</button>
+          <span v-if="appliedLocal?.wallpaperName" class="min-w-0 flex-1 break-all text-xs text-[var(--text-secondary)] leading-relaxed">
+            {{ t('background.source', { name: appliedLocal.wallpaperName }) }}
+          </span>
+        </div>
+      </div>
+
       <Transition name="background-preview">
         <div v-if="preview" id="bg-preview-container">
           <label class="mb-2 block text-sm font-medium leading-5">{{ t('background.preview') }}</label>
@@ -90,6 +102,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { openPicker } from '../lib/wallpaper-background';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import { keepBackgroundVideoPlaying } from '../lib/background-playback';
@@ -105,6 +118,7 @@ interface LocalMedia extends Media {
   mimeType: string;
   path?: string;
   browserFile?: boolean;
+  wallpaperName?: string | null;
 }
 
 const mimeTypes: Record<string, string> = {
@@ -141,6 +155,7 @@ function buildState(): BackgroundSettings {
   return {
     enabled: enabled.value, opacity: opacity.value, type: local?.browserFile ? null : current.value?.type ?? null,
     url: local ? null : current.value?.url ?? null,
+    wallpaperName: local?.wallpaperName,
     isLocalFile: !!local?.path, filePath: local?.path ?? null,
     fileName: local?.name ?? null, fileSize: local?.size ?? null, fileType: local?.mimeType ?? null
   };
@@ -339,7 +354,7 @@ async function hydrateBackground(imported = false) {
   }).catch(() => null) : null;
   if (version !== selectionVersion || unresolvedLocal !== saved) return;
   if (path && type) {
-    const media = { url: convertFileSrc(path), type, name, size, path, mimeType: fileType ?? mimeFor(name) ?? '' };
+    const media = { url: convertFileSrc(path), type, name, size, path, wallpaperName: saved.wallpaperName, mimeType: fileType ?? mimeFor(name) ?? '' };
     changeMedia(media, media);
     if (path !== saved.filePath) void persist('automatic');
   }

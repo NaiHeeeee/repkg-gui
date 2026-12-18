@@ -1,3 +1,4 @@
+pub mod background;
 mod binary;
 mod dxt;
 mod ffi;

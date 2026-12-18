@@ -55,6 +55,7 @@
           <button id="open-folder-btn" @click="openFolder(selected?.path)"
               class="w-full py-3 bg-[var(--bg-secondary)] text-[var(--text-primary)] rounded-lg font-semibold hover:bg-[var(--bg-tertiary)] transition-colors"
               >{{ t('buttons.open_wallpaper_folder') }}</button>
+          <button v-if="selected?.previewKey" type="button" class="w-full py-3 rounded-lg glass-effect" @click="openPicker(selected)">{{ t('background.set') }}</button>
           <button id="extract-btn" :disabled="extractionBusy" @click="selected && extractWallpaper(selected)" class="w-full py-3 rounded-lg btn-blue"
               >{{ t(extracting ? 'messages.extracting' : 'buttons.extract_start') }}</button>
           <button id="open-extract-folder-btn" @click="openExtractPath(settings['extract-path'])" class="w-full py-3 rounded-lg btn-green"
@@ -67,6 +68,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { openPicker } from '../lib/wallpaper-background';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import { drawerOpen, detailsAnchor, closeDetails, selected } from '../lib/details';

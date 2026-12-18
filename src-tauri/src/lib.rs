@@ -22,6 +22,7 @@ use repkg::{
 // 引入壁纸编辑器模块
 mod wallpaper_editor;
 use wallpaper_editor::{find_wallpaper_engine_steamapps, import_to_wallpaper_editor};
+mod wallpaper_background;
 mod workshop_preview;
 use workshop_preview::{
     discover_workshop_paths, read_workshop_directories, resolve_workshop_preview, WorkshopLibrary,
@@ -264,6 +265,7 @@ fn merge_settings(
         }
     };
 
+    let replace_background = !background_preferences_only && changes.contains_key("custom-background");
     for (key, value) in changes {
         if key == "custom-background" && background_preferences_only {
             if let (
@@ -291,13 +293,29 @@ fn merge_settings(
         merged.remove("workshop-path");
     }
 
-    let contents = serde_json::to_string_pretty(&serde_json::Value::Object(merged))
+    let contents = serde_json::to_string_pretty(&merged)
         .map_err(|e| format!("无法序列化设置: {e}"))?;
     if let Some(revision) = revision {
         recover_settings(path, revision, &contents)
     } else {
         replace_text_file(path, &contents)
+    }?;
+    if replace_background {
+        if let Some(parent) = path.parent() {
+            let directory = parent.join("backgrounds");
+            let keep = merged.get("custom-background").and_then(|bg| {
+                let path = Path::new(bg.get("filePath")?.as_str()?);
+                if path.parent() == Some(directory.as_path()) && path.is_file() {
+                    return Some(path.to_owned());
+                }
+                let name = Path::new(bg.get("fileName")?.as_str()?);
+                let size = bg.get("fileSize")?.as_u64()?;
+                find_cached_background(&directory, path, name, size).ok().flatten()
+            });
+            wallpaper_background::cleanup(&directory, keep.as_deref());
+        }
     }
+    Ok(())
 }
 
 fn recover_settings(path: &Path, revision: &str, contents: &str) -> Result<(), String> {
@@ -497,7 +515,7 @@ fn background_dir() -> Result<PathBuf, String> {
 
 const BACKGROUND_IMAGES: [&str; 5] = ["jpg", "jpeg", "png", "gif", "webp"];
 const BACKGROUND_VIDEOS: [&str; 4] = ["mp4", "webm", "mov", "avi"];
-const BACKGROUND_IMAGE_LIMIT: u64 = 64 * 1024 * 1024;
+const BACKGROUND_IMAGE_LIMIT: u64 = repkg_core::background::LIMIT;
 
 #[tauri::command]
 async fn select_background_file(app: tauri::AppHandle) -> Result<Option<BackgroundFileInfo>, String> {
@@ -543,11 +561,16 @@ fn cache_background_file(source: &Path, directory: &Path) -> io::Result<Backgrou
     if !image && !BACKGROUND_VIDEOS.contains(&extension.as_str()) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "不支持的背景格式"));
     }
-    let mut input = fs::File::open(source)?;
+    let input = fs::File::open(source)?;
     let metadata = input.metadata()?;
     if !metadata.is_file() || image && metadata.len() > BACKGROUND_IMAGE_LIMIT {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "背景图片文件无效或超过 64 MiB"));
     }
+    cache_background_stream(input, directory, &name.to_string_lossy(), &extension)
+}
+
+fn cache_background_stream(mut input: impl Read, directory: &Path, name: &str, extension: &str) -> io::Result<BackgroundFileInfo> {
+    let image = BACKGROUND_IMAGES.contains(&extension);
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 1024 * 1024];
@@ -578,7 +601,7 @@ fn cache_background_file(source: &Path, directory: &Path) -> io::Result<Backgrou
 
     Ok(BackgroundFileInfo {
         file_path: target_path.to_string_lossy().into_owned(),
-        file_name: name.to_string_lossy().into_owned(),
+        file_name: name.to_owned(),
         file_size,
     })
 }
@@ -690,6 +713,14 @@ pub fn run() {
         })
         .register_asynchronous_uri_scheme_protocol("workshop-preview", |context, request, responder| {
             let library = context.app_handle().state::<WorkshopLibrary>();
+            if context.webview_label() == "main" {
+                if let Some(item) = library.backgrounds.video(&library, request.uri().path()) {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        responder.respond(wallpaper_background::serve(item, request));
+                    });
+                    return;
+                }
+            }
             let preview = (context.webview_label() == "main")
                 .then(|| request.uri().path().strip_prefix('/').and_then(|key| library.lookup(key)))
                 .flatten();
@@ -732,6 +763,8 @@ pub fn run() {
             import_to_wallpaper_editor,
             find_wallpaper_engine_steamapps,
             resolve_background_file,
+            wallpaper_background::inspect_background,
+            wallpaper_background::cache_wallpaper_background,
             select_background_file,
         ])
         .run(tauri::generate_context!())

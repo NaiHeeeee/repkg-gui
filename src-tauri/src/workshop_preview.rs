@@ -26,6 +26,7 @@ struct WorkshopProject {
 
 #[derive(Default)]
 pub(crate) struct WorkshopLibrary {
+    pub(crate) backgrounds: crate::wallpaper_background::Selection,
     next_request: AtomicU64,
     scan: Mutex<WorkshopScan>,
 }
@@ -38,8 +39,15 @@ struct WorkshopScan {
 }
 
 pub(crate) struct PreviewEntry {
-    folder: PathBuf,
+    pub(crate) folder: PathBuf,
     media: OnceLock<Option<PreviewFile>>,
+}
+
+#[cfg(test)]
+impl PreviewEntry {
+    pub(super) fn fixture(folder: PathBuf) -> Self {
+        Self { folder, media: OnceLock::new() }
+    }
 }
 
 struct PreviewFile {
@@ -76,7 +84,7 @@ impl WorkshopLibrary {
         scan.entries.get(index.parse::<usize>().ok()?).cloned()
     }
 
-    fn publish(&self, request: u64, entries: Vec<Arc<PreviewEntry>>) -> Result<u64, String> {
+    pub(super) fn publish(&self, request: u64, entries: Vec<Arc<PreviewEntry>>) -> Result<u64, String> {
         let mut scan = self.scan.lock().map_err(|error| error.to_string())?;
         if request < scan.request {
             return Err("壁纸目录扫描已更新".into());
@@ -684,7 +692,7 @@ pub(crate) fn serve(
     {
         return respond(StatusCode::NOT_FOUND);
     }
-    let Ok(mut file) = File::open(&media.path) else {
+    let Ok(file) = File::open(&media.path) else {
         return respond(StatusCode::NOT_FOUND);
     };
     let Ok(metadata) = file.metadata() else {
@@ -694,8 +702,16 @@ pub(crate) fn serve(
         return respond(StatusCode::NOT_FOUND);
     }
     let size = metadata.len();
+    serve_media(request, file, size, media.mime)
+}
+
+pub(crate) fn serve_media(request: Request<Vec<u8>>, mut file: impl Read + Seek, size: u64, mime: &str) -> Response<Vec<u8>> {
+    let respond = |status| Response::builder().status(status).body(Vec::new()).unwrap();
+    if request.method() != Method::GET && request.method() != Method::HEAD {
+        return respond(StatusCode::METHOD_NOT_ALLOWED);
+    }
     let mut response = Response::builder()
-        .header(header::CONTENT_TYPE, media.mime)
+        .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff");

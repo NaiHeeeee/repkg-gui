@@ -44,7 +44,9 @@
         </main>
         <WallpaperDetails />
     </div>
+    <WallpaperBackgroundPicker />
     <div class="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2.5 pointer-events-none">
+        <p v-if="backgroundSuccess" role="status" class="settings-glass rounded-xl px-4 py-3 text-sm shadow-lg">{{ t('background.success') }}</p>
         <ExtractionProgressCard />
         <aside v-if="availableVersion && !updateDismissed" id="update-banner" role="status"
             class="pointer-events-auto settings-glass rounded-xl shadow-lg px-4 py-2.5 flex items-center gap-3 text-sm">
@@ -114,6 +116,8 @@ import TitleBar from './components/TitleBar.vue';
 import ManualExtract from './components/ManualExtract.vue';
 import SettingsPage from './components/SettingsPage.vue';
 import WallpaperLibrary from './components/WallpaperLibrary.vue';
+import WallpaperBackgroundPicker from './components/WallpaperBackgroundPicker.vue';
+import { success as backgroundSuccess } from './lib/wallpaper-background';
 import WallpaperDetails from './components/WallpaperDetails.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
 import ExtractionProgressCard from './components/ExtractionProgressCard.vue';

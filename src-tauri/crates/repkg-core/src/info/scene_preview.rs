@@ -10,14 +10,14 @@ const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DOCUMENTS: usize = 128;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum TextureUsage {
+pub(crate) enum TextureUsage {
     Auxiliary,
     LayerInput,
     Primary,
 }
 
 #[derive(Default)]
-pub(super) struct SceneTextureUsage(HashMap<String, TextureUsage>);
+pub(crate) struct SceneTextureUsage(HashMap<String, TextureUsage>, HashSet<String>);
 
 impl SceneTextureUsage {
     pub(super) fn read<R: Read + Seek>(reader: &mut R, package: &Package) -> Self {
@@ -67,8 +67,113 @@ impl SceneTextureUsage {
         usage
     }
 
-    pub(super) fn get(&self, path: &str) -> Option<TextureUsage> {
+    pub(crate) fn get(&self, path: &str) -> Option<TextureUsage> {
         self.0.get(path).copied()
+    }
+
+    pub(crate) fn sheet(&self, path: &str) -> bool {
+        self.1.contains(path)
+    }
+
+    pub(crate) fn backgrounds<R: Read + Seek>(
+        reader: &mut R,
+        package: &Package,
+    ) -> (Self, Option<String>) {
+        let mut docs = SceneDocuments::new(reader, package);
+        let preview = docs
+            .json("project.json", "")
+            .and_then(|p| p["preview"].as_str().map(normalize_asset_path));
+        let mut usage = Self::default();
+        let Some(scene) = docs.json("scene.json", "") else {
+            return (usage, preview);
+        };
+        let canvas = &scene["general"]["orthogonalprojection"];
+        for layer in array(&scene["objects"]) {
+            let name = layer["image"]
+                .as_str()
+                .or_else(|| layer["model"].as_str())
+                .unwrap_or_default();
+            let model = docs.json(name, "models/").unwrap_or_default();
+            if let Some(particle) = layer["particle"]
+                .as_str()
+                .and_then(|name| docs.json(name, "particles/"))
+            {
+                if let Some(material) = particle["material"]
+                    .as_str()
+                    .and_then(|name| docs.json(name, "materials/"))
+                {
+                    usage.record_passes(&docs, &material, true);
+                }
+            }
+            let excluded = !visible(layer)
+                || !visible(&model)
+                || !layer["particle"].is_null()
+                || !layer["sound"].is_null()
+                || !layer["effect"].is_null()
+                || ["models/util/", "effects/", "particles/"]
+                    .iter()
+                    .any(|prefix| normalize_asset_path(name).starts_with(prefix))
+                || overlay(layer)
+                || overlay(&model)
+                || !covers(layer, &model, canvas);
+            if let Some(material) = layer["material"]
+                .as_str()
+                .or_else(|| model["material"].as_str())
+                .and_then(|name| docs.json(name, "materials/"))
+            {
+                let passes = array(&material["passes"]);
+                let sheet = [layer, &model, &material]
+                    .into_iter()
+                    .chain(passes)
+                    .any(spritesheet);
+                let blocked = excluded || overlay(&material) || passes.iter().any(overlay);
+                for (i, pass) in passes.iter().enumerate() {
+                    for (slot, texture) in array(&pass["textures"]).iter().enumerate() {
+                        let Some(name) = texture.as_str() else {
+                            continue;
+                        };
+                        let path = docs
+                            .texture(name)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| normalize_asset_path(name));
+                        if sheet {
+                            usage.1.insert(path.clone());
+                        }
+                        let role = if blocked || slot > 0 || i > 0 {
+                            TextureUsage::Auxiliary
+                        } else {
+                            TextureUsage::Primary
+                        };
+                        usage
+                            .0
+                            .entry(path)
+                            .and_modify(|old| *old = (*old).max(role))
+                            .or_insert(role);
+                    }
+                }
+            }
+            for effect in array(&layer["effects"]) {
+                usage.background_effect(&mut docs, effect);
+            }
+        }
+        for effect in array(&scene["effects"]) {
+            usage.background_effect(&mut docs, effect);
+        }
+        (usage, preview)
+    }
+
+    fn background_effect<R: Read + Seek>(
+        &mut self,
+        docs: &mut SceneDocuments<'_, R>,
+        effect: &Value,
+    ) {
+        self.record_effect(docs, effect);
+        if let Some(file) = effect["file"]
+            .as_str()
+            .and_then(|name| docs.json_once(name, "effects/", DocumentUsage::Effect))
+        {
+            self.record_effect(docs, &file);
+        }
     }
 
     fn record_passes<R: Read + Seek>(
@@ -213,7 +318,7 @@ impl<'a, R: Read + Seek> SceneDocuments<'a, R> {
     }
 }
 
-pub(super) fn normalize_asset_path(path: &str) -> String {
+pub(crate) fn normalize_asset_path(path: &str) -> String {
     path.replace('\\', "/")
         .trim_start_matches("./")
         .to_ascii_lowercase()
@@ -223,10 +328,70 @@ fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
+fn property(value: &Value) -> &Value {
+    value.get("value").unwrap_or(value)
+}
+
 fn visible(object: &Value) -> bool {
-    let visibility = &object["visible"];
-    visibility
-        .as_bool()
-        .or_else(|| visibility["value"].as_bool())
-        != Some(false)
+    property(&object["visible"]).as_bool() != Some(false)
+        && property(&object["alpha"])
+            .as_f64()
+            .is_none_or(|alpha| alpha > 0.0)
+}
+
+fn overlay(value: &Value) -> bool {
+    ["blending", "blendmode", "blend"].iter().any(|key| {
+        property(&value[*key]).as_str().is_some_and(|mode| {
+            !matches!(
+                mode.to_ascii_lowercase().as_str(),
+                "normal" | "translucent" | "opaque" | "alpha" | "disabled"
+            )
+        })
+    }) || property(&value["shader"]).as_str().is_some_and(|name| {
+        ["particle", "effects/", "additive"]
+            .iter()
+            .any(|s| name.to_lowercase().contains(s))
+    })
+}
+
+fn spritesheet(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.iter().any(|(key, setting)| {
+            let key = key.to_ascii_lowercase();
+            (key.contains("spritesheet") || key == "framesheet")
+                && !matches!(setting, Value::Null | Value::Bool(false))
+        })
+    })
+}
+
+fn pair(value: &Value) -> Option<(f64, f64)> {
+    let value = property(value);
+    if let Some(text) = value.as_str() {
+        let mut parts = text.split_whitespace();
+        return Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?));
+    }
+    if let Some(n) = value.as_f64() {
+        return Some((n, n));
+    }
+    Some((value[0].as_f64()?, value[1].as_f64()?))
+}
+
+fn covers(layer: &Value, model: &Value, canvas: &Value) -> bool {
+    let (Some(w), Some(h)) = (canvas["width"].as_f64(), canvas["height"].as_f64()) else {
+        return true;
+    };
+    let size = if model["fullscreen"] == true || layer["fullscreen"] == true {
+        (w, h)
+    } else if let Some(size) = pair(&layer["size"]) {
+        size
+    } else if model["autosize"] == true {
+        (w, h)
+    } else {
+        (
+            model["width"].as_f64().unwrap_or(w),
+            model["height"].as_f64().unwrap_or(h),
+        )
+    };
+    let scale = pair(&layer["scale"]).unwrap_or((1., 1.));
+    size.0 * scale.0.abs() >= w * 0.7 && size.1 * scale.1.abs() >= h * 0.7
 }

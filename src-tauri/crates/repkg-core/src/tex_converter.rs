@@ -433,7 +433,18 @@ fn crop_raw_pixels(
 }
 
 fn encode_png(tex: &Tex, mipmap: &TexMipmap) -> io::Result<Vec<u8>> {
-    let (channels, color) = raw_layout(mipmap.format)?;
+    let (_, color) = raw_layout(mipmap.format)?;
+    let (width, height) = (tex.header.image_width, tex.header.image_height);
+    let pixels = background_pixels(tex, mipmap)?;
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png)
+        .write_image(&pixels, width, height, color)
+        .map_err(io::Error::other)?;
+    Ok(png)
+}
+
+pub(crate) fn background_pixels<'a>(tex: &Tex, mipmap: &'a TexMipmap) -> io::Result<Cow<'a, [u8]>> {
+    let (channels, _) = raw_layout(mipmap.format)?;
     let (width, height) = (tex.header.image_width, tex.header.image_height);
     pixel_bytes(width, height, channels)?;
     let pixels = raw_pixels(mipmap)?;
@@ -475,11 +486,7 @@ fn encode_png(tex: &Tex, mipmap: &TexMipmap) -> io::Result<Vec<u8>> {
             channels,
         )?)
     };
-    let mut png = Vec::new();
-    PngEncoder::new(&mut png)
-        .write_image(&pixels, width, height, color)
-        .map_err(io::Error::other)?;
-    Ok(png)
+    Ok(pixels)
 }
 
 fn resize_raw_pixels(
@@ -554,7 +561,7 @@ fn encode_gif(tex: &Tex) -> io::Result<Vec<u8>> {
     Ok(gif)
 }
 
-fn gif_frame(mipmap: &TexMipmap, frame: &TexFrameInfo) -> io::Result<RgbaImage> {
+pub(crate) fn gif_frame(mipmap: &TexMipmap, frame: &TexFrameInfo) -> io::Result<RgbaImage> {
     let width = if frame.width != 0.0 {
         frame.width
     } else {

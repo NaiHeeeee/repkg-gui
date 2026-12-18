@@ -481,7 +481,7 @@ fn encode_raw_pixels(
     }
 }
 
-fn probe_mp4_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn probe_mp4_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     find_box_payloads(bytes, b"moov", |moov| {
         find_box_payloads(moov, b"trak", |trak| {
             find_box_payloads(trak, b"mdia", |mdia| {

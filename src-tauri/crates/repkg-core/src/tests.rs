@@ -1999,3 +1999,5 @@ fn oversized_scene_metadata_preserves_name_based_preview_ranking() {
     let inspection = info::inspect_package_summary(&path).unwrap();
     assert_eq!(inspection.preview_candidates, ["materials/main.tex", "materials/other.tex"]);
 }
+
+mod wallpaper_background;
