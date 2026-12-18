@@ -204,6 +204,19 @@
     "hint": "Steam ライブラリまたは 431960 のフルパスを入力できます。",
     "placeholder": "例：D:\\SteamLibrary"
   },
+  "glass": {
+    "strength": "すりガラスの濃さ",
+    "subtle": "薄め",
+    "standard": "標準",
+    "strong": "濃いめ",
+    "backdrop": "ウィンドウ素材",
+    "none": "オフ",
+    "unavailable": "この環境ではウィンドウ素材を使用できないため、単色の背景に切り替えました。アプリ内のすりガラス効果は有効です。",
+    "wallpaper": "カスタム背景の表示中はウィンドウ素材を一時停止し、背景をオフにすると再開します。",
+    "mica": "Mica",
+    "mica_alt": "Mica Alt",
+    "acrylic": "Acrylic"
+  },
   "background": {
     "set": "背景に設定",
     "pick": "ローカル壁紙から選択",

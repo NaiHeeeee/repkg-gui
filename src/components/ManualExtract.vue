@@ -1,9 +1,9 @@
 <template>
-  <div id="manual" class="page p-8">
-      <div class="max-w-xl mx-auto">
-          <h2 class="text-2xl font-bold mb-10">{{ t('extract.manual_extract') }}</h2>
+  <div id="manual" class="page">
+      <div class="max-w-2xl xl:max-w-3xl mx-auto">
+          <h2 class="page-heading h-9 flex items-center text-2xl font-bold leading-none mb-6"><span>{{ t('extract.manual_extract') }}</span></h2>
           <div id="dropzone" ref="dropzone" :class="{ 'is-drag-over': dragging }" @click="choose" @keydown.enter.prevent="choose" @keydown.space.prevent="choose" @dragover="dragOver" @dragleave="dragLeave" @drop="drop" role="button" tabindex="0"
-              class="border-2 border-dashed border-[var(--border-color)] rounded-xl p-12 text-center cursor-pointer settings-glass hover:border-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] transition-colors">
+              class="border-2 border-dashed border-[var(--border-color)] rounded-xl p-12 text-center cursor-pointer settings-glass transition-colors">
               <svg class="mx-auto h-12 w-12 text-[var(--text-secondary)]" xmlns="http://www.w3.org/2000/svg"
                   fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
                   <path stroke-linecap="round" stroke-linejoin="round"
@@ -17,7 +17,7 @@
               <input type="file" id="file-input" ref="fileInput" @click.stop @change="pickBrowserFiles" class="hidden" multiple accept=".pkg,.mpkg,.tex">
           </div>
           <div id="file-list" class="mt-4 max-h-72 overflow-y-auto space-y-2">
-              <div v-for="file in files" :key="file.path" class="flex items-center justify-between gap-3 p-2 glass-effect rounded-lg text-sm">
+              <div v-for="file in files" :key="file.path" class="file-row flex items-center justify-between gap-3 p-2 glass-effect rounded-lg text-sm">
                   <div class="min-w-0 flex items-center gap-2">
                       <button type="button" class="shrink-0 px-2 hover:text-[var(--danger-text)]"
                           :aria-label="t('buttons.remove_file')" @click="files = files.filter(item => item.path !== file.path)">×</button>

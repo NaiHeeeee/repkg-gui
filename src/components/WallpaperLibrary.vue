@@ -1,5 +1,5 @@
 <template>
-  <div id="home" ref="home" class="page p-8">
+  <div id="home" ref="home" class="page">
       <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
           <h2 class="page-heading h-9 inline-flex items-center text-2xl font-bold leading-none"><span>{{ t('extract.local_wallpapers') }}</span></h2>
           <div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 min-[800px]:flex-nowrap">
@@ -77,7 +77,7 @@
           </div>
       </div>
 
-      <div v-if="status !== 'loading' && scanErrors.length" class="mb-4 rounded-lg bg-[var(--bg-secondary)] p-3 text-sm" role="status">
+      <div v-if="status !== 'loading' && scanErrors.length" class="glass-panel mb-4 rounded-lg bg-[var(--bg-secondary)] p-3 text-sm" role="status">
           <h3 class="font-medium">{{ t('wallpapers.unreadable_folders') }}</h3>
           <ul class="mt-1 list-disc space-y-1 pl-5 text-[var(--text-secondary)]">
               <li v-for="error in scanErrors" :key="error.path">

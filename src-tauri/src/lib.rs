@@ -22,6 +22,7 @@ use repkg::{
 // 引入壁纸编辑器模块
 mod wallpaper_editor;
 use wallpaper_editor::{find_wallpaper_engine_steamapps, import_to_wallpaper_editor};
+mod window_backdrop;
 mod wallpaper_background;
 mod workshop_preview;
 use workshop_preview::{
@@ -750,6 +751,7 @@ pub fn run() {
             maximize_window,
             unmaximize_window,
             refresh_background_webview,
+            window_backdrop::set_window_backdrop,
             has_active_tasks,
             close_window,
             is_window_maximized,

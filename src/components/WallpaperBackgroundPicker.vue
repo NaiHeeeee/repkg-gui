@@ -1,5 +1,5 @@
 <template>
-  <dialog ref="dialog" class="m-auto w-[min(42rem,92vw)] rounded-xl p-5 shadow-2xl backdrop:bg-[var(--backdrop-bg)]"
+  <dialog ref="dialog" class="m-auto w-[min(42rem,92vw)] rounded-xl p-5 shadow-2xl"
     aria-labelledby="background-picker-title" @cancel.prevent="closePicker">
     <header class="flex items-center gap-3">
       <button v-if="fromSettings && candidates.length" type="button" class="glass-effect rounded-md px-3 py-1.5"

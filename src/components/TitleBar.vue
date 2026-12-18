@@ -2,7 +2,7 @@
   <header id="titlebar"
       class="flex items-center justify-between drag-region fixed top-0 left-0 right-0 z-50">
       <div class="flex items-center justify-center">
-          <span class="text-xs font-medium">RePKG-GUI</span>
+          <span class="titlebar-label text-xs font-medium">RePKG-GUI</span>
       </div>
       <div class="mr-2 flex items-center space-x-1 no-drag">
           <button id="minimize-btn" @click="windowAction('minimize')" :title="t('window.minimize')" :aria-label="t('window.minimize')"

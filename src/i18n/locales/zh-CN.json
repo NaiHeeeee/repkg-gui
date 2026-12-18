@@ -204,6 +204,19 @@
     "hint": "可填 Steam 库目录或 431960 完整路径。",
     "placeholder": "例如 D:\\SteamLibrary"
   },
+  "glass": {
+    "strength": "毛玻璃浓度",
+    "subtle": "通透",
+    "standard": "标准",
+    "strong": "浓郁",
+    "backdrop": "窗口材质",
+    "none": "关闭",
+    "unavailable": "当前系统无法启用窗口材质，已使用纯色底。应用内毛玻璃仍然生效。",
+    "wallpaper": "自定义背景显示期间暂停窗口材质，关闭背景后自动恢复。",
+    "mica": "Mica",
+    "mica_alt": "Mica Alt",
+    "acrylic": "Acrylic"
+  },
   "background": {
     "set": "设为背景",
     "pick": "从本地壁纸选择",

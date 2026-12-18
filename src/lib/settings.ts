@@ -11,6 +11,19 @@ import {
   type LibrarySortOrder
 } from './library-sort';
 
+export const glassStrengths = ['subtle', 'standard', 'strong'] as const;
+export const windowBackdrops = ['mica', 'mica_alt', 'acrylic', 'none'] as const;
+type GlassStrength = typeof glassStrengths[number];
+export type WindowBackdrop = typeof windowBackdrops[number];
+
+function isGlassStrength(value: unknown): value is GlassStrength {
+  return glassStrengths.some(strength => strength === value);
+}
+
+function isWindowBackdrop(value: unknown): value is WindowBackdrop {
+  return windowBackdrops.some(backdrop => backdrop === value);
+}
+
 type Theme = 'system' | 'light' | 'dark';
 export const extractFilterModes = ['all', 'media', 'only_exts', 'ignore_exts'] as const;
 type ExtractFilterMode = typeof extractFilterModes[number];
@@ -36,6 +49,8 @@ interface Settings {
   language: Language;
   theme: Theme;
   'glass-effect': boolean;
+  'glass-strength': GlassStrength;
+  'window-backdrop': WindowBackdrop;
   'auto-check-updates': boolean;
   'auto-open-extract-folder': boolean;
   'auto-open-import-folder': boolean;
@@ -62,6 +77,8 @@ const defaults: Settings = {
   language: detectLanguage(),
   theme: 'system',
   'glass-effect': false,
+  'glass-strength': 'standard',
+  'window-backdrop': 'mica',
   'auto-check-updates': true,
   'auto-open-extract-folder': false,
   'auto-open-import-folder': false,
@@ -193,6 +210,10 @@ function parseSettings(stored: Record<string, unknown>) {
       }
     } else if (key === 'language') {
       if (isLanguage(value)) parsed[key] = value;
+    } else if (key === 'glass-strength') {
+      if (isGlassStrength(value)) parsed[key] = value;
+    } else if (key === 'window-backdrop') {
+      if (isWindowBackdrop(value)) parsed[key] = value;
     } else if (key === 'theme') {
       if (value === 'light' || value === 'claude-light') parsed[key] = 'light';
       else if (value === 'dark' || value === 'claude-dark') parsed[key] = 'dark';
@@ -608,6 +629,8 @@ function validateImportedSetting(key: keyof Settings, value: unknown) {
   if (key === 'extract-filter-mode') return isExtractFilterMode(value);
   if (key === 'library-sort-by') return isLibrarySortKey(value);
   if (key === 'library-sort-order') return isLibrarySortOrder(value);
+  if (key === 'glass-strength') return isGlassStrength(value);
+  if (key === 'window-backdrop') return isWindowBackdrop(value);
   if (key === 'theme') {
     return value === 'light' || value === 'claude-light' || value === 'dark' || value === 'claude-dark' || value === 'system';
   }

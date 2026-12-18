@@ -80,21 +80,13 @@
         <input id="bg-opacity" v-model.number="opacity" type="range" min="0" max="1" step="0.01" class="w-full" :disabled="!hydrated" @input="persistPreference({ opacity })">
         <span id="opacity-value" class="mt-0.5 block text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('background.opacity_value', { value: Math.round(opacity * 100) }) }}</span>
       </div>
-      <div class="flex items-center justify-between gap-4">
-        <p class="text-sm font-medium leading-5">{{ t('settings.glass_effect') }}</p>
-        <label class="toggle-switch">
-          <input id="glass-effect-toggle" type="checkbox" :checked="settings['glass-effect']" :aria-label="t('settings.glass_effect')"
-            @change="saveSetting('glass-effect', ($event.target as HTMLInputElement).checked)">
-          <span class="toggle-slider"></span>
-        </label>
-      </div>
     </div>
   </div>
   <Teleport to="body">
     <div v-if="enabled && current" id="custom-background" aria-hidden="true"
-      class="fixed inset-0 -z-10 pointer-events-none overflow-hidden" :style="{ opacity }">
-      <img v-if="current.type === 'image'" :src="current.url" class="w-full h-full object-cover" alt="" draggable="false">
-      <video v-else :key="current.url" ref="backgroundVideo" :src="current.url"
+      class="fixed inset-0 -z-10 pointer-events-none overflow-hidden" :style="{ opacity: mediaState === 'visible' ? opacity : 0 }">
+      <img v-if="current.type === 'image'" :key="current.url" :src="current.url" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
+      <video v-else :key="current.url" ref="backgroundVideo" :src="current.url" @loadeddata="mediaState = 'visible'" @error="mediaState = 'inactive'"
         class="w-full h-full object-cover" muted loop autoplay playsinline />
     </div>
   </Teleport>
@@ -102,6 +94,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import type { WallpaperState } from '../lib/window-backdrop';
 import { openPicker } from '../lib/wallpaper-background';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
@@ -136,6 +129,17 @@ const hydrated = ref(false);
 const opacity = ref(0.3);
 const urlInput = ref('');
 const current = shallowRef<Media>();
+const emit = defineEmits<{ state: [value: WallpaperState] }>();
+const mediaState = ref<WallpaperState>('loading');
+const resolving = ref(false);
+watch([enabled, () => current.value?.url], () => { mediaState.value = 'loading'; });
+watch((): WallpaperState => {
+  if (!hydrated.value) return 'loading';
+  if (!enabled.value || opacity.value === 0) return 'inactive';
+  if (resolving.value) return 'loading';
+  return current.value ? mediaState.value : 'inactive';
+}, state => emit('state', state));
+
 const preview = shallowRef<Media>();
 const pending = shallowRef<LocalMedia>();
 const appliedLocal = shallowRef<LocalMedia>();
@@ -184,6 +188,7 @@ function changeMedia(media?: Media, local?: LocalMedia) {
   if (appliedLocal.value?.browserFile && current.value?.url !== media?.url) {
     URL.revokeObjectURL(appliedLocal.value.url);
   }
+  resolving.value = false;
   current.value = media;
   appliedLocal.value = local;
   unresolvedLocal = undefined;
@@ -349,10 +354,13 @@ async function hydrateBackground(imported = false) {
   if (!saved.isLocalFile) return;
   if (!saved.fileName) return;
   const { fileName: name, fileSize: size, fileType, type } = saved;
+  resolving.value = true;
   const path = isDesktop() && type && saved.filePath ? await call('resolve_background_file', {
     filePath: saved.filePath, fileName: name, fileSize: size ?? null
   }).catch(() => null) : null;
-  if (version !== selectionVersion || unresolvedLocal !== saved) return;
+  if (unresolvedLocal !== saved) return;
+  resolving.value = false;
+  if (version !== selectionVersion) return;
   if (path && type) {
     const media = { url: convertFileSrc(path), type, name, size, path, wallpaperName: saved.wallpaperName, mimeType: fileType ?? mimeFor(name) ?? '' };
     changeMedia(media, media);

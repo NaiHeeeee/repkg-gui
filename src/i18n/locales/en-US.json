@@ -204,6 +204,19 @@
     "hint": "Enter a Steam library folder or the full 431960 path.",
     "placeholder": "Example: D:\\SteamLibrary"
   },
+  "glass": {
+    "strength": "Glass intensity",
+    "subtle": "Subtle",
+    "standard": "Standard",
+    "strong": "Strong",
+    "backdrop": "Window material",
+    "none": "Off",
+    "unavailable": "Window materials are unavailable on this system. The app uses a solid base with glass controls.",
+    "wallpaper": "Window material is paused while a custom background is visible. It resumes when you turn the background off.",
+    "mica": "Mica",
+    "mica_alt": "Mica Alt",
+    "acrylic": "Acrylic"
+  },
   "background": {
     "set": "Set as background",
     "pick": "Choose from local wallpapers",

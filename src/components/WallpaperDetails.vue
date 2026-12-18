@@ -20,7 +20,7 @@
           <div class="min-w-0 flex-1">
               <h3 id="details-name" class="text-lg font-semibold leading-snug break-words pr-8 mb-2">{{ selected?.name }}</h3>
               <button id="copy-workshop-id" :disabled="!selected?.workshopId" @click="copyId" type="button"
-                  class="flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 rounded-lg text-sm">
+                  class="glass-control flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 rounded-lg text-sm">
                   <span >{{ t('wallpapers.workshop_id') }}</span>
                   <span id="details-workshop-id" class="font-mono text-[var(--text-primary)]">{{ selected?.workshopId || '—' }}</span>
                   <svg aria-hidden="true" class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none"
@@ -53,7 +53,7 @@
                   :placeholder="t('messages.enter_extract_path')">
           </div>
           <button id="open-folder-btn" @click="openFolder(selected?.path)"
-              class="w-full py-3 bg-[var(--bg-secondary)] text-[var(--text-primary)] rounded-lg font-semibold hover:bg-[var(--bg-tertiary)] transition-colors"
+              class="glass-control w-full py-3 text-[var(--text-primary)] rounded-lg font-semibold transition-colors"
               >{{ t('buttons.open_wallpaper_folder') }}</button>
           <button v-if="selected?.previewKey" type="button" class="w-full py-3 rounded-lg glass-effect" @click="openPicker(selected)">{{ t('background.set') }}</button>
           <button id="extract-btn" :disabled="extractionBusy" @click="selected && extractWallpaper(selected)" class="w-full py-3 rounded-lg btn-blue"

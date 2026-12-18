@@ -123,6 +123,7 @@ interface CommandResults {
   cache_wallpaper_background: BackgroundFile;
   select_background_file: BackgroundFile | null;
   resolve_background_file: string | null;
+  set_window_backdrop: 'unsupported' | 'solid' | 'active';
   refresh_background_webview: boolean;
   has_active_tasks: boolean;
   check_latest_release: LatestReleaseInfo | null;

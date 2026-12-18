@@ -204,6 +204,19 @@
     "hint": "可填 Steam 遊戲庫目錄或 431960 完整路徑。",
     "placeholder": "例如 D:\\SteamLibrary"
   },
+  "glass": {
+    "strength": "毛玻璃濃度",
+    "subtle": "通透",
+    "standard": "標準",
+    "strong": "濃郁",
+    "backdrop": "視窗材質",
+    "none": "關閉",
+    "unavailable": "目前系統無法啟用視窗材質，已改用純色底。應用程式內的毛玻璃仍然有效。",
+    "wallpaper": "顯示自訂背景時會暫停視窗材質，關閉背景後自動恢復。",
+    "mica": "Mica",
+    "mica_alt": "Mica Alt",
+    "acrylic": "Acrylic"
+  },
   "background": {
     "set": "設為背景",
     "pick": "從本機桌布選擇",

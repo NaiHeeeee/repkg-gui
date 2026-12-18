@@ -1,7 +1,7 @@
 <template>
-  <div id="settings" class="page p-8">
-      <div class="max-w-2xl mx-auto space-y-7">
-          <div class="flex flex-wrap items-center justify-between gap-3">
+  <div id="settings" class="page">
+      <div class="max-w-2xl xl:max-w-3xl mx-auto">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
               <h2 class="page-heading h-9 inline-flex items-center text-2xl font-bold leading-none"><span>{{ t('settings.title') }}</span></h2>
               <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
                   <button v-if="isDesktop()" type="button" class="glass-effect rounded-md" @click="legacyFile?.click()">{{ t('buttons.import_settings') }}</button>
@@ -11,6 +11,7 @@
                   </button>
               </div>
           </div>
+          <div class="space-y-7">
           <!-- 外观设置 -->
           <div>
               <h3 class="text-base font-semibold mb-3">{{ t('settings.appearance') }}</h3>
@@ -43,7 +44,8 @@
                           </button>
                       </div>
                   </div>
-                  <BackgroundSettings />
+                  <GlassSettings :unsupported="backdropUnsupported" :wallpaper-visible="wallpaperVisible" />
+                  <BackgroundSettings @state="wallpaperState = $event" />
               </div>
           </div>
 
@@ -242,6 +244,7 @@
                   </div>
               </div>
           </div>
+          </div>
       </div>
       <Teleport to="#app">
           <dialog id="reset-settings-dialog" ref="resetDialog" class="rounded-xl p-5 shadow-2xl"
@@ -267,6 +270,8 @@ import { notify } from '../lib/notifications';
 import { extractFilterModes, getWorkshopPathRevision, importLegacySettings, resetSettingsToDefaults, saveSetting, settings } from '../lib/settings';
 import { checkForUpdates, checking, openRelease, openUpdateDialog, releaseUrl, updateRelease, updateStatus, version } from '../lib/updates';
 import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
+import { useWindowBackdrop } from '../lib/window-backdrop';
+import GlassSettings from './GlassSettings.vue';
 import BackgroundSettings from './BackgroundSettings.vue';
 import repkgNotices from '../../src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt?raw';
 
@@ -318,9 +323,13 @@ const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 const systemDark = ref(systemTheme.matches);
 const dark = computed(() => settings.theme === 'dark' || (settings.theme === 'system' && systemDark.value));
 
+const { unsupported: backdropUnsupported, wallpaperState, wallpaperVisible } = useWindowBackdrop(dark);
+
 watchEffect(() => {
   const root = document.documentElement;
   root.classList.toggle('dark', dark.value);
+  root.dataset.glassStrength = settings['glass-strength'];
+  root.classList.toggle('wallpaper-visible', wallpaperVisible.value);
   root.classList.toggle('glass-disabled', !settings['glass-effect']);
 });
 watch(() => settings['workshop-paths'], value => {
