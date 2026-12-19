@@ -827,12 +827,31 @@ html:not(.glass-disabled) :is(.sort-btn, .language-option, #settings .theme-btn)
 /* 背景预览容器动效 */
 .background-preview-enter-active,
 .background-preview-leave-active {
-  transition: transform var(--motion-interaction) var(--motion-ease);
+  transition:
+    opacity var(--motion-interaction) var(--motion-ease),
+    transform var(--motion-interaction) var(--motion-ease);
 }
 
 .background-preview-enter-from,
 .background-preview-leave-to {
+  opacity: 0;
   transform: translateY(-6px);
+}
+
+.bg-preview-shimmer {
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    color-mix(in srgb, var(--bg-secondary) 55%, transparent) 50%,
+    transparent 80%
+  );
+  background-size: 220% 100%;
+  animation: bg-preview-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes bg-preview-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
 }
 
 /* 修复不可点击区域的鼠标样式 */
@@ -893,6 +912,10 @@ html.wallpaper-mode body {
 html.wallpaper-mode body > :not(#custom-background),
 html.wallpaper-mode body > :not(#custom-background) * {
   visibility: hidden !important;
+}
+
+#custom-background {
+  contain: layout style paint;
 }
 
 html.wallpaper-mode #custom-background {

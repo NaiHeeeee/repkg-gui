@@ -29,7 +29,9 @@ impl Selection {
         if current.token != token || key.is_some_and(|k| k != current.key) {
             return None;
         }
-        library.lookup(&current.key)?;
+        if !current.key.is_empty() {
+            library.lookup(&current.key)?;
+        }
         current.items.get(index).cloned()
     }
 
@@ -58,35 +60,71 @@ pub(crate) fn serve(item: Arc<Candidate>, request: Request<Vec<u8>>) -> Response
 #[tauri::command]
 pub(crate) async fn inspect_background(
     library: tauri::State<'_, WorkshopLibrary>,
-    key: String,
+    key: Option<String>,
+    path: Option<String>,
     token: String,
 ) -> Result<serde_json::Value, String> {
     static SCAN: Mutex<()> = Mutex::new(());
-    let entry = library.lookup(&key).ok_or("Wallpaper expired")?;
+    let (path, external) = match (key.as_deref(), path) {
+        (Some(k), None) => (
+            library
+                .lookup(k)
+                .ok_or("Wallpaper expired")?
+                .folder
+                .join("scene.pkg"),
+            true,
+        ),
+        (None, Some(p)) => (std::path::PathBuf::from(p), false),
+        _ => return Err("Invalid source".into()),
+    };
+    let key = key.unwrap_or_default();
     *library.backgrounds.0.lock().map_err(|e| e.to_string())? = Session {
         token: token.clone(),
         key: key.clone(),
         items: Vec::new(),
     };
-    let folder = entry.folder.clone();
+
     let session = library.backgrounds.0.clone();
     let request = token.clone();
     let (items, json) = tauri::async_runtime::spawn_blocking(move || {
         // Bound peak decode memory when the user switches wallpapers quickly.
         let _scan = SCAN.lock().unwrap_or_else(|err| err.into_inner());
-        if folder.canonicalize()? != folder {
+        let mut archive = repkg_core::scene::SceneArchive::open(&path, None).ok();
+        if !archive.as_ref().is_some_and(|a| a.has_dynamic_features()) {
+            archive = None;
+        }
+        if external && path.canonicalize()? != path {
             return Err(std::io::Error::other("Wallpaper path changed"));
         }
-        let items =
-            background::scan_while(&folder, || session.lock().is_ok_and(|s| s.token == request))?;
-        let json = serde_json::to_value(&items)?;
+        let items = background::scan_package(&path, external, || {
+            session.lock().is_ok_and(|s| s.token == request)
+        })
+        .or_else(|e| {
+            if archive.is_some() {
+                Ok(Vec::new())
+            } else {
+                Err(e)
+            }
+        })?;
+        let mut json = serde_json::to_value(&items)?;
+        for (candidate, item) in json.as_array_mut().unwrap().iter_mut().zip(&items) {
+            candidate["kind"] = if item.video() { "video" } else { "image" }.into();
+        }
+        if let Some(a) = archive {
+            json.as_array_mut().unwrap().push(serde_json::json!({
+                "kind": "scene", "name": path.file_name().unwrap_or_default().to_string_lossy(),
+                "extension": path.extension().unwrap_or_default().to_string_lossy(),
+                "thumbnail": [], "width": 0, "height": 0, "size": a.source.len,
+                "source": super::scene_host::info(&a.source), "version": a.source.version()
+            }));
+        }
         Ok::<_, std::io::Error>((items, json))
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
     let mut current = library.backgrounds.0.lock().map_err(|e| e.to_string())?;
-    if current.token != token || library.lookup(&key).is_none() {
+    if current.token != token || (!key.is_empty() && library.lookup(&key).is_none()) {
         return Err("Wallpaper expired".into());
     }
     current.items = items.into_iter().map(Arc::new).collect();

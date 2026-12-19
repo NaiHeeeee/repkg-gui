@@ -38,6 +38,11 @@ pub fn read_tex(
 }
 
 pub(crate) fn background_header(reader: &mut (impl Read + Seek)) -> io::Result<(Tex, u64)> {
+    let (tex, offsets) = read_tex_headers(reader)?;
+    Ok((tex, offsets[0][0]))
+}
+
+pub(crate) fn read_tex_headers(reader: &mut (impl Read + Seek)) -> io::Result<(Tex, Vec<Vec<u64>>)> {
     let mut offsets = Vec::new();
     let tex = read_tex_with_mipmaps(
         reader,
@@ -45,32 +50,20 @@ pub(crate) fn background_header(reader: &mut (impl Read + Seek)) -> io::Result<(
         DecompressMode::None,
         Some(&mut offsets),
     )?;
-    let start = *offsets.first().and_then(|m| m.first())
-        .ok_or_else(|| invalid("Missing texture"))?;
-    Ok((tex, start))
+    if offsets.first().and_then(|m| m.first()).is_none() {
+        return Err(invalid("Missing texture"));
+    }
+    Ok((tex, offsets))
 }
 
-pub(super) fn read_conversion_tex(reader: &mut (impl Read + Seek)) -> io::Result<Tex> {
-    read_tex_with_mipmaps(reader, MipmapBytes::First, DecompressMode::First, None)
-}
-
-/// Reads and decompresses only the mipmap needed for a thumbnail capped around `max_edge`,
-/// avoiding full 4K/8K decompression when smaller mipmaps are already stored in the TEX file.
-/// For large GIF atlases (exceeding `max_gif_frames` or `max_edge`), loads only frame 0's image.
-/// Rejects video payloads exceeding `max_video_bytes` before allocating.
-pub fn read_preview_tex(
+pub(crate) fn load_preview_tex_from_headers(
     reader: &mut (impl Read + Seek),
+    mut tex: Tex,
+    offsets: Vec<Vec<u64>>,
     max_edge: u32,
     max_gif_frames: usize,
     max_video_bytes: usize,
 ) -> io::Result<(Tex, usize)> {
-    let mut offsets = Vec::new();
-    let mut tex = read_tex_with_mipmaps(
-        reader,
-        MipmapBytes::None,
-        DecompressMode::None,
-        Some(&mut offsets),
-    )?;
     let is_video = tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
         || tex.image_format == FreeImageFormat::Mp4;
     let mut selected = vec![false; tex.images.len()];
@@ -120,6 +113,81 @@ pub fn read_preview_tex(
         }
     }
     Ok((tex, mipmap_index))
+}
+
+/// Fast path for static DXT background textures whose mip0 matches texture dimensions:
+/// decodes only the active `image_width x image_height` crop without allocating or decoding
+/// padded power-of-two blocks outside the visible image.
+pub(crate) fn load_cropped_dxt_background(
+    reader: &mut (impl Read + Seek),
+    tex: &Tex,
+    offsets: &[Vec<u64>],
+) -> io::Result<Option<Vec<u8>>> {
+    if tex.animation.is_some()
+        || tex.images.len() != 1
+        || tex.image_format != FreeImageFormat::Unknown
+        || tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
+        || tex.header.flags.contains(TexFlags::IS_GIF)
+    {
+        return Ok(None);
+    }
+    let Some(mip) = tex.images[0].mipmaps.first() else {
+        return Ok(None);
+    };
+    let MipmapFormat::Dxt(dxt_format) = mip.format else {
+        return Ok(None);
+    };
+    let (w, h) = (tex.header.image_width, tex.header.image_height);
+    if w == 0
+        || h == 0
+        || mip.width != tex.header.texture_width
+        || mip.height != tex.header.texture_height
+        || w > mip.width
+        || h > mip.height
+    {
+        return Ok(None);
+    }
+    validate_preview_mipmaps(tex, &[true], 0, None)?;
+    reader.seek(SeekFrom::Start(offsets[0][0]))?;
+    let stored = read_bytes(reader, mip.stored_length)?;
+    let raw = if mip.lz4 {
+        if mip.decompressed_length > MAXIMUM_MIPMAP_BYTE_COUNT {
+            return Err(invalid("LZ4 output exceeds TEX limit"));
+        }
+        let expanded = lz4_flex::block::decompress(&stored, mip.decompressed_length)
+            .map_err(|error| invalid(error.to_string()))?;
+        if expanded.len() != mip.decompressed_length {
+            return Err(invalid("LZ4 mipmap length mismatch"));
+        }
+        expanded
+    } else {
+        stored
+    };
+    dxt::decode_region(&raw, mip.width, mip.height, w, h, dxt_format).map(Some)
+}
+
+pub(super) fn read_conversion_tex(reader: &mut (impl Read + Seek)) -> io::Result<Tex> {
+    read_tex_with_mipmaps(reader, MipmapBytes::First, DecompressMode::First, None)
+}
+
+/// Reads and decompresses only the mipmap needed for a thumbnail capped around `max_edge`,
+/// avoiding full 4K/8K decompression when smaller mipmaps are already stored in the TEX file.
+/// For large GIF atlases (exceeding `max_gif_frames` or `max_edge`), loads only frame 0's image.
+/// Rejects video payloads exceeding `max_video_bytes` before allocating.
+pub fn read_preview_tex(
+    reader: &mut (impl Read + Seek),
+    max_edge: u32,
+    max_gif_frames: usize,
+    max_video_bytes: usize,
+) -> io::Result<(Tex, usize)> {
+    let mut offsets = Vec::new();
+    let tex = read_tex_with_mipmaps(
+        reader,
+        MipmapBytes::None,
+        DecompressMode::None,
+        Some(&mut offsets),
+    )?;
+    load_preview_tex_from_headers(reader, tex, offsets, max_edge, max_gif_frames, max_video_bytes)
 }
 
 pub(super) fn can_animate_preview(

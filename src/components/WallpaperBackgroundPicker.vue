@@ -13,13 +13,23 @@
     <p v-if="problem" role="alert" class="mt-4 text-sm text-[var(--danger-text)]">{{ problem }}</p>
     <div v-if="candidates.length" class="mt-4 grid max-h-[60vh] grid-cols-2 gap-3 overflow-y-auto">
       <button v-for="(item, index) in candidates" :key="index" type="button" :disabled="busy"
-        class="glass-effect min-w-0 rounded-lg p-2 text-left hover:bg-[var(--bg-tertiary)]" @click="applyCandidate(index)">
-        <img v-if="item.thumbnail.length" :src="previews[index]" alt="" class="aspect-video w-full rounded-md object-contain">
-        <video v-else :src="previews[index]" class="aspect-video w-full rounded-md object-contain" muted playsinline preload="metadata" />
+        class="glass-effect min-w-0 rounded-lg p-2 text-left hover:bg-[var(--bg-tertiary)]"
+        @mouseenter="hoveredIndex = index" @mouseleave="hoveredIndex = null" @click="applyCandidate(index)">
+        <span v-if="item.kind === 'scene' && !previews[index]" class="aspect-video flex items-center justify-center rounded-md text-[var(--accent-color)] bg-[var(--accent-wash)]">
+          <svg width="36" height="36" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>
+        </span>
+        <div v-else-if="item.thumbnail.length || item.kind === 'scene'" class="aspect-video w-full overflow-hidden rounded-md bg-[var(--bg-tertiary)]">
+          <img :src="previews[index]" alt="" class="h-full w-full object-contain">
+        </div>
+        <div v-else class="relative aspect-video w-full overflow-hidden rounded-md bg-[var(--bg-tertiary)]">
+          <VideoPoster :src="previews[index]" fit="contain" class="h-full w-full" />
+          <video v-if="hoveredIndex === index" :src="previews[index]"
+            class="absolute inset-0 h-full w-full object-contain" muted loop autoplay playsinline />
+        </div>
         <span class="mt-2 block truncate text-sm" :title="item.name">{{ item.name }}</span>
         <span class="mt-1 flex flex-wrap items-center gap-2 text-xs">
-          <span class="rounded bg-[var(--bg-tertiary)] px-2 py-1">{{ t(item.extension === 'gif' ? 'background.gif' : item.thumbnail.length ? 'background.image' : 'background.video') }}</span>
-          {{ item.width }} × {{ item.height }} · ≈ {{ (item.size / 1048576).toFixed(2) }} MiB
+          <span class="rounded bg-[var(--bg-tertiary)] px-2 py-1">{{ t(item.kind === 'scene' ? 'background.scene' : item.extension === 'gif' ? 'background.gif' : item.thumbnail.length ? 'background.image' : 'background.video') }}</span>
+          <template v-if="item.width">{{ item.width }} × {{ item.height }} · </template>≈ {{ (item.size / 1048576).toFixed(2) }} MiB
         </span>
       </button>
     </div>
@@ -40,19 +50,23 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import VideoPoster from './VideoPoster.vue';
 import { t } from '../i18n';
 import { wallpapers } from '../lib/workshop';
 import { applyCandidate, back, busy, candidates, closePicker, fromSettings, inspect, pickerOpen, problem, saving, useCandidatePreviews } from '../lib/wallpaper-background';
 
 const dialog = ref<HTMLDialogElement>();
 const query = ref('');
+const hoveredIndex = ref<number | null>(null);
 const filtered = computed(() => {
   const term = query.value.trim().toLowerCase();
   return wallpapers.value.filter(item => [item.name, item.id, item.workshopId].some(value => value?.toLowerCase().includes(term)));
 });
 const previews = useCandidatePreviews();
 
+watch(candidates, () => { hoveredIndex.value = null; });
 watch(pickerOpen, open => {
+  hoveredIndex.value = null;
   if (open) {
     query.value = '';
     dialog.value?.showModal();

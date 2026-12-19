@@ -36,7 +36,7 @@
 - **内置纯 Rust 引擎，开箱即用**：直接静态链接自研 `repkg-core`，完成 `.pkg` / `.mpkg` 解包、LZ4 解压与 `.tex` 转码（输出 PNG / GIF / MP4），无需配置外部 `RePKG.exe` 或额外运行时。
 - **实时进度与安全取消**：Windows 端提供实时进度浮卡、任务栏联动和取消回滚。Android 端统一通过导入前台服务处理各入口的导入任务。提取与导入均提供可取消的悬浮进度胶囊和 **Android 16 原生 Live Updates 上岛**通知，切换到后台后仍可查看进度。
 - **面向真实壁纸库的高效工作流**：支持多 Steam 创意工坊目录自动扫描、跨目录 SHA-256 指纹去重、壁纸「已解包」状态追踪与输出目录直达，以及桌面端一键导入 Wallpaper Engine 编辑器。
-- **现代视觉与可信分发**：桌面端提供暖纸浅色 / 深炭暗色与自定义图/视频背景毛玻璃；Android 端采用 Material 3 HCT 色彩引擎，提供液态玻璃控件、8 组精选预设和 **AMOLED 纯黑暗色模式**；双端均内置 **SHA-256 校验**应用内更新。
+- **现代视觉与可信分发**：桌面端提供暖纸浅色 / 深炭暗色、自定义图片 / 视频 / TEX 与动态场景背景（含分层毛玻璃与全屏壁纸模式）；Android 端采用 Material 3 HCT 色彩引擎，提供液态玻璃控件、8 组精选预设和 **AMOLED 纯黑暗色模式**；双端均内置 **SHA-256 校验**应用内更新。
 
 ## 快速上手
 
@@ -69,7 +69,7 @@
 | **浏览检索** | 名称 / ID 搜索、内容评级筛选、名称 / 日期排序、分页与一键复制 ID | 1:1 封面网格、已解包状态角标与目录直达、标题 / 标签 / 文件名搜索、时间 / 名称 / 大小排序、跨目录 SHA-256 去重、直接扫描展示 `.tex` 的分辨率与格式（自动排除提取输出目录内的 `.tex` 产物） |
 | **提取体验** | 手动提取队列实时预览 `.pkg` / `.mpkg` / `.tex`（图片、动图、视频首帧）、进度浮卡与任务栏联动、取消回滚、完成后打开目录 | 手动提取队列缩略图、前台服务后台解包、可取消、MediaScanner 刷新与 ZIP 分享 |
 | **专属能力** | 一键导入 Wallpaper Engine 编辑器、右键快捷菜单 | 接收外部分享 Intent、预测性返回（Predictive Back）手势过渡、全应用可打断弹簧动画（含壁纸详情多卡并发切换）、托管库占用统计与安全迁移 |
-| **外观主题** | 暖纸浅色 / 深炭暗色、自定义图片或视频背景、不透明度与毛玻璃效果 | 独立外观设置子页、Material 3 HCT、「跟随壁纸」动态取色（Material You）、8 组精选预设、内联 2D 饱和度 / 明度实时取色板与 HEX 输入、**AMOLED 纯黑暗色模式** |
+| **外观主题** | 暖纸浅色 / 深炭暗色、自定义图片、视频、TEX 和 PKG / MPKG 场景背景、不透明度与毛玻璃效果 | 独立外观设置子页、Material 3 HCT、「跟随壁纸」动态取色（Material You）、8 组精选预设、内联 2D 饱和度 / 明度实时取色板与 HEX 输入、**AMOLED 纯黑暗色模式** |
 | **分发与更新** | 自研安装器（`.exe`）与单文件便携版（`.zip`）、应用内校验更新 | 官方签名 APK（`API 31+` / `arm64-v8a`）、应用内校验更新 |
 
 ### 双端共享的提取与本地化选项
@@ -77,6 +77,13 @@
 - **四模式文件过滤**：支持「全部」「仅媒体」「仅指定」「排除」互斥模式，自定义扩展名按 `.tex` 最终输出格式智能匹配。
 - **纹理与工程控制**：独立开关跳过 `.tex` 转换、保留原始 `.tex`、生成 `.tex-json` 元数据，以及一并复制 `project.json` 与预览图。
 - **输出组织与多语言**：支持按壁纸创建子目录（可选按壁纸标题命名）、扁平化输出不保留子目录、覆盖同名文件；双端均支持浅色 / 深色 / 跟随系统与 4 种界面语言（简体中文、繁體中文、English、日本語）。
+
+### Windows 动态场景背景
+
+Windows 端可在背景设置中直接选取本地 `.pkg` / `.mpkg` 或壁纸库中的动态场景，并支持查看当前与待应用的背景预览（含视频悬停预览与场景封面预览）：
+
+- **纯净主体与性能控制**：固定隐藏文字、时钟、作者提示、鼠标特效与频谱等音乐组件，关闭 SceneScript 和音频；帧率可在 **30 / 60 FPS** 间切换，内置 [WebWallGL](https://github.com/oneincase/webwallgl) 渲染器并针对窗口分辨率限制特效 FBO 尺寸及流式加载内嵌 MP4 纹理。
+- **源文件与静态回退**：动态场景会按需读取原 `.pkg` / `.mpkg`，请保留源文件；若场景依赖脚本动画或显示异常，可在候选列表中选择分层合成的静态图（`scene.png`）或其他独立素材。
 
 ## 更新与安全校验
 
@@ -92,7 +99,7 @@
   <img src="./assets/readme/architecture-light.svg" width="100%" alt="RePKG-GUI 架构图：.pkg、.mpkg、.tex 和 json 输入经由共享纯 Rust 引擎 repkg-core 解码，分别驱动 Windows（Tauri + Vue 3，支持实时进度与编辑器导入）与 Android（Jetpack Compose + JNI，支持 Live Updates、Root 直读与 ZIP 分享）客户端">
 </picture>
 
-桌面端与 Android 端分别通过本地 Rust crate 与 JNI 静态复用同一套纯 Rust 引擎 `repkg-core`，内置 PKG / MPKG 解包、LZ4 解压以及 DXT1 / DXT1a / DXT3 / DXT5 / ETC2 / RGB888 纹理转码（导出 PNG / GIF / MP4），确保双端解析行为一致且零外部运行时依赖。缩略图通过零拷贝 `SectionReader` 定位所需 mipmap，支持 WebP 解码。智能选图结合 `scene.json` 的主材质通道与 TEX 头部识别，优先选用主图，降低深度图、遮罩等辅助贴图的排序。
+桌面端与 Android 端分别通过本地 Rust crate 与 JNI 静态复用同一套纯 Rust 引擎 `repkg-core`，内置 PKG / MPKG 解包、LZ4 解压以及 DXT1 / DXT1a / DXT3 / DXT5 / ETC2 / RGB888 纹理转码（导出 PNG / GIF / MP4），确保双端解析行为一致且零外部运行时依赖。缩略图通过零拷贝 `SectionReader` 定位所需 mipmap，支持 WebP 解码。智能选图结合 `scene.json` 的主材质通道与 TEX 头部识别，优先选用主图，降低深度图、遮罩等辅助贴图的排序；桌面端动态场景则由 `repkg-core` 负责场景净化、分层静态合成与流式视频贴图分发，并交由内置 [WebWallGL](https://github.com/oneincase/webwallgl) 实时渲染。
 
 ## 设置与数据
 
@@ -158,8 +165,9 @@ pnpm tauri dev --config src-tauri/tauri-dev.conf.json
 | 项目 | 用途 | 许可证 |
 | --- | --- | --- |
 | [notscuffed/repkg](https://github.com/notscuffed/repkg) | 内置纯 Rust 解包引擎 `repkg-core` 的源码参考 | MIT |
+| [oneincase/webwallgl](https://github.com/oneincase/webwallgl) | Windows 端动态场景壁纸 WebGL2 渲染引擎 | MIT |
 | [Tauri](https://tauri.app/) | Windows 桌面端与自研安装器应用框架 | MIT / Apache-2.0 |
 | [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) | Android 端液态玻璃组件与交互动效参考 | Apache-2.0 |
 | [topjohnwu/libsu](https://github.com/topjohnwu/libsu) | Android 端受控 Root 服务直读通道 | Apache-2.0 |
 
-完整第三方开源声明见 [核心引擎声明](./src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt) 与 [Android 端声明](./android/THIRD_PARTY_NOTICES.md)。
+完整第三方开源声明见 [核心引擎声明](./src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt)、[WebWallGL 许可证](./src/public/WebWallGL-LICENSE.txt) 与 [Android 端声明](./android/THIRD_PARTY_NOTICES.md)。

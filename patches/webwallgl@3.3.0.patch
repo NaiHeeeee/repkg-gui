@@ -1,0 +1,1679 @@
+diff --git a/webwallgl.mjs b/webwallgl.mjs
+--- a/webwallgl.mjs
++++ b/webwallgl.mjs
+@@ -1282,8 +1282,10 @@
+ }
+ function syncCanvasSize(rt, canvas, cfg) {
+   const dpr = effectiveDpr(rt, cfg);
+-  const w = Math.max(1, Math.round((canvas.clientWidth || window.innerWidth || 1) * dpr));
+-  const h = Math.max(1, Math.round((canvas.clientHeight || window.innerHeight || 1) * dpr));
++  const cw = rt.canvasCssW > 0 ? rt.canvasCssW : canvas.clientWidth || window.innerWidth || 1;
++  const ch = rt.canvasCssH > 0 ? rt.canvasCssH : canvas.clientHeight || window.innerHeight || 1;
++  const w = Math.max(1, Math.round(cw * dpr));
++  const h = Math.max(1, Math.round(ch * dpr));
+   if (canvas.width === w && canvas.height === h) return false;
+   canvas.width = w;
+   canvas.height = h;
+@@ -1297,6 +1299,7 @@
+ function createLoopingVideo(src, opts) {
+   const make = (assignSrc) => {
+     const v = document.createElement("video");
++    if (opts.crossOrigin) v.crossOrigin = opts.crossOrigin;
+     if (assignSrc) v.src = src;
+     v.muted = opts.muted;
+     v.playsInline = true;
+@@ -2345,7 +2348,17 @@
+       } while (b === 255);
+     }
+     const start = op - offset;
+-    for (let i = 0; i < matchLen; i++) out[op++] = out[start + i];
++    if (matchLen >= 64 && start >= 0 && offset > 0 && op + matchLen <= out.length) {
++      // LZ4 overlaps repeat the bytes already produced, not the old destination.
++      const end = op + matchLen;
++      while (op < end) {
++        const count = Math.min(op - start, end - op);
++        out.copyWithin(op, start, start + count);
++        op += count;
++      }
++    } else {
++      for (let i = 0; i < matchLen; i++) out[op++] = out[start + i];
++    }
+   }
+   return out;
+ }
+@@ -10404,8 +10417,17 @@
+   }
+   throw new Error("着色器编译失败: " + first.log);
+ }
++const parseVec3Cache = /* @__PURE__ */ new Map();
+ function parseVec3Local(s) {
+   if (s !== null && typeof s === "object" && "value" in s) s = s.value;
++  if (typeof s === "string") {
++    const hit = parseVec3Cache.get(s);
++    if (hit) return hit;
++    const p2 = s.trim().split(/\s+/).map(Number);
++    const out = [p2[0] || 0, p2[1] || 0, p2[2] || 0];
++    if (parseVec3Cache.size < 512) parseVec3Cache.set(s, out);
++    return out;
++  }
+   const p = String(s ?? "").trim().split(/\s+/).map(Number);
+   return [p[0] || 0, p[1] || 0, p[2] || 0];
+ }
+@@ -11395,6 +11417,16 @@
+   const toUnit = mat4Scale(mat4Translate(mat4Identity(), -0.5, -0.5, 0), 1 / fboW, 1 / fboH, 1);
+   return mat4Multiply(worldModel, toUnit);
+ }
++const EMPTY_LIGHT_LANE = {
++  count: 0,
++  positions: new Float32Array(MAX_SCENE_LIGHTS * 3),
++  colors: new Float32Array(MAX_SCENE_LIGHTS * 3),
++  plainColors: new Float32Array(MAX_SCENE_LIGHTS * 3),
++  radii: new Float32Array(MAX_SCENE_LIGHTS),
++  exponents: new Float32Array(MAX_SCENE_LIGHTS),
++  used: []
++};
++const EMPTY_SCENE_LIGHTS = { v1: EMPTY_LIGHT_LANE, legacy: EMPTY_LIGHT_LANE };
+ function collectSceneLights(layers, cam, lane = "v1") {
+   const positions = new Float32Array(MAX_SCENE_LIGHTS * 3);
+   const colors = new Float32Array(MAX_SCENE_LIGHTS * 3);
+@@ -11728,7 +11760,6 @@
+     gl.disable(gl.BLEND);
+     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+     gl.viewport(0, 0, width, height);
+-    gl.bindVertexArray(vao);
+     uploadQuad("pass", PASS_QUAD);
+     gl.activeTexture(gl.TEXTURE0);
+     gl.bindTexture(gl.TEXTURE_2D, dst.tex);
+@@ -11791,7 +11822,7 @@
+   let containerDiagDone = false;
+   let bloomDiagDone = false;
+   let bloomFrameCount = 0;
+-  typeof opts.bloomDebugFrames === "number" ? opts.bloomDebugFrames : 3;
++  const bloomDebugFrames = typeof opts.bloomDebugFrames === "number" ? opts.bloomDebugFrames : 0;
+   const copyProg = glReg.program(linkProgram(gl, COPY_VERT, COPY_FRAG));
+   const copyLitProg = glReg.program(linkProgram(gl, COPY_LIT_VERT, COPY_LIT_FRAG));
+   const compProg = glReg.program(linkProgram(gl, COPY_VERT, COMPOSITE_FRAG));
+@@ -11802,14 +11833,18 @@
+   const compBlendProg = glReg.program(linkProgram(gl, COPY_VERT, COMPOSITE_BLEND_FRAG));
+   const fxaaProg = glReg.program(linkProgram(gl, COPY_VERT, FXAA_FRAG));
+   const tonemapProg = glReg.program(linkProgram(gl, COPY_VERT, TONEMAP_FRAG));
+-  const vao = glReg.vertexArray(gl.createVertexArray());
+-  gl.bindVertexArray(vao);
+-  const vbuf = glReg.buffer(gl.createBuffer());
+-  gl.bindBuffer(gl.ARRAY_BUFFER, vbuf);
+-  gl.enableVertexAttribArray(0);
+-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+-  gl.enableVertexAttribArray(1);
+-  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
++  function createQuad() {
++    const vao = glReg.vertexArray(gl.createVertexArray());
++    gl.bindVertexArray(vao);
++    const vbuf = glReg.buffer(gl.createBuffer());
++    gl.bindBuffer(gl.ARRAY_BUFFER, vbuf);
++    gl.enableVertexAttribArray(0);
++    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
++    gl.enableVertexAttribArray(1);
++    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
++    return { vao, vbuf };
++  }
++  const { vao, vbuf } = createQuad();
+   gl.bindVertexArray(null);
+   const fboCache = /* @__PURE__ */ new Map();
+   let fboStamp = 1;
+@@ -11911,6 +11946,26 @@
+     for (let i = 0; i < keys.length; i++) s += "\0" + keys[i] + "=" + combos[keys[i]];
+     return s;
+   }
++  function getCachedEffectProgram(shaderName, combos, providedTextures) {
++    const src = shaderSrcCache.get(shaderName);
++    if (src === void 0) return void 0;
++    let effectiveCombos = combos;
++    const tcs = src.texCombos;
++    if (tcs.length && providedTextures) {
++      for (let i = 0; i < tcs.length; i++) {
++        const tc = tcs[i];
++        if (providedTextures[tc.slot] && (!effectiveCombos || effectiveCombos[tc.combo] === void 0)) {
++          if (effectiveCombos === combos) effectiveCombos = { ...combos };
++          effectiveCombos[tc.combo] = 1;
++        }
++      }
++    }
++    const key = effectComboKey(shaderName, effectiveCombos);
++    if (!progCache.has(key)) return void 0;
++    const hit = progCache.get(key);
++    if (hit === null) throw new Error("shader=" + shaderName + " 编译失败（已缓存）");
++    return hit;
++  }
+   async function getEffectProgram(shaderName, combos, providedTextures) {
+     let src = shaderSrcCache.get(shaderName);
+     if (src === void 0) {
+@@ -12144,8 +12199,17 @@
+     const u = uni.get(name);
+     if (u && u.loc !== null) setter(u.loc, u.type, u.size);
+   }
++  const parseVecCache = /* @__PURE__ */ new Map();
+   function parseVecValue(v) {
+     if (typeof v === "number") return [v, v, v, v];
++    if (typeof v === "string") {
++      const hit = parseVecCache.get(v);
++      if (hit) return hit;
++      const p2 = v.trim().split(/[\s,]+/).map(Number);
++      const out = [p2[0] || 0, p2[1] || 0, p2[2] || 0, p2[3] || 0];
++      if (parseVecCache.size < 4096) parseVecCache.set(v, out);
++      return out;
++    }
+     const p = String(v).trim().split(/[\s,]+/).map(Number);
+     return [p[0] || 0, p[1] || 0, p[2] || 0, p[3] || 0];
+   }
+@@ -12153,30 +12217,29 @@
+     const u = uni.get(name);
+     if (!u || u.loc === null) return;
+     const raw = value && value.value !== void 0 ? value.value : value;
++    if (typeof raw === "number") {
++      switch (u.type) {
++        case "float": gl.uniform1f(u.loc, raw); return;
++        case "int":
++        case "bool": gl.uniform1i(u.loc, raw === 1 ? 1 : Math.round(raw)); return;
++        case "vec2": gl.uniform2f(u.loc, raw, raw); return;
++        case "vec3": gl.uniform3f(u.loc, raw, raw, raw); return;
++        case "vec4": gl.uniform4f(u.loc, raw, raw, raw, raw); return;
++        case "mat4": gl.uniformMatrix4fv(u.loc, false, IDENT_M4); return;
++        case "mat3": gl.uniformMatrix3fv(u.loc, false, IDENT_M3); return;
++      }
++      return;
++    }
+     const arr = parseVecValue(raw);
+     switch (u.type) {
+-      case "float":
+-        gl.uniform1f(u.loc, arr[0]);
+-        break;
++      case "float": gl.uniform1f(u.loc, arr[0]); break;
+       case "int":
+-      case "bool":
+-        gl.uniform1i(u.loc, raw === true || raw === 1 ? 1 : Math.round(arr[0]));
+-        break;
+-      case "vec2":
+-        gl.uniform2f(u.loc, arr[0], arr[1]);
+-        break;
+-      case "vec3":
+-        gl.uniform3f(u.loc, arr[0], arr[1], arr[2]);
+-        break;
+-      case "vec4":
+-        gl.uniform4f(u.loc, arr[0], arr[1], arr[2], arr[3]);
+-        break;
+-      case "mat4":
+-        gl.uniformMatrix4fv(u.loc, false, IDENT_M4);
+-        break;
+-      case "mat3":
+-        gl.uniformMatrix3fv(u.loc, false, IDENT_M3);
+-        break;
++      case "bool": gl.uniform1i(u.loc, raw === true || raw === 1 ? 1 : Math.round(arr[0])); break;
++      case "vec2": gl.uniform2f(u.loc, arr[0], arr[1]); break;
++      case "vec3": gl.uniform3f(u.loc, arr[0], arr[1], arr[2]); break;
++      case "vec4": gl.uniform4f(u.loc, arr[0], arr[1], arr[2], arr[3]); break;
++      case "mat4": gl.uniformMatrix4fv(u.loc, false, IDENT_M4); break;
++      case "mat3": gl.uniformMatrix3fv(u.loc, false, IDENT_M3); break;
+     }
+   }
+   const mat3Identity = () => new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+@@ -12197,110 +12260,156 @@
+     }
+     return legacyLightColorRadius;
+   }
++  const sysUniCache = /* @__PURE__ */ new WeakMap();
++  function getSysUniforms(uni) {
++    let s = sysUniCache.get(uni);
++    if (s) return s;
++    const loc = (n) => {
++      const u = uni.get(n);
++      return u && u.loc !== null ? u.loc : null;
++    };
++    const tex = new Array(8);
++    const texRes = new Array(8);
++    for (let i = 0; i < 8; i++) {
++      tex[i] = loc("g_Texture" + i);
++      texRes[i] = loc("g_Texture" + i + "Resolution");
++    }
++    const audio = [];
++    for (let i = 0; i < AUDIO_SPECTRUM_UNIFORMS.length; i++) {
++      const l = loc(AUDIO_SPECTRUM_UNIFORMS[i][0]);
++      if (l !== null) audio.push([l, AUDIO_SPECTRUM_UNIFORMS[i][1]]);
++    }
++    s = {
++      time: loc("g_Time"), daytime: loc("g_Daytime"), mvp: loc("g_ModelViewProjectionMatrix"),
++      model: loc("g_ModelMatrix"), effModel: loc("g_EffectModelMatrix"), eye: loc("g_EyePosition"),
++      lightsPos: loc("g_LightsPosition"), lightsColRad: loc("g_LightsColorRadius"), lightsColPre: loc("g_LightsColorPremultiplied"),
++      skylight: loc("g_LightSkylightColor"), ambient: loc("g_LightAmbientColor"), viewProj: loc("g_ViewProjectionMatrix"),
++      effMvp: loc("g_EffectModelViewProjectionMatrix"), mvpInv: loc("g_ModelViewProjectionMatrixInverse"),
++      brightness: loc("g_Brightness"), userAlpha: loc("g_UserAlpha"), alpha: loc("g_Alpha"),
++      color: loc("g_Color"), color4: loc("g_Color4"), compColor: loc("g_CompositeColor"),
++      texelSize: loc("g_TexelSize"), texelSizeHalf: loc("g_TexelSizeHalf"), texRedScale: loc("g_TextureReductionScale"),
++      ptrScale: !!uni.get("g_PointerScale"), ptrPos: loc("g_PointerPosition"), ptrPosLast: loc("g_PointerPositionLast"),
++      ptrState: loc("g_PointerState"), parallax: loc("g_ParallaxPosition"), frametime: loc("g_Frametime"),
++      effTexProjInv: loc("g_EffectTextureProjectionMatrixInverse"), tex, texRes, audio
++    };
++    sysUniCache.set(uni, s);
++    return s;
++  }
+   function bindSystemUniforms(uni, layer, time, projW, projH, mvp, modelM, viewProjM, resolutions, passProj, cam, effectScreenMVP) {
+-    setVal(uni, "g_Time", (l) => gl.uniform1f(l, time));
+-    setVal(uni, "g_Daytime", (l) => gl.uniform1f(l, daytimeFraction()));
+-    setVal(uni, "g_ModelViewProjectionMatrix", (l) => gl.uniformMatrix4fv(l, false, mvp));
+-    setVal(uni, "g_ModelMatrix", (l) => gl.uniformMatrix4fv(l, false, modelM));
+-    setVal(uni, "g_EffectModelMatrix", (l) => gl.uniformMatrix4fv(l, false, modelM));
+-    setVal(uni, "g_EyePosition", (l) => {
+-      const e = cam && cam.eye || [0, 0, 0];
+-      gl.uniform3f(l, Number(e[0]) || 0, Number(e[1]) || 0, Number(e[2]) || 0);
+-    });
+-    refreshLegacyLightArrays();
+-    setVal(uni, "g_LightsPosition", (l) => gl.uniform3fv(l, sceneLights.legacy.positions));
+-    setVal(uni, "g_LightsColorRadius", (l) => gl.uniform4fv(l, legacyLightColorRadius));
+-    setVal(uni, "g_LightsColorPremultiplied", (l) => gl.uniform3fv(l, legacyLightPremultiplied));
+-    setVal(uni, "g_LightSkylightColor", (l) => {
+-      gl.uniform3f(l, sceneSkylight[0] || 0, sceneSkylight[1] || 0, sceneSkylight[2] || 0);
+-    });
+-    setVal(uni, "g_LightAmbientColor", (l) => {
++    const s = getSysUniforms(uni);
++    if (s.time !== null) gl.uniform1f(s.time, time);
++    if (s.daytime !== null) gl.uniform1f(s.daytime, daytimeFraction());
++    if (s.mvp !== null) gl.uniformMatrix4fv(s.mvp, false, mvp);
++    if (s.model !== null) gl.uniformMatrix4fv(s.model, false, modelM);
++    if (s.effModel !== null) gl.uniformMatrix4fv(s.effModel, false, modelM);
++    if (s.eye !== null) {
++      const e = cam && cam.eye;
++      gl.uniform3f(s.eye, e ? Number(e[0]) || 0 : 0, e ? Number(e[1]) || 0 : 0, e ? Number(e[2]) || 0 : 0);
++    }
++    if (s.lightsColRad !== null || s.lightsColPre !== null) refreshLegacyLightArrays();
++    if (s.lightsPos !== null) gl.uniform3fv(s.lightsPos, sceneLights.legacy.positions);
++    if (s.lightsColRad !== null) gl.uniform4fv(s.lightsColRad, legacyLightColorRadius);
++    if (s.lightsColPre !== null) gl.uniform3fv(s.lightsColPre, legacyLightPremultiplied);
++    if (s.skylight !== null) gl.uniform3f(s.skylight, sceneSkylight[0] || 0, sceneSkylight[1] || 0, sceneSkylight[2] || 0);
++    if (s.ambient !== null) {
+       const amb = layerColorAmbient(true, sceneAmbient);
+-      gl.uniform3f(l, amb[0], amb[1], amb[2]);
+-    });
+-    setVal(uni, "g_ViewProjectionMatrix", (l) => gl.uniformMatrix4fv(l, false, viewProjM));
+-    if (effectScreenMVP) {
+-      setVal(uni, "g_EffectModelViewProjectionMatrix", (l) => gl.uniformMatrix4fv(l, false, effectScreenMVP));
++      gl.uniform3f(s.ambient, amb[0], amb[1], amb[2]);
+     }
+-    if (uni.get("g_ModelViewProjectionMatrixInverse")) {
++    if (s.viewProj !== null) gl.uniformMatrix4fv(s.viewProj, false, viewProjM);
++    if (effectScreenMVP && s.effMvp !== null) gl.uniformMatrix4fv(s.effMvp, false, effectScreenMVP);
++    if (s.mvpInv !== null) {
+       let t0 = null;
+-      for (const [i, res] of resolutions) if (i === 0) t0 = res;
++      if (typeof resolutions.get === "function") t0 = resolutions.get(0);
++      else for (const [i, res] of resolutions) if (i === 0) { t0 = res; break; }
+       const mvpInv = t0 && t0[0] > 0 && t0[1] > 0 ? mat4Transpose$1(mat4Scale(mat4Identity(), t0[0] / 2, t0[1] / 2, 1)) : IDENT_M4;
+-      setVal(uni, "g_ModelViewProjectionMatrixInverse", (l) => gl.uniformMatrix4fv(l, false, mvpInv));
++      gl.uniformMatrix4fv(s.mvpInv, false, mvpInv);
+     }
+-    setVal(uni, "g_Brightness", (l) => gl.uniform1f(l, layer.brightness));
+-    setVal(uni, "g_UserAlpha", (l) => gl.uniform1f(l, layer.alpha));
+-    setVal(uni, "g_Alpha", (l) => gl.uniform1f(l, layer.alpha));
+-    setVal(uni, "g_Color", (l) => gl.uniform3f(l, layer.color[0], layer.color[1], layer.color[2]));
+-    setVal(uni, "g_Color4", (l) => gl.uniform4f(l, layer.color[0], layer.color[1], layer.color[2], 1));
+-    setVal(uni, "g_CompositeColor", (l) => gl.uniform3f(l, layer.color[0], layer.color[1], layer.color[2]));
+-    setVal(uni, "g_TexelSize", (l) => gl.uniform2f(l, 1 / projW, 1 / projH));
+-    setVal(uni, "g_TexelSizeHalf", (l) => gl.uniform2f(l, 0.5 / projW, 0.5 / projH));
+-    setVal(uni, "g_TextureReductionScale", (l) => gl.uniform1f(l, 1));
+-    const p = readPointer();
+-    const parkXray = xrayShouldParkPointer(!!(p && p.has), !!uni.get("g_PointerScale"));
+-    let pu = p ? p.u : 0.5;
+-    let pv = p ? p.v : 0.5;
+-    let plu = p ? p.lastU : 0.5;
+-    let plv = p ? p.lastV : 0.5;
+-    if (cam && layer && layer.size && layer.size[0] > 0 && layer.size[1] > 0) {
+-      const lw = Math.abs(layer.size[0] * layer.scale[0]);
+-      const lh = Math.abs(layer.size[1] * layer.scale[1]);
+-      if (lw > 0 && lh > 0) {
+-        const lx = layer.origin[0] - lw / 2;
+-        const ly = cam.projH - layer.origin[1] - lh / 2;
+-        const toLayerU = (u) => (cam.offX + u * cam.viewW - lx) / lw;
+-        const toLayerV = (v) => (cam.offY + v * cam.viewH - ly) / lh;
+-        pu = toLayerU(pu);
+-        pv = toLayerV(pv);
+-        plu = toLayerU(plu);
+-        plv = toLayerV(plv);
++    if (s.brightness !== null) gl.uniform1f(s.brightness, layer.brightness);
++    if (s.userAlpha !== null) gl.uniform1f(s.userAlpha, layer.alpha);
++    if (s.alpha !== null) gl.uniform1f(s.alpha, layer.alpha);
++    if (s.color !== null) gl.uniform3f(s.color, layer.color[0], layer.color[1], layer.color[2]);
++    if (s.color4 !== null) gl.uniform4f(s.color4, layer.color[0], layer.color[1], layer.color[2], 1);
++    if (s.compColor !== null) gl.uniform3f(s.compColor, layer.color[0], layer.color[1], layer.color[2]);
++    if (s.texelSize !== null) gl.uniform2f(s.texelSize, 1 / projW, 1 / projH);
++    if (s.texelSizeHalf !== null) gl.uniform2f(s.texelSizeHalf, 0.5 / projW, 0.5 / projH);
++    if (s.texRedScale !== null) gl.uniform1f(s.texRedScale, 1);
++    if (s.ptrPos !== null || s.ptrPosLast !== null || s.ptrState !== null) {
++      const p = readPointer();
++      const parkXray = xrayShouldParkPointer(!!(p && p.has), s.ptrScale);
++      let pu = p ? p.u : 0.5, pv = p ? p.v : 0.5, plu = p ? p.lastU : 0.5, plv = p ? p.lastV : 0.5;
++      if (cam && layer && layer.size && layer.size[0] > 0 && layer.size[1] > 0) {
++        const lw = Math.abs(layer.size[0] * layer.scale[0]);
++        const lh = Math.abs(layer.size[1] * layer.scale[1]);
++        if (lw > 0 && lh > 0) {
++          const lx = layer.origin[0] - lw / 2;
++          const ly = cam.projH - layer.origin[1] - lh / 2;
++          pu = (cam.offX + pu * cam.viewW - lx) / lw;
++          pv = (cam.offY + pv * cam.viewH - ly) / lh;
++          plu = (cam.offX + plu * cam.viewW - lx) / lw;
++          plv = (cam.offY + plv * cam.viewH - ly) / lh;
++        }
+       }
++      if (parkXray) pu = pv = plu = plv = XRAY_IDLE_LAYER_UV;
++      if (s.ptrPos !== null) gl.uniform2f(s.ptrPos, pu, pv);
++      if (s.ptrPosLast !== null) gl.uniform2f(s.ptrPosLast, plu, plv);
++      if (s.ptrState !== null) gl.uniform4f(s.ptrState, pu, pv, p && p.leftDown ? 1 : 0, 0);
+     }
+-    if (parkXray) {
+-      pu = XRAY_IDLE_LAYER_UV;
+-      pv = XRAY_IDLE_LAYER_UV;
+-      plu = pu;
+-      plv = pv;
++    if (s.parallax !== null) {
++      if (parallaxCtx.mode === "mirage") gl.uniform2f(s.parallax, parallaxState.sx, parallaxState.sy);
++      else gl.uniform2f(s.parallax, parallaxState.sx * 0.5 + 0.5, parallaxState.sy * 0.5 + 0.5);
+     }
+-    setVal(uni, "g_PointerPosition", (l) => gl.uniform2f(l, pu, pv));
+-    setVal(uni, "g_PointerPositionLast", (l) => gl.uniform2f(l, plu, plv));
+-    setVal(uni, "g_PointerState", (l) => gl.uniform4f(l, pu, pv, p && p.leftDown ? 1 : 0, 0));
+-    setVal(uni, "g_ParallaxPosition", (l) => {
+-      if (parallaxCtx.mode === "mirage") gl.uniform2f(l, parallaxState.sx, parallaxState.sy);
+-      else gl.uniform2f(l, parallaxState.sx * 0.5 + 0.5, parallaxState.sy * 0.5 + 0.5);
+-    });
+-    setVal(uni, "g_Frametime", (l) => gl.uniform1f(l, lastFrametime));
+-    if (uni.get("g_EffectTextureProjectionMatrixInverse")) {
+-      setVal(uni, "g_EffectTextureProjectionMatrixInverse", (l) => gl.uniformMatrix4fv(l, false, IDENT_M4));
+-    }
++    if (s.frametime !== null) gl.uniform1f(s.frametime, lastFrametime);
++    if (s.effTexProjInv !== null) gl.uniformMatrix4fv(s.effTexProjInv, false, IDENT_M4);
+     for (let i = 0; i < 8; i++) {
+-      setVal(uni, "g_Texture" + i, (l) => gl.uniform1i(l, i));
++      if (s.tex[i] !== null) gl.uniform1i(s.tex[i], i);
+     }
+     for (const [i, res] of resolutions) {
+-      setVal(uni, "g_Texture" + i + "Resolution", (l) => gl.uniform4f(l, res[0], res[1], res[2], res[3]));
++      const rl = i < 8 ? s.texRes[i] : null;
++      if (rl !== null) gl.uniform4f(rl, res[0], res[1], res[2], res[3]);
++      else if (i >= 8) {
++        const u = uni.get("g_Texture" + i + "Resolution");
++        if (u && u.loc !== null) gl.uniform4f(u.loc, res[0], res[1], res[2], res[3]);
++      }
+     }
+-    if (audioSnapshot) {
++    if (audioSnapshot && s.audio.length) {
+       const snap = typeof audioSnapshot === "function" ? audioSnapshot() : audioSnapshot;
+       if (snap) {
+-        for (const [name, key] of AUDIO_SPECTRUM_UNIFORMS) {
+-          const arr = snap[key];
+-          if (arr) setVal(uni, name, (l) => gl.uniform1fv(l, arr));
++        for (let i = 0; i < s.audio.length; i++) {
++          const arr = snap[s.audio[i][1]];
++          if (arr) gl.uniform1fv(s.audio[i][0], arr);
+         }
+       }
+     }
+   }
++  const matMetaDefaultsCache = /* @__PURE__ */ new WeakMap();
++  function getMatMetaDefaults(matMeta) {
++    let list = matMetaDefaultsCache.get(matMeta);
++    if (!list) {
++      list = [];
++      for (const matKey in matMeta) {
++        const entry = matMeta[matKey];
++        if (entry && entry.default !== void 0) list.push([matKey.toLowerCase(), entry]);
++      }
++      matMetaDefaultsCache.set(matMeta, list);
++    }
++    return list;
++  }
++  const _providedLower = /* @__PURE__ */ new Set();
+   function bindConstants(uni, constants, matMeta) {
++    if (!matMeta) return;
+     const lowerIndex = indexMatMetaLower(matMeta);
+-    for (const [matKey, value] of Object.entries(constants || {})) {
+-      const entry = lookupMatMeta(matMeta, lowerIndex, matKey);
+-      if (!entry) continue;
+-      setConstant(uni, entry.uniform, value);
++    _providedLower.clear();
++    if (constants) {
++      for (const matKey in constants) {
++        _providedLower.add(matKey.toLowerCase());
++        const entry = lookupMatMeta(matMeta, lowerIndex, matKey);
++        if (entry) setConstant(uni, entry.uniform, constants[matKey]);
++      }
+     }
+-    const providedLower = new Set(Object.keys(constants || {}).map((k) => k.toLowerCase()));
+-    for (const [matKey, entry] of Object.entries(matMeta || {})) {
+-      if (providedLower.has(matKey.toLowerCase())) continue;
+-      if (entry.default !== void 0) setConstant(uni, entry.uniform, entry.default);
++    const defaults = getMatMetaDefaults(matMeta);
++    for (let i = 0; i < defaults.length; i++) {
++      const pair = defaults[i];
++      if (!_providedLower.has(pair[0])) setConstant(uni, pair[1].uniform, pair[1].default);
+     }
+   }
+   function constShapeOk(val, isScalar) {
+@@ -12316,16 +12425,16 @@
+   let roiCullTotal = 0;
+   let roiGateLastFrame = 0;
+   function scriptedConstants(constants, cacheKey, time, layer) {
+-    if (!constants) return constants;
++    if (!constants || !evalObjectScriptFn) return constants;
+     let hasScript = false;
+-    for (const v of Object.values(constants)) {
++    for (const k in constants) {
++      const v = constants[k];
+       if (v !== null && typeof v === "object" && typeof v.script === "string") {
+         hasScript = true;
+         break;
+       }
+     }
+     if (!hasScript) return constants;
+-    if (!evalObjectScriptFn) return constants;
+     const out = { ...constants };
+     for (const [key, v] of Object.entries(constants)) {
+       if (v === null || typeof v !== "object" || typeof v.script !== "string") continue;
+@@ -12444,7 +12553,8 @@
+   const constAnimByDef = /* @__PURE__ */ new WeakMap();
+   function ensureConstAnimRecs(constants, cacheKey, time) {
+     if (!constants) return;
+-    for (const [key, v] of Object.entries(constants)) {
++    for (const key in constants) {
++      const v = constants[key];
+       if (!v || typeof v !== "object" || !v.animation || !v.animation.options) continue;
+       const sk = cacheKey + "|anim|" + key;
+       let rec = constAnimCache.get(sk);
+@@ -12461,7 +12571,8 @@
+   function animatedConstants(constants, cacheKey, time, layer) {
+     if (!constants) return constants;
+     let hasAnim = false;
+-    for (const v of Object.values(constants)) {
++    for (const key in constants) {
++      const v = constants[key];
+       if (v && typeof v === "object" && v.animation && v.animation.options) {
+         hasAnim = true;
+         break;
+@@ -12545,6 +12656,7 @@
+     const key = w + "x" + h;
+     let q = layerQuadCache.get(key);
+     if (q === void 0) {
++      if (layerQuadCache.size >= 128) layerQuadCache.clear();
+       q = layerQuadVerts(w, h);
+       layerQuadCache.set(key, q);
+     }
+@@ -12555,6 +12667,7 @@
+     const key = w + "x" + h;
+     let q = passQuadCache.get(key);
+     if (q === void 0) {
++      if (passQuadCache.size >= 128) passQuadCache.clear();
+       q = passQuadVertsYUp(w, h);
+       passQuadCache.set(key, q);
+     }
+@@ -12562,12 +12675,30 @@
+   }
+   const effectVertSrcCache = /* @__PURE__ */ new Map();
+   const effectFragSrcCache = /* @__PURE__ */ new Map();
+-  let currentQuadKey = null;
++  // Renderer-owned immutable geometry with LRU eviction across window resizes.
++  const quads = new Map();
+   function uploadQuad(key, verts) {
+-    if (currentQuadKey === key) return;
+-    gl.bindBuffer(gl.ARRAY_BUFFER, vbuf);
+-    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+-    currentQuadKey = key;
++    const cached = quads.get(key);
++    if (cached) {
++      if (quads.size >= 32) {
++        quads.delete(key);
++        quads.set(key, cached);
++      }
++      gl.bindVertexArray(cached.vao);
++    } else {
++      if (quads.size >= 64) {
++        const oldest = quads.keys().next().value;
++        const old = quads.get(oldest);
++        quads.delete(oldest);
++        gl.deleteVertexArray(old.vao);
++        gl.deleteBuffer(old.vbuf);
++        glReg.release(old.vao);
++        glReg.release(old.vbuf);
++      }
++      const quad = createQuad();
++      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
++      quads.set(key, quad);
++    }
+   }
+   const copyUni = {
+     mvp: gl.getUniformLocation(copyProg, "u_MVP"),
+@@ -12888,7 +13019,6 @@
+       gl.disable(gl.BLEND);
+       bindFinal();
+       gl.viewport(0, 0, width, height);
+-      gl.bindVertexArray(vao);
+       {
+         const [k, v] = localQuadForCam(cam);
+         uploadQuad(k, v);
+@@ -12933,7 +13063,6 @@
+       bindFinal();
+       gl.viewport(0, 0, width, height);
+     }
+-    gl.bindVertexArray(vao);
+     {
+       const [k, v] = localQuadForCam(cam);
+       uploadQuad(k, v);
+@@ -13197,9 +13326,10 @@
+       const per = layer.meshTextures && layer.meshTextures[i];
+       const pickGl = (t) => (t && t.glTex ? t.glTex : t) || null;
+       gl.bindVertexArray(vao2);
++      const meshSys = getSysUniforms(ent.uni);
+       for (let s = 0; s < maxSlot; s++) {
+-        const u = gl.getUniformLocation(ent.prog, "g_Texture" + s);
+-        if (!u) continue;
++        const u = meshSys.tex[s];
++        if (u === null) continue;
+         const decl = spec.textures && spec.textures[s];
+         let tx = null;
+         let txEntry = null;
+@@ -13267,7 +13397,6 @@
+     const layerModel = puppetModelMatrix(layer, cam);
+     const mvp = mat4Multiply(viewProj, layerModel);
+     if (layer.meshMaterial && drawMeshMaterial(layer, cam, viewProj, mvp, layerModel, width, height, time)) {
+-      currentQuadKey = null;
+       return;
+     }
+     puppetDrawFn(layer, mvp, {
+@@ -13302,9 +13431,19 @@
+       gl.bindTexture(gl.TEXTURE_2D, overrideTex);
+       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+     }
+-    currentQuadKey = null;
+   }
+   let backdropTex = null;
++  const opaqueCanvas = gl.getContextAttributes()?.alpha === false;
++  let backdropW = 0, backdropH = 0;
++  function copyBackdrop(width, height) {
++    if (width === backdropW && height === backdropH) {
++      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
++    } else {
++      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB8, 0, 0, width, height, 0);
++      backdropW = width;
++      backdropH = height;
++    }
++  }
+   function captureBackdrop(width, height) {
+     if (groupTarget) {
+       return groupTarget.fbo.tex;
+@@ -13331,7 +13470,7 @@
+     }
+     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+     gl.bindTexture(gl.TEXTURE_2D, backdropTex);
+-    gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB8, 0, 0, width, height, 0);
++    copyBackdrop(width, height);
+     return backdropTex;
+   }
+   function backdropForDraw(width, height) {
+@@ -13352,7 +13491,6 @@
+     const bufFmt = hdrActive ? "rgba161616f" : void 0;
+     const bufA = getFBO(bw, bh, "bloomA", bufFmt);
+     const bufB = getFBO(bw, bh, "bloomB", bufFmt);
+-    gl.bindVertexArray(vao);
+     uploadQuad("pass", PASS_QUAD);
+     gl.activeTexture(gl.TEXTURE0);
+     gl.useProgram(bloomLightProg);
+@@ -13398,13 +13536,15 @@
+     gl.uniform3f(bloomApplyUni.tint, p.tint[0], p.tint[1], p.tint[2]);
+     gl.drawArrays(gl.TRIANGLES, 0, 6);
+     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+-    bloomFrameCount++;
+-    if (bloomFrameCount === 1 || bloomFrameCount === 120 || bloomFrameCount === 600) {
+-      const px = hdrActive ? new Float32Array(4) : new Uint8Array(4);
+-      gl.bindFramebuffer(gl.FRAMEBUFFER, bufA.fbo);
+-      gl.readPixels(bw >> 1, bh >> 1, 1, 1, gl.RGBA, hdrActive ? gl.FLOAT : gl.UNSIGNED_BYTE, px);
+-      bindFinal();
+-      diag(`bloom frame ${bloomFrameCount}: center=[${[...px].map((x) => +x.toFixed(3))}] glErr=${gl.getError()} threshold=${p.threshold} strength=${p.strength} metric=${p.metric} hdr=${hdrActive}`);
++    if (bloomDebugFrames > 0) {
++      bloomFrameCount++;
++      if (bloomFrameCount === 1 || bloomFrameCount === 120 || bloomFrameCount === 600) {
++        const px = hdrActive ? new Float32Array(4) : new Uint8Array(4);
++        gl.bindFramebuffer(gl.FRAMEBUFFER, bufA.fbo);
++        gl.readPixels(bw >> 1, bh >> 1, 1, 1, gl.RGBA, hdrActive ? gl.FLOAT : gl.UNSIGNED_BYTE, px);
++        bindFinal();
++        diag(`bloom frame ${bloomFrameCount}: center=[${[...px].map((x) => +x.toFixed(3))}] glErr=${gl.getError()} threshold=${p.threshold} strength=${p.strength} metric=${p.metric} hdr=${hdrActive}`);
++      }
+     }
+   }
+   function drawBackdropToFBO(layer, fbo, fboW, fboH, cam, viewProj, width, height) {
+@@ -13467,7 +13607,6 @@
+     gl.bindVertexArray(vao);
+     gl.bindBuffer(gl.ARRAY_BUFFER, vbuf);
+     gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+-    currentQuadKey = null;
+     gl.activeTexture(gl.TEXTURE0);
+     gl.bindTexture(gl.TEXTURE_2D, src);
+     gl.uniform1i(backdropUni.tex, 0);
+@@ -13558,10 +13697,17 @@
+     }
+     lastFrameTimeStamp = time;
+     const cam = buildCamera(scene, width, height, fit, alignX, alignY);
+-    sceneLights = {
++    let hasLight = false;
++    for (let i = 0; i < scene.layers.length; i++) {
++      if (scene.layers[i] && scene.layers[i].isLight) {
++        hasLight = true;
++        break;
++      }
++    }
++    sceneLights = hasLight ? {
+       v1: collectSceneLights(scene.layers, cam, "v1"),
+       legacy: collectSceneLights(scene.layers, cam, "legacy")
+-    };
++    } : EMPTY_SCENE_LIGHTS;
+     let viewProj = mat4Multiply(cam.projection, cam.view);
+     ffbStamp++;
+     sceneCanvasW = width;
+@@ -13655,15 +13801,24 @@
+         `containers total=${cs.length} canvasCandidates=${candidates2.length} passesResolved=${resolved.length} names=${candidates2.slice(0, 4).map((l) => l.name || "?").join("/")}`
+       );
+     }
+-    await renderCompositeSources(scene, textures2, cam, width, height, time);
+-    const layerById = /* @__PURE__ */ new Map();
+-    for (const l of scene.layers) if (l.id !== void 0) layerById.set(l.id, l);
+-    const groupChildIds = /* @__PURE__ */ new Set();
++    if (zOrderComposePersist.size > 0 || hasCompositeRefs(scene)) {
++      await renderCompositeSources(scene, textures2, cam, width, height, time);
++    } else {
++      compositeFBOs.clear();
++      pendingEmptyCompose.clear();
++    }
++    let layerById = null;
++    let groupChildIds = null;
+     for (const layer of scene.layers) {
+       if (!layer.visible || layer.destroyed || !layer.isContainer || !layer.hasChildren) continue;
+       if (!(layer.effects || []).some((e) => e.visible)) continue;
+       const kids = layer.childIds || [];
+       if (kids.length === 0) continue;
++      if (!layerById) {
++        layerById = /* @__PURE__ */ new Map();
++        for (const l of scene.layers) if (l.id !== void 0) layerById.set(l.id, l);
++        groupChildIds = /* @__PURE__ */ new Set();
++      }
+       collectGroupDescendantIds(layer, layerById, groupChildIds);
+     }
+     if (particleAdvanceFn) {
+@@ -13686,7 +13841,7 @@
+       }
+       if (layer.isPostProcess && !(layer.effects || []).some((e) => e.visible)) continue;
+       if (!effectsEnabled && layer.isPostProcess) continue;
+-      if (groupChildIds.has(layer.id)) continue;
++      if (groupChildIds && groupChildIds.has(layer.id)) continue;
+       if (layer.isContainer) {
+         const hasVisibleEffects = (layer.effects || []).some((e) => e.visible);
+         if (!hasVisibleEffects) {
+@@ -13703,13 +13858,15 @@
+       if (layer.particle) {
+         if (particleRenderByLayer) {
+           try {
+-            await particleRenderByLayer(layer.id, cam, layerVP, width, height);
++            particleRenderByLayer(layer.id, cam, layerVP, width, height);
+           } catch (e) {
+             diag("particle render error: " + (e && e.message));
+           }
+         }
+         continue;
+       }
++      // Keep control nodes in the transform hierarchy but skip degenerate quads.
++      if (layer.solid && !layer.effects?.length && !layer.puppet && layer.size?.[0] === 0 && layer.size[1] === 0) continue;
+       if (isLayerOffscreen(layer, cam)) continue;
+       roiGateLastFrame++;
+       if (roiRectsLocal && isLayerOutsideRoi(layer, cam, roiRectsLocal)) {
+@@ -13729,7 +13886,6 @@
+         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+         bindFinal();
+         gl.viewport(0, 0, width, height);
+-        gl.bindVertexArray(vao);
+         uploadQuad("pass", PASS_QUAD);
+         gl.activeTexture(gl.TEXTURE0);
+         gl.bindTexture(gl.TEXTURE_2D, whiteTex);
+@@ -13751,7 +13907,6 @@
+         gl.enable(gl.BLEND);
+         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+         bindFinal();
+-        gl.bindVertexArray(vao);
+         uploadQuad("pass", PASS_QUAD);
+         gl.activeTexture(gl.TEXTURE0);
+         gl.bindTexture(gl.TEXTURE_2D, whiteTex);
+@@ -13785,7 +13940,6 @@
+       gl.disable(gl.BLEND);
+       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+       gl.viewport(0, 0, width, height);
+-      gl.bindVertexArray(vao);
+       uploadQuad("pass", PASS_QUAD);
+       gl.activeTexture(gl.TEXTURE0);
+       gl.bindTexture(gl.TEXTURE_2D, hdrSceneFbo.tex);
+@@ -13806,7 +13960,7 @@
+         }
+         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+         gl.bindTexture(gl.TEXTURE_2D, backdropTex);
+-        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB8, 0, 0, width, height, 0);
++        copyBackdrop(width, height);
+         sceneTex = backdropTex;
+       } else {
+         sceneTex = captureBackdrop(width, height);
+@@ -13815,7 +13969,6 @@
+       gl.disable(gl.BLEND);
+       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+       gl.viewport(0, 0, width, height);
+-      gl.bindVertexArray(vao);
+       uploadQuad("pass", PASS_QUAD);
+       gl.activeTexture(gl.TEXTURE0);
+       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+@@ -13838,6 +13991,26 @@
+     }
+     return id;
+   }
++  function hasCompositeRefs(scene) {
++    const layers = scene.layers || [];
++    for (let i = 0; i < layers.length; i++) {
++      const effs = layers[i].effects;
++      if (!effs || !effs.length) continue;
++      for (let j = 0; j < effs.length; j++) {
++        const eff2 = effs[j];
++        if (!eff2.visible) continue;
++        for (const p of eff2.passes || []) {
++          for (const t of p.textures || []) if (compositeObjectId(t) >= 0) return true;
++          for (const t of p.textureFallbacks || []) if (compositeObjectId(t) >= 0) return true;
++        }
++        for (const mp of eff2.materialPasses || []) {
++          for (const b of mp.binds || []) if (b && compositeObjectId(b.name) >= 0) return true;
++          for (const t of mp.textures || []) if (compositeObjectId(t) >= 0) return true;
++        }
++      }
++    }
++    return false;
++  }
+   async function renderCompositeSources(scene, textures2, cam, width, height, time) {
+     compositeFBOs.clear();
+     pendingEmptyCompose.clear();
+@@ -13941,9 +14114,17 @@
+       if (swRaw <= 1 && shRaw <= 1) continue;
+       if (maxTextureSize <= 0) maxTextureSize = Math.max(1, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 8192);
+       const clamped = clampCompositeFboSize(swRaw, shRaw, maxTextureSize);
+-      const sw = clamped.width;
+-      const sh = clamped.height;
+-      const k = clamped.k;
++      let sw = clamped.width;
++      let sh = clamped.height;
++      let k = clamped.k;
++      if (fboCapFactor > 0 && !cam.perspective && cam.viewW > 0 && cam.viewH > 0) {
++        const capScale = Math.min(1, Math.max(width / cam.viewW, height / cam.viewH) * fboCapFactor);
++        if (capScale < k) {
++          k = capScale;
++          sw = Math.max(1, Math.round(swRaw * k));
++          sh = Math.max(1, Math.round(shRaw * k));
++        }
++      }
+       const fbo = getFBO(sw, sh, "lc:" + oid);
+       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo.fbo);
+       gl.viewport(0, 0, sw, sh);
+@@ -13991,8 +14172,8 @@
+     gl.viewport(0, 0, width, height);
+   }
+   async function renderContainerGroup(container, scene, textures2, cam, viewProj, width, height, time) {
+-    const gw = Math.max(1, Math.round(Math.abs(container.size[0])));
+-    const gh = Math.max(1, Math.round(Math.abs(container.size[1])));
++    const origW = Math.max(1, Math.round(Math.abs(container.size[0])));
++    const origH = Math.max(1, Math.round(Math.abs(container.size[1])));
+     const kids = container.childIds || [];
+     if (kids.length === 0) return;
+     const byId = /* @__PURE__ */ new Map();
+@@ -14000,6 +14181,17 @@
+     const idSet = collectGroupDescendantIds(container, byId);
+     const children = scene.layers.filter((l) => idSet.has(l.id) && l.visible);
+     if (children.length === 0) return;
++    const csx = container.scale[0] || 1;
++    const csy = container.scale[1] || 1;
++    let gw = origW;
++    let gh = origH;
++    if (fboCapFactor > 0 && !cam.perspective && cam.viewW > 0 && cam.viewH > 0) {
++      const gScale = Math.min(1, Math.max(Math.abs(csx) * (width / cam.viewW), Math.abs(csy) * (height / cam.viewH)) * fboCapFactor);
++      if (gScale < 1) {
++        gw = Math.max(1, Math.round(origW * gScale));
++        gh = Math.max(1, Math.round(origH * gScale));
++      }
++    }
+     const groupFBO = getFBO(gw, gh, "group");
+     gl.bindFramebuffer(gl.FRAMEBUFFER, groupFBO.fbo);
+     gl.viewport(0, 0, gw, gh);
+@@ -14007,18 +14199,16 @@
+     gl.clear(gl.COLOR_BUFFER_BIT);
+     const groupCam = {
+       view: cam.view,
+-      projection: mat4Ortho(0, gw, 0, gh, -1e4, 1e4),
++      projection: mat4Ortho(0, origW, 0, origH, -1e4, 1e4),
+       eye: cam.eye,
+-      projW: gw,
+-      projH: gh,
++      projW: origW,
++      projH: origH,
+       offX: 0,
+       offY: 0,
+-      viewW: gw,
+-      viewH: gh
++      viewW: origW,
++      viewH: origH
+     };
+     const groupViewProj = groupCam.projection;
+-    const csx = container.scale[0] || 1;
+-    const csy = container.scale[1] || 1;
+     const cang = container.angles[2] || 0;
+     const cos = Math.cos(-cang);
+     const sin = Math.sin(-cang);
+@@ -14034,7 +14224,7 @@
+         const dy = savedOrigin[1] - container.origin[1];
+         const rx = (dx * cos - dy * sin) / csx;
+         const ry = (dx * sin + dy * cos) / csy;
+-        child.origin = [gw / 2 + rx, gh / 2 + ry, savedOrigin[2]];
++        child.origin = [origW / 2 + rx, origH / 2 + ry, savedOrigin[2]];
+         child.scale = [savedScale[0] / csx, savedScale[1] / csy, savedScale[2]];
+         child.angles = [savedAngles[0], savedAngles[1], savedAngles[2] - cang];
+         try {
+@@ -14057,6 +14247,9 @@
+       container.groupTex = null;
+     }
+   }
++  const passResolutions = /* @__PURE__ */ new Map();
++  const passResSlots = Array.from({ length: 16 }, () => [1, 1, 1, 1]);
++  const whiteTexEntry = { glTex: whiteTex, width: 1, height: 1, tex: whiteTex };
+   async function renderLayer(layer, textures2, cam, viewProj, width, height, time) {
+     if (layer.isLight && !layer.image && !layer.isText && !layer.particle && !layer.isComponent) return;
+     const isPuppet = !!(layer.puppet && puppetDrawFn);
+@@ -14095,8 +14288,16 @@
+               src = videoCanvas;
+             }
+           }
++          const upW = src === v ? vw : uw;
++          const upH = src === v ? vh : uh;
+           const uploadT0 = typeof performance !== "undefined" ? performance.now() : 0;
+-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
++          if (texObj.allocW === upW && texObj.allocH === upH && videoDirectChecked) {
++            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
++          } else {
++            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
++            texObj.allocW = upW;
++            texObj.allocH = upH;
++          }
+           if (uploadT0 > 0) {
+             const cost = performance.now() - uploadT0;
+             videoUploadCostMs = videoUploadCostMs > 0 ? videoUploadCostMs * 0.8 + cost * 0.2 : cost;
+@@ -14126,6 +14327,8 @@
+                   vctx2.clearRect(0, 0, uw, uh);
+                   vctx2.drawImage(v, 0, 0, uw, uh);
+                   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoCanvas);
++                  texObj.allocW = uw;
++                  texObj.allocH = uh;
+                   for (let drain = 0; drain < 16; drain++) {
+                     const glErr = gl.getError();
+                     if (glErr === gl.NO_ERROR) break;
+@@ -14186,7 +14389,15 @@
+               src = videoCanvas;
+             }
+           }
+-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
++          const upW = src === img ? vw : uw;
++          const upH = src === img ? vh : uh;
++          if (texObj.allocW === upW && texObj.allocH === upH) {
++            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
++          } else {
++            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
++            texObj.allocW = upW;
++            texObj.allocH = upH;
++          }
+         } catch (e) {
+           const gifKey = "gif:" + (layer && layer.id !== void 0 ? layer.id : "?");
+           if (!oneShotDiag.has(gifKey)) {
+@@ -14232,16 +14443,15 @@
+     const effects = effectsEnabled ? (layer.effects || []).filter((e) => e.visible) : [];
+     let fboW = w;
+     let fboH = h;
+-    if (fboCapFactor > 0 && cam.projW > 0 && cam.projH > 0) {
+-      const visW = Math.min(Math.abs(layer.size[0] * layer.scale[0]), cam.viewW);
+-      const visH = Math.min(Math.abs(layer.size[1] * layer.scale[1]), cam.viewH);
+-      const screenW = visW * (width / cam.projW);
+-      const screenH = visH * (height / cam.projH);
++    if (fboCapFactor > 0 && !cam.perspective && cam.viewW > 0 && cam.viewH > 0) {
++      const screenW = Math.abs(layer.size[0] * layer.scale[0]) * (width / cam.viewW);
++      const screenH = Math.abs(layer.size[1] * layer.scale[1]) * (height / cam.viewH);
+       if (screenW > 0 && screenH > 0) {
+-        const capW = Math.max(64, Math.round(screenW * fboCapFactor));
+-        const capH = Math.max(64, Math.round(screenH * fboCapFactor));
+-        if (capW < w) fboW = capW;
+-        if (capH < h) fboH = capH;
++        const scale = Math.min(1, Math.max(screenW / w, screenH / h) * fboCapFactor);
++        if (scale < 1) {
++          fboW = Math.max(1, Math.round(w * scale));
++          fboH = Math.max(1, Math.round(h * scale));
++        }
+       }
+     }
+     let padPx = 0;
+@@ -14275,6 +14485,11 @@
+     const chainW = fboW + padPx * 2;
+     const chainH = fboH + padPx * 2;
+     if (effects.length === 0) {
++      // An unlit transparent solid contributes nothing to the opaque scene.
++      // Mode 4 uses a backdrop read, but at zero opacity returns that backdrop.
++      if (layer.solid && color4[3] === 0 && !layer.lightingEnabled && !isPuppet &&
++          !groupTarget && !layer.groupTex && !hdrActive && !msaaTarget &&
++          layer.colorBlendMode === 4 && opaqueCanvas) return;
+       if (isPuppet) drawPuppetDirect(layer, cam, viewProj, width, height, time);
+       else {
+         compositeLayer(
+@@ -14304,8 +14519,6 @@
+       gl.viewport(0, 0, chainW, chainH);
+       gl.clearColor(0, 0, 0, 0);
+       gl.clear(gl.COLOR_BUFFER_BIT);
+-      gl.bindVertexArray(vao);
+-      currentQuadKey = null;
+       uploadQuad("layer" + fboW + "x" + fboH, layerQuad(fboW, fboH));
+       gl.activeTexture(gl.TEXTURE0);
+       gl.bindTexture(gl.TEXTURE_2D, srcTex);
+@@ -14319,14 +14532,20 @@
+       gl.drawArrays(gl.TRIANGLES, 0, 6);
+     } else if (usePassthrough) {
+       drawBackdropToFBO(layer, fboA, fboW, fboH, cam, viewProj, width, height);
++    } else if (srcTex === whiteTex && !padPx && !layer.lightingEnabled && !effects.some(e => e.layerMaterial)) {
++      // A uniform fill is identical to drawing a tinted white quad over the whole target.
++      gl.bindFramebuffer(gl.FRAMEBUFFER, fboA.fbo);
++      gl.clearColor(color4[0], color4[1], color4[2], color4[3]);
++      gl.clear(gl.COLOR_BUFFER_BIT);
++      gl.clearColor(0, 0, 0, 0);
+     } else {
+-      gl.useProgram(copyProg);
+       setBlend("normal");
+       gl.bindFramebuffer(gl.FRAMEBUFFER, fboA.fbo);
+       gl.viewport(0, 0, chainW, chainH);
+-      gl.clearColor(0, 0, 0, 0);
+-      gl.clear(gl.COLOR_BUFFER_BIT);
+-      gl.bindVertexArray(vao);
++      if (padPx) {
++        gl.clearColor(0, 0, 0, 0);
++        gl.clear(gl.COLOR_BUFFER_BIT);
++      }
+       uploadQuad("layer" + fboW + "x" + fboH, layerQuad(fboW, fboH));
+       gl.activeTexture(gl.TEXTURE0);
+       gl.bindTexture(gl.TEXTURE_2D, srcTex);
+@@ -14448,7 +14667,6 @@
+           setBlend("normal");
+           gl.bindFramebuffer(gl.FRAMEBUFFER, dstEntry.fbo);
+           gl.viewport(0, 0, dstEntry.width, dstEntry.height);
+-          gl.bindVertexArray(vao);
+           uploadQuad("pass", PASS_QUAD);
+           gl.activeTexture(gl.TEXTURE0);
+           gl.bindTexture(gl.TEXTURE_2D, srcEntry.tex);
+@@ -14465,7 +14683,8 @@
+       if (!mp.shader) continue;
+       let progEntry;
+       try {
+-        progEntry = await getEffectProgram(mp.shader, combos, mergedTex);
++        progEntry = getCachedEffectProgram(mp.shader, combos, mergedTex);
++        if (progEntry === void 0) progEntry = await getEffectProgram(mp.shader, combos, mergedTex);
+       } catch (e) {
+         const msg = e && e.message || String(e);
+         if (!/已缓存/.test(msg)) {
+@@ -14508,22 +14727,25 @@
+         gl.clearColor(0, 0, 0, 0);
+         gl.clear(gl.COLOR_BUFFER_BIT);
+       }
+-      gl.bindVertexArray(vao);
+       const usePixelQuad = !progEntry.ndcDirect;
+       if (usePixelQuad) {
+         uploadQuad("passYUp" + outFBO.width + "x" + outFBO.height, passQuadYUp(outFBO.width, outFBO.height));
+       } else {
+         uploadQuad("pass", PASS_QUAD);
+       }
+-      const passMVP = usePixelQuad ? mat4Transpose$1(mat4Ortho(0, outFBO.width, outFBO.height, 0, -1e4, 1e4)) : IDENT_M4;
++      const passMVP = usePixelQuad ? outFBO.passMVP || (outFBO.passMVP = mat4Transpose$1(mat4Ortho(0, outFBO.width, outFBO.height, 0, -1e4, 1e4))) : IDENT_M4;
++      const passSys = getSysUniforms(uni);
+       const texNames = mp.textures || [];
+       const maxTex = Math.max(texNames.length, 8);
+-      const resolutions = /* @__PURE__ */ new Map();
++      passResolutions.clear();
+       for (let ti = 0; ti < maxTex; ti++) {
+         let name = mergedTex[ti] !== void 0 ? mergedTex[ti] : null;
+         for (const b of mp.binds || []) {
+           if (b.index === ti) name = b.name;
+         }
++        // Keep explicit bindings (including wrap state and framebuffer captures).
++        if (!name && ti > 0 && ti < 8 && passSys.tex[ti] === null &&
++            passSys.texRes[ti] === null && !progEntry.samplerDefaults.has(ti)) continue;
+         let entry;
+         let paintDefault = null;
+         if (ti !== 0 && (name === null || name === void 0 || name === "") && progEntry.samplerPaintDefaults) {
+@@ -14548,22 +14770,33 @@
+               diag(`纹理缺失，回落白色：层 ${(layer && layer.id) ?? "?"} 槽 ${ti} 名 ${name}`);
+             }
+           }
+-          entry = paintDefault || { glTex: whiteTex, width: 1, height: 1, tex: whiteTex };
++          entry = paintDefault || whiteTexEntry;
+         }
+-        let t = entry.fbo ? entry : { tex: entry.glTex || whiteTex, width: entry.width || 1, height: entry.height || 1 };
++        const tTex = entry.fbo ? entry.tex : entry.glTex || whiteTex;
++        let tW = entry.width || 1;
++        let tH = entry.height || 1;
+         gl.activeTexture(gl.TEXTURE0 + ti);
+-        gl.bindTexture(gl.TEXTURE_2D, t.tex);
++        gl.bindTexture(gl.TEXTURE_2D, tTex);
+         if (ti >= 1 && !entry.fbo && entry.glTex && entry.samplerWrapSet !== true) {
+           const mode = entry.clampUvs === true ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, mode);
+           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, mode);
+           entry.samplerWrapSet = true;
+         }
+-        if (padPx > 0 && entry === passInput) t = { tex: t.tex, width: fboW, height: fboH };
+-        resolutions.set(ti, [t.width, t.height, t.width, t.height]);
++        if (padPx > 0 && entry === passInput) {
++          tW = fboW;
++          tH = fboH;
++        }
++        let slot = passResSlots[ti];
++        if (!slot) slot = passResSlots[ti] = [1, 1, 1, 1];
++        slot[0] = tW;
++        slot[1] = tH;
++        slot[2] = tW;
++        slot[3] = tH;
++        passResolutions.set(ti, slot);
+       }
+       let effectScreenMVP = null;
+-      if (uni.get("g_EffectModelViewProjectionMatrix")) {
++      if (passSys.effMvp !== null) {
+         const base = layerModelMatrix(layer, cam);
+         let em = mat4Scale(base.m, base.w, base.h, 1);
+         em = usePixelQuad ? mat4Multiply(em, mat4Scale(
+@@ -14574,7 +14807,7 @@
+         )) : mat4Multiply(em, mat4Scale(mat4Identity(), 0.5, 0.5, 1));
+         effectScreenMVP = mat4Transpose$1(mat4Multiply(viewProj, em));
+       }
+-      bindSystemUniforms(uni, layer, time, cam.projW, cam.projH, passMVP, layerOrtho, IDENT_M4, resolutions, layerOrtho, cam, effectScreenMVP);
++      bindSystemUniforms(uni, layer, time, cam.projW, cam.projH, passMVP, layerOrtho, IDENT_M4, passResolutions, layerOrtho, cam, effectScreenMVP);
+       const constCacheKey = (layer.id || layer.name || "?") + "|" + (mp.shader || "?") + "|" + fi;
+       const constMerged = { ...mp.constants || {}, ...ov && ov.constantshadervalues || {} };
+       if (usePixelQuad && progEntry.vertexDisplace) {
+@@ -17274,14 +17507,24 @@
+    * （HLSL 行向量），转译后是 `transpose(M) * p`（F22），喂 viewProj 的转置才等价。
+    * 返回值 false = 这一帧放弃材质路径（缺属性/缺程序），交给下面的内置路径。
+    */
+-  _renderMaterialShader(gl, entry, viewProj, pool, toWorld, sizePx, bright) {
++  _renderMaterialShader(gl, entry, viewProj, pool, ox, oy, sx, sy, cos, sin, projH, sysScale, bright) {
+     const prog = entry && entry.prog;
+     if (!prog) return false;
+-    const locPos = gl.getAttribLocation(prog, "a_Position");
+-    const locUv = gl.getAttribLocation(prog, "a_TexCoordVec4");
+-    const locCol = gl.getAttribLocation(prog, "a_Color");
+-    const locRot = gl.getAttribLocation(prog, "a_TexCoordC2");
+-    if (locPos < 0 || locUv < 0) return false;
++    let loc = entry._pLoc;
++    if (!loc) {
++      loc = entry._pLoc = {
++        pos: gl.getAttribLocation(prog, "a_Position"),
++        uv: gl.getAttribLocation(prog, "a_TexCoordVec4"),
++        col: gl.getAttribLocation(prog, "a_Color"),
++        rot: gl.getAttribLocation(prog, "a_TexCoordC2"),
++        tex0: gl.getUniformLocation(prog, "g_Texture0"),
++        res0: gl.getUniformLocation(prog, "g_Texture0Resolution"),
++        mvp: gl.getUniformLocation(prog, "g_ModelViewProjectionMatrix"),
++        model: gl.getUniformLocation(prog, "g_ModelMatrix"),
++        r0: gl.getUniformLocation(prog, "g_RenderVar0")
++      };
++    }
++    if (loc.pos < 0 || loc.uv < 0) return false;
+     let live = 0;
+     for (let i = 0; i < pool.length; i++) if (pool[i].alive) live++;
+     if (!live) return false;
+@@ -17293,8 +17536,10 @@
+     for (let i = 0; i < pool.length; i++) {
+       const p = pool[i];
+       if (!p.alive) continue;
+-      const c = toWorld(p.x, p.y);
+-      const size = sizePx(p.size) * 0.5;
++      const px = p.x * sx, py = p.y * sy;
++      const cx = ox + px * cos - py * sin;
++      const cy = projH - (oy + px * sin + py * cos);
++      const size = Math.abs(p.size) * sysScale * 0.5;
+       const rz = p.rot || 0;
+       const rx = p.rotX || 0;
+       const ry = p.rotY || 0;
+@@ -17304,8 +17549,8 @@
+       for (let v = 0; v < 6; v++) {
+         const u = v === 1 || v === 3 || v === 4 ? 1 : 0;
+         const vv = v === 2 || v === 4 || v === 5 ? 1 : 0;
+-        data[k++] = c[0];
+-        data[k++] = c[1];
++        data[k++] = cx;
++        data[k++] = cy;
+         data[k++] = 0;
+         data[k++] = u;
+         data[k++] = vv;
+@@ -17320,44 +17565,48 @@
+       }
+     }
+     if (!this._matVbuf) this._matVbuf = gl.createBuffer();
+-    if (!this._matVao) this._matVao = gl.createVertexArray();
++    if (!this._matVao || this._matVaoProg && this._matVaoProg !== prog) {
++      if (this._matVao) gl.deleteVertexArray(this._matVao);
++      this._matVao = gl.createVertexArray();
++      this._matVaoProg = null;
++    }
+     gl.bindVertexArray(this._matVao);
+     gl.bindBuffer(gl.ARRAY_BUFFER, this._matVbuf);
+-    gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, k), gl.DYNAMIC_DRAW);
+-    const S = STRIDE * 4;
+-    gl.enableVertexAttribArray(locPos);
+-    gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, S, 0);
+-    gl.enableVertexAttribArray(locUv);
+-    gl.vertexAttribPointer(locUv, 4, gl.FLOAT, false, S, 12);
+-    if (locCol >= 0) {
+-      gl.enableVertexAttribArray(locCol);
+-      gl.vertexAttribPointer(locCol, 4, gl.FLOAT, false, S, 28);
++    if (k <= (this._matVbufCap || 0)) {
++      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data.subarray(0, k));
++    } else {
++      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
++      this._matVbufCap = data.length;
+     }
+-    if (locRot >= 0) {
+-      gl.enableVertexAttribArray(locRot);
+-      gl.vertexAttribPointer(locRot, 2, gl.FLOAT, false, S, 44);
++    if (this._matVaoProg !== prog) {
++      this._matVaoProg = prog;
++      const S = STRIDE * 4;
++      gl.enableVertexAttribArray(loc.pos);
++      gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, S, 0);
++      gl.enableVertexAttribArray(loc.uv);
++      gl.vertexAttribPointer(loc.uv, 4, gl.FLOAT, false, S, 12);
++      if (loc.col >= 0) {
++        gl.enableVertexAttribArray(loc.col);
++        gl.vertexAttribPointer(loc.col, 4, gl.FLOAT, false, S, 28);
++      }
++      if (loc.rot >= 0) {
++        gl.enableVertexAttribArray(loc.rot);
++        gl.vertexAttribPointer(loc.rot, 2, gl.FLOAT, false, S, 44);
++      }
+     }
+     bindParticleFrameTarget(gl);
+     gl.useProgram(prog);
+     gl.activeTexture(gl.TEXTURE0);
+     gl.bindTexture(gl.TEXTURE_2D, this.texture.glTex);
+-    const set1i = (n, v) => {
+-      const l = gl.getUniformLocation(prog, n);
+-      if (l) gl.uniform1i(l, v);
+-    };
+-    set1i("g_Texture0", 0);
+-    const uRes = gl.getUniformLocation(prog, "g_Texture0Resolution");
+-    if (uRes) {
++    if (loc.tex0 !== null) gl.uniform1i(loc.tex0, 0);
++    if (loc.res0 !== null) {
+       const tw = this.texture.width || 1;
+       const th = this.texture.height || 1;
+-      gl.uniform4f(uRes, tw, th, 1 / tw, 1 / th);
++      gl.uniform4f(loc.res0, tw, th, 1 / tw, 1 / th);
+     }
+-    const uMvp = gl.getUniformLocation(prog, "g_ModelViewProjectionMatrix");
+-    if (uMvp) gl.uniformMatrix4fv(uMvp, false, mat4Transpose(viewProj));
+-    const uModel = gl.getUniformLocation(prog, "g_ModelMatrix");
+-    if (uModel) gl.uniformMatrix4fv(uModel, false, IDENTITY4);
+-    const uR0 = gl.getUniformLocation(prog, "g_RenderVar0");
+-    if (uR0) gl.uniform4f(uR0, 0, 0, 0, 0);
++    if (loc.mvp !== null) gl.uniformMatrix4fv(loc.mvp, false, mat4Transpose(viewProj));
++    if (loc.model !== null) gl.uniformMatrix4fv(loc.model, false, IDENTITY4);
++    if (loc.r0 !== null) gl.uniform4f(loc.r0, 0, 0, 0, 0);
+     bindParticleMaterialConstants(gl, entry, this.matShader && this.matShader.constants || {});
+     gl.enable(gl.BLEND);
+     if (this.blend === "additive") gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+@@ -17398,7 +17647,6 @@
+     const bright = (this._ov.brightness || 1) * (this.overbright ?? 1);
+     const ws = this.worldSpace;
+     const sysScale = ws ? 1 : this.sysScale;
+-    const sizePx = (s) => Math.abs(s) * sysScale;
+     const stretchX = (ws ? 1 : this.spriteStretchX) * (this.texAspectX || 1);
+     const stretchY = (ws ? 1 : this.spriteStretchY) * (this.texAspectY || 1);
+     const cos = ws ? 1 : Math.cos(this.angleZ);
+@@ -17407,30 +17655,29 @@
+     const oy = ws ? this.parallaxY || 0 : this.originY + (this.parallaxY || 0);
+     const sx = ws ? 1 : this.scaleX;
+     const sy = ws ? 1 : this.scaleY;
+-    const toWorld = (lx, ly) => {
+-      const px = lx * sx;
+-      const py = ly * sy;
+-      return [ox + px * cos - py * sin, projH - (oy + px * sin + py * cos)];
+-    };
+     if (!rope && !trail && !spriteTrail) {
+       const matEntry = this._pollMaterialShader();
+       if (matEntry) {
+-        if (this._renderMaterialShader(gl, matEntry, viewProj, pool, toWorld, sizePx, bright)) return;
++        if (this._renderMaterialShader(gl, matEntry, viewProj, pool, ox, oy, sx, sy, cos, sin, projH, sysScale, bright)) return;
+       }
+     }
+     if (rope) {
+       for (let i = 0; i + 1 < live; i++) {
+         const a = order[i];
+         const b = order[i + 1];
+-        const wa = toWorld(a.x, a.y);
+-        const wb = toWorld(b.x, b.y);
+-        const dx = wb[0] - wa[0];
+-        const dy = wb[1] - wa[1];
++        const apx = a.x * sx, apy = a.y * sy;
++        const wax = ox + apx * cos - apy * sin;
++        const way = projH - (oy + apx * sin + apy * cos);
++        const bpx = b.x * sx, bpy = b.y * sy;
++        const wbx = ox + bpx * cos - bpy * sin;
++        const wby = projH - (oy + bpx * sin + bpy * cos);
++        const dx = wbx - wax;
++        const dy = wby - way;
+         const dist = Math.hypot(dx, dy);
+-        const width2 = (sizePx(a.size) + sizePx(b.size)) * 0.5;
++        const width2 = (Math.abs(a.size) + Math.abs(b.size)) * sysScale * 0.5;
+         if (!(width2 > 0)) continue;
+-        data[k++] = (wa[0] + wb[0]) * 0.5;
+-        data[k++] = (wa[1] + wb[1]) * 0.5;
++        data[k++] = (wax + wbx) * 0.5;
++        data[k++] = (way + wby) * 0.5;
+         data[k++] = 0;
+         data[k++] = width2;
+         data[k++] = Math.atan2(-dx, dy);
+@@ -17472,12 +17719,15 @@
+     for (let i = 0; i < pool.length && !rope; i++) {
+       const p = pool[i];
+       if (!p.alive) continue;
++      const px = p.x * sx, py = p.y * sy;
++      const cx = ox + px * cos - py * sin;
++      const cy = projH - (oy + px * sin + py * cos);
+       if (trail || spriteTrail) {
+         const cfg = trail || spriteTrail;
+-        const c = toWorld(p.x, p.y);
+-        const c2 = toWorld(p.x + p.vx, p.y + p.vy);
+-        const dvx = c2[0] - c[0], dvy = c2[1] - c[1];
+-        const w = sizePx(p.size);
++        const vx = p.vx * sx, vy = p.vy * sy;
++        const dvx = vx * cos - vy * sin;
++        const dvy = -(vx * sin + vy * cos);
++        const w = Math.abs(p.size) * sysScale;
+         const rot = spriteTrailRotation(dvx, dvy);
+         const factor = spriteTrailLengthFactor(
+           Math.hypot(p.vx, p.vy),
+@@ -17485,10 +17735,9 @@
+           cfg.minLength,
+           cfg.maxLength
+         );
+-        emitQuad(c[0], c[1], rot, w, factor, 0, 1, p, p.frame);
++        emitQuad(cx, cy, rot, w, factor, 0, 1, p, p.frame);
+       } else {
+-        const c = toWorld(p.x, p.y);
+-        emitQuad(c[0], c[1], p.rot, sizePx(p.size), stretchY, 0, 1, p, p.frame);
++        emitQuad(cx, cy, p.rot, Math.abs(p.size) * sysScale, stretchY, 0, 1, p, p.frame);
+       }
+     }
+     const prog = this._prog;
+@@ -17496,7 +17745,12 @@
+     gl.useProgram(prog.prog);
+     gl.bindVertexArray(this._vao);
+     gl.bindBuffer(gl.ARRAY_BUFFER, this._vbuf);
+-    gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, k), gl.DYNAMIC_DRAW);
++    if (k <= (this._vbufCap || 0)) {
++      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data.subarray(0, k));
++    } else {
++      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
++      this._vbufCap = data.length;
++    }
+     gl.activeTexture(gl.TEXTURE0);
+     gl.bindTexture(gl.TEXTURE_2D, this.texture.glTex);
+     gl.uniform1i(prog.uniTex, 0);
+@@ -18522,13 +18776,6 @@
+     f *= 2;
+     zf *= 2;
+   }
+-  const at = (l, ix, iy, iz) => {
+-    const f2 = l.f;
+-    const xa = ix >= 0 ? ix % f2 : (ix % f2 + f2) % f2;
+-    const ya = iy >= 0 ? iy % f2 : (iy % f2 + f2) % f2;
+-    const za = iz >= 0 ? iz % l.zf : (iz % l.zf + l.zf) % l.zf;
+-    return l.g[(za * f2 + ya) * f2 + xa];
+-  };
+   const layer = (l, u, v, z) => {
+     const fx = (u + l.ox) * l.f;
+     const fy = (v + l.oy) * l.f;
+@@ -18542,10 +18789,17 @@
+     const tx = smooth5(dx);
+     const ty = smooth5(dy);
+     const tz = smooth5(dz);
+-    const c00 = lerp(at(l, x0, y0, z0), at(l, x0 + 1, y0, z0), tx);
+-    const c10 = lerp(at(l, x0, y0 + 1, z0), at(l, x0 + 1, y0 + 1, z0), tx);
+-    const c01 = lerp(at(l, x0, y0, z0 + 1), at(l, x0 + 1, y0, z0 + 1), tx);
+-    const c11 = lerp(at(l, x0, y0 + 1, z0 + 1), at(l, x0 + 1, y0 + 1, z0 + 1), tx);
++    // Wrap each lattice coordinate once for the eight trilinear samples.
++    const { f, zf, g } = l;
++    const x = (x0 % f + f) % f, xn = (x + 1) % f;
++    const y = (y0 % f + f) % f, yn = (y + 1) % f;
++    const iz = (z0 % zf + zf) % zf, zn = (iz + 1) % zf;
++    const a = (iz * f + y) * f, b = (iz * f + yn) * f;
++    const c = (zn * f + y) * f, d = (zn * f + yn) * f;
++    const c00 = lerp(g[a + x], g[a + xn], tx);
++    const c10 = lerp(g[b + x], g[b + xn], tx);
++    const c01 = lerp(g[c + x], g[c + xn], tx);
++    const c11 = lerp(g[d + x], g[d + xn], tx);
+     return lerp(lerp(c00, c10, ty), lerp(c01, c11, ty), tz);
+   };
+   return function fbm32(u, v, w, octLimit) {
+@@ -25924,21 +26178,26 @@
+   systemfont_simhei: "SimHei, 'Heiti SC', sans-serif"
+ };
+ let cached = null;
+-function isSoftwareRenderer() {
++function isSoftwareRenderer(existingGl = null) {
+   if (cached !== null) return cached;
+   cached = false;
+   try {
+-    const cv = document.createElement("canvas");
+-    const gl = cv.getContext("webgl2") ?? cv.getContext("webgl");
++    let gl = existingGl;
++    if (!gl) {
++      const cv = document.createElement("canvas");
++      gl = cv.getContext("webgl2") ?? cv.getContext("webgl");
++    }
+     if (gl) {
+       const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+       const name = String(
+         (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) ?? ""
+       );
+       cached = /swiftshader|llvmpipe|lavapipe|softpipe|software|basic render/i.test(name);
+-      try {
+-        gl.getExtension("WEBGL_lose_context")?.loseContext();
+-      } catch {
++      if (!existingGl) {
++        try {
++          gl.getExtension("WEBGL_lose_context")?.loseContext();
++        } catch {
++        }
+       }
+     }
+   } catch {
+@@ -28775,8 +29034,11 @@
+ }
+ function mountScene(rt, cfg) {
+   clear(rt);
+-  rt.softwareRenderer = isSoftwareRenderer();
+   const c = (cfg.canvas instanceof HTMLCanvasElement ? cfg.canvas : null) ?? document.createElement("canvas");
++  const probeGl = cfg.canvas instanceof HTMLCanvasElement ? c.getContext("webgl2", {
++    premultipliedAlpha: false, antialias: false, alpha: false, preserveDrawingBuffer: true
++  }) : null;
++  rt.softwareRenderer = isSoftwareRenderer(probeGl);
+   const dpr = effectiveDpr(rt, cfg);
+   const vw = c.clientWidth || window.innerWidth || 1;
+   const vh = c.clientHeight || window.innerHeight || 1;
+@@ -28787,6 +29049,25 @@
+     rt.wrap?.appendChild(c);
+   }
+   rt.canvas = c;
++  rt.canvasCssW = c.clientWidth || 0;
++  rt.canvasCssH = c.clientHeight || 0;
++  let canvasRO = null;
++  let onWinResize = null;
++  if (typeof ResizeObserver === "function") {
++    canvasRO = new ResizeObserver((entries) => {
++      const entry = entries[entries.length - 1];
++      if (!entry) return;
++      rt.canvasCssW = Math.round(entry.contentRect.width) || c.clientWidth || 0;
++      rt.canvasCssH = Math.round(entry.contentRect.height) || c.clientHeight || 0;
++    });
++    canvasRO.observe(c);
++  } else {
++    onWinResize = () => {
++      rt.canvasCssW = c.clientWidth || window.innerWidth || 0;
++      rt.canvasCssH = c.clientHeight || window.innerHeight || 0;
++    };
++    window.addEventListener("resize", onWinResize, { passive: true });
++  }
+   let disposed = false;
+   let fadeRestore = null;
+   const hooksOn = () => (rt.debugHooks ?? rt.fullscreen) === true;
+@@ -28806,6 +29087,11 @@
+   let particleCleanup;
+   rt.sceneCleanup = () => {
+     disposed = true;
++    canvasRO?.disconnect();
++    canvasRO = null;
++    if (onWinResize) window.removeEventListener("resize", onWinResize);
++    rt.canvasCssW = 0;
++    rt.canvasCssH = 0;
+     if (console.warn === myWarn) console.warn = prevWarn;
+     pkgAbort.abort();
+     rt.sceneTextUpdate = void 0;
+@@ -28858,7 +29144,7 @@
+   void (async () => {
+     try {
+       const source2 = cfg.source ?? httpSource(`${cfg.mediaBase}/${cfg.src}`);
+-      const bakeEnabled = cfg.bake !== false;
++      const bakeEnabled = cfg.bake !== false && Boolean(source2.key || cfg.src);
+       const bakeCache = bakeEnabled ? defaultBakeCache() : null;
+       const bakeStats = {
+         enabled: bakeEnabled,
+@@ -28931,6 +29217,18 @@
+       }
+       const sceneJsonRaw = JSON.parse(readText(sceneEntry));
+       const scene = scn.parseScene(sceneJsonRaw, project);
++      // Overlap small session metadata requests with renderer setup. The normal
++      // loader owns errors and shares the same abort signal and request cache.
++      if (sceneDir?.prefetch) {
++        const files = new Set();
++        for (const layer of scene.layers) {
++          if (layer.image && !eff.BUILTIN_MODELS[layer.image]) files.add(layer.image);
++          if (typeof layer.particle === "string" && layer.particle) files.add(layer.particle);
++          for (const effect of layer.effects || []) if (effect.file) files.add(effect.file);
++          if (files.size >= 24) break;
++        }
++        sceneDir.prefetch(files, pkgAbort.signal);
++      }
+       const materialDocs = [];
+       const noMaterialProps = hooksOn() && globalThis.__noMaterialProps === true;
+       const applyUserShaderValues = (doc) => {
+@@ -29458,16 +29756,24 @@
+         media: "offline",
+         window: "offline"
+       });
+-      const pointerSrc = pointerLib.createPointerSource(
++      const pointerDisabled = cfg.pointer === null;
++      const pointerSrc = pointerDisabled ? {
++        state: {
++          u: 0.5, v: 0.5, screenX: 0, screenY: 0, wx: 0, wy: 0, originY: null,
++          lastU: 0.5, lastV: 0.5, lastScreenX: 0, lastScreenY: 0, lastWx: 0, lastWy: 0, lastOriginY: null,
++          leftDown: false, has: false, moveCount: 0, downCount: 0, upCount: 0, lastEventTime: 0, screenW: 1, screenH: 1
++        },
++        pushExternal() {}, pushExternalLeave() {}, beginFrame() {}, syncWorld() {}, normalizedDelta: () => 0, dispose() {}
++      } : pointerLib.createPointerSource(
+         cfg.canvas ? {
+           target: cfg.canvas,
+           viewport: () => ({
+-            w: cfg.canvas.clientWidth || window.innerWidth || 1,
+-            h: cfg.canvas.clientHeight || window.innerHeight || 1
++            w: rt.canvasCssW > 0 ? rt.canvasCssW : cfg.canvas.clientWidth || window.innerWidth || 1,
++            h: rt.canvasCssH > 0 ? rt.canvasCssH : cfg.canvas.clientHeight || window.innerHeight || 1
+           })
+         } : {}
+       );
+-      renderer.setPointerProvider(() => pointerSrc);
++      if (!pointerDisabled) renderer.setPointerProvider(() => pointerSrc);
+       rt.pointerCtl = {
+         push: (p) => pointerSrc.pushExternal(p),
+         leave: () => pointerSrc.pushExternalLeave()
+@@ -29721,30 +30027,31 @@
+           );
+         }
+       }
+-      for (const sysName of sysTex.SYSTEM_UTIL_TEXTURES) {
++      const lazySystemUtil = new Set(sysTex.SYSTEM_UTIL_TEXTURES);
++      const origTexGet = textures2.get.bind(textures2);
++      const origTexHas = textures2.has.bind(textures2);
++      const origTexSet = textures2.set.bind(textures2);
++      const materializeSystemUtil = (sysName) => {
++        lazySystemUtil.delete(sysName);
+         const t = sysTex.buildSystemUtilTexture(sysName);
+-        if (!t) continue;
++        if (!t) return void 0;
+         const opts = { wrap: "repeat" };
+-        textures2.set(
+-          sysName,
+-          sysTex.isNomipSystemTexture(sysName) ? {
+-            glTex: rnd.makeTexture(renderer.gl, t.rgba, t.width, t.height, null, opts),
+-            width: t.width,
+-            height: t.height,
+-            rg88: false,
+-            mips: null,
+-            // 官方素材 Pixel 带 .tex flags 的 clamp 标记；程序化复刻恒 REPEAT。
+-            clampUvs: t.clampUvs === true
+-          } : {
+-            glTex: rnd.makeTextureMip(renderer.gl, [t], false, opts),
+-            width: t.width,
+-            height: t.height,
+-            rg88: false,
+-            mips: [t],
+-            clampUvs: t.clampUvs === true
+-          }
+-        );
+-      }
++        const built = sysTex.isNomipSystemTexture(sysName) ? {
++          glTex: rnd.makeTexture(renderer.gl, t.rgba, t.width, t.height, null, opts),
++          width: t.width, height: t.height, rg88: false, mips: null, clampUvs: t.clampUvs === true
++        } : {
++          glTex: rnd.makeTextureMip(renderer.gl, [t], false, opts),
++          width: t.width, height: t.height, rg88: false, mips: [t], clampUvs: t.clampUvs === true
++        };
++        origTexSet(sysName, built);
++        return built;
++      };
++      textures2.set = (k, v) => { lazySystemUtil.delete(k); return origTexSet(k, v); };
++      textures2.has = (k) => origTexHas(k) || lazySystemUtil.has(k);
++      textures2.get = (k) => {
++        const hit = origTexGet(k);
++        return hit !== void 0 ? hit : lazySystemUtil.has(k) ? materializeSystemUtil(k) : void 0;
++      };
+       const pendingInstanceMedia = [];
+       const bindPendingInstanceMedia = () => {
+         for (let i = pendingInstanceMedia.length - 1; i >= 0; i--) {
+@@ -29981,7 +30288,8 @@
+             rg88: false,
+             generated: false
+           };
+-          reportDiag(rt, cfg, `user file tex '${rel}': ${bmp.width}x${bmp.height}`, "info");
++          bmp.close?.();
++          reportDiag(rt, cfg, `user file tex '${rel}': ${entry.width}x${entry.height}`, "info");
+           return entry;
+         } catch (e) {
+           reportDiag(rt, cfg, `user file tex '${rel}' 失败：${e?.message}`, "warn");
+@@ -30025,10 +30333,11 @@
+                     rg88: false,
+                     generated: false
+                   };
++                  bmp.close?.();
+                   reportDiag(
+                     rt,
+                     cfg,
+-                    `tex '${name}': 包内无 .tex，回退源图 materials/${name}.${ext}（${bmp.width}x${bmp.height}）`,
++                    `tex '${name}': 包内无 .tex，回退源图 materials/${name}.${ext}（${entry2.width}x${entry2.height}）`,
+                     "info"
+                   );
+                   textures2.set(name, entry2);
+@@ -30093,7 +30402,8 @@
+           }
+           return null;
+         }
+-        const parsedTex = tex.parseTex(texEntry, { name: `materials/${name}.tex` });
++        const stream = sceneDir?.videoTexture?.(texEntry);
++        const parsedTex = stream ? { isVideo: true } : tex.parseTex(texEntry, { name: `materials/${name}.tex` });
+         if (!parsedTex.isVideo && parsedTex.images && parsedTex.images.length > 1) {
+           const contentW = parsedTex.textureWidth || parsedTex.width;
+           const contentH = parsedTex.textureHeight || parsedTex.height;
+@@ -30157,12 +30467,13 @@
+             }
+           }
+         }
+-        const m = classifyTexHeader(parsedTex);
++        const m = stream ?? classifyTexHeader(parsedTex);
+         const rg88 = parsedTex.format === 8;
+         let entry = null;
+-        if (m.video !== void 0) {
+-          const url = URL.createObjectURL(new Blob([m.video], { type: "video/mp4" }));
++        if (stream || m.video !== void 0) {
++          const url = stream?.url ?? URL.createObjectURL(new Blob([m.video], { type: "video/mp4" }));
+           const pair = createLoopingVideo(url, {
++            crossOrigin: stream ? "anonymous" : null,
+             muted: true,
+             renderDpr: effectiveDpr(rt, cfg),
+             maxW: c.clientWidth || window.innerWidth || 1,
+@@ -30173,7 +30484,7 @@
+             document.body.appendChild(v);
+             (rt.videoTextures ??= []).push(v);
+           }
+-          (rt.objectUrls ??= []).push(url);
++          if (!stream) (rt.objectUrls ??= []).push(url);
+           (rt.videoPairs ??= []).push(pair);
+           pair.active.addEventListener("loadedmetadata", () => {
+             reportDiag(rt, cfg, `video tex '${name}': ${pair.active.videoWidth}x${pair.active.videoHeight}`, "info");
+@@ -30302,12 +30613,17 @@
+             if (bakeKey && bakeDecision.bake) {
+               const key = bakeKey;
+               const src = bmp;
++              bmp.__bakeQueued = true;
+               bakeQueue.enqueue(async () => {
+-                const png = await bitmapToPngBlob(src);
+-                if (!png) return;
+-                await bakeCache.set(key, png);
+-                bakeStats.bytes += png.size;
+-                bakeStats.baked++;
++                try {
++                  const png = await bitmapToPngBlob(src);
++                  if (!png) return;
++                  await bakeCache.set(key, png);
++                  bakeStats.bytes += png.size;
++                  bakeStats.baked++;
++                } finally {
++                  src.close?.();
++                }
+               });
+             }
+           }
+@@ -30325,6 +30641,7 @@
+             height: bmp.height,
+             rg88
+           };
++          if (!bmp.__bakeQueued) bmp.close?.();
+         } else if (m.image !== void 0) {
+           return null;
+         } else {
+@@ -30448,6 +30765,7 @@
+               packedNormal: ptex.isPackedNormalTexture(m0r),
+               mipLevel: baseLevel
+             };
++            if (bmp) bmp.close?.();
+             mem.cpuDecoded += m0r.rgba.byteLength;
+             if (!albedoLike) mem.cpuReleased += m0r.rgba.byteLength;
+             if (how) {
+@@ -33360,8 +33678,8 @@
+           } else {
+             syncCanvasSize(rt, c, rt.cfg);
+           }
+-          const cssW = c.clientWidth || window.innerWidth || 1;
+-          const cssH = c.clientHeight || window.innerHeight || 1;
++          const cssW = rt.canvasCssW > 0 ? rt.canvasCssW : c.clientWidth || window.innerWidth || 1;
++          const cssH = rt.canvasCssH > 0 ? rt.canvasCssH : c.clientHeight || window.innerHeight || 1;
+           if (cssW !== lastResizeW || cssH !== lastResizeH) {
+             lastResizeW = cssW;
+             lastResizeH = cssH;
+@@ -36050,6 +36368,7 @@
+     // 渐显开关同样必须穿过白名单（#20 的同类坑：漏了 mountScene 就永远收不到）。
+     fadeIn: o.fadeIn,
+     scripts: o.scripts !== false,
++    pointer: o.pointer,
+     // [issue #21] 网页壁纸沙箱档位也必须原样透传：此前白名单重建漏了它，
+     // web.ts 读到的 cfg.webSandbox 恒 undefined → 内层 iframe 永远只剩
+     // allow-scripts（Origin: null），显式 legacy 的同源素材一律 401。

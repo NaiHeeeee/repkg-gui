@@ -1,3 +1,4 @@
+pub mod scene;
 pub mod background;
 pub mod browser;
 mod binary;

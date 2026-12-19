@@ -81,6 +81,7 @@ fn background_scene_filters_layers_and_preserves_originals() {
         synthetic_mp4_with_dimensions(800, 600),
     ));
     entries.push(entry("effects/extra.tex", tex(&color(33))));
+    entries.push(entry("materials/黄瓜Logo.tex", tex(&color(34))));
     package(&root.join("scene.pkg"), entries);
     let tiles = RgbaImage::from_fn(640, 360, |x, y| {
         Rgba([
@@ -309,4 +310,217 @@ fn background_lz4_video_limit_reports_only_without_alternatives() {
     let items = scan(dir.path()).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].name, "other.png");
+}
+
+#[test]
+fn background_includes_selector_videos_but_not_hidden_clips() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut entries = Vec::new();
+    let mut objects = Vec::new();
+    for i in 0..6 {
+        let name = format!("video{i}");
+        let visible = if i == 5 {
+            json!(false)
+        } else {
+            json!({"user":{"name":"display","condition":i.to_string()},"value":i==0})
+        };
+        objects.push(json!({"material":name,"visible":visible}));
+        entries.push(entry(
+            &format!("materials/{name}.json"),
+            json!({"passes":[{"textures":[name]}]})
+                .to_string()
+                .into_bytes(),
+        ));
+        let mp4 = synthetic_mp4_with_dimensions(1280 + i, 720);
+        entries.push(entry(
+            &format!("materials/{name}.tex"),
+            serialized(&video_bytes_to_tex(mp4, None, None).unwrap()),
+        ));
+    }
+    entries.push(entry(
+        "scene.json",
+        json!({"objects":objects}).to_string().into_bytes(),
+    ));
+    package(&dir.path().join("scene.pkg"), entries);
+    let items = scan(dir.path()).unwrap();
+    assert_eq!(
+        items.iter().map(|i| i.width).collect::<Vec<_>>(),
+        [1284, 1283, 1282, 1281, 1280]
+    );
+}
+
+#[test]
+fn background_composes_parented_cutouts_in_scene_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut entries = Vec::new();
+    for name in ["eyes", "body", "base"] {
+        let mut img = RgbaImage::from_pixel(660, 380, Rgba([10, 70, 130, 255]));
+        if name != "base" {
+            img = RgbaImage::new(660, 380);
+            img.put_pixel(
+                100,
+                100,
+                Rgba([if name == "eyes" { 30 } else { 20 }, 0, 0, 255]),
+            );
+            if name == "body" {
+                img.put_pixel(101, 100, Rgba([20, 0, 0, 255]));
+            }
+        }
+        entries.push(entry(&format!("materials/{name}.tex"), tex(&img)));
+        entries.push(entry(
+            &format!("materials/{name}.json"),
+            json!({"passes":[{"textures":[name]}]})
+                .to_string()
+                .into_bytes(),
+        ));
+    }
+    let scene = json!({"general":{"orthogonalprojection":{"width":640,"height":360}},"objects":[
+        {"material":"base","origin":"320 180","size":"660 380"},
+        {"id":1,"origin":"310 170","scale":"1.25 1.25"},
+        {"id":2,"parent":1,"material":"body","origin":"9.6 11.2","size":"528 304"},
+        {"parent":2,"material":"eyes","size":"528 304"}
+    ]});
+    entries.push(entry("scene.json", scene.to_string().into_bytes()));
+    package(&dir.path().join("scene.pkg"), entries);
+    let items = scan(dir.path()).unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].name, "scene.png");
+    let merged = image::load_from_memory(&items[0].image().unwrap().1)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(merged.dimensions(), (640, 360));
+    assert_eq!(merged.get_pixel(92, 86)[0], 30);
+    assert_eq!(merged.get_pixel(93, 86)[0], 20);
+    assert_eq!(merged.get_pixel(100, 100)[0], 10);
+    assert_eq!(items[1].name, "materials/base.tex");
+}
+
+#[test]
+fn background_composes_scaled_cutouts_and_cropped_dxt_layers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut entries = Vec::new();
+    // Padded DXT1 base (644x364 texture, 640x360 active image): solid blue [0, 0, 255, 255].
+    let blue_block: [u8; 8] = [0x1f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    let blocks = (644usize / 4) * (364usize / 4);
+    let mut dxt_bytes = Vec::with_capacity(blocks * 8);
+    for _ in 0..blocks {
+        dxt_bytes.extend_from_slice(&blue_block);
+    }
+    let compressed = lz4_flex::block::compress(&dxt_bytes);
+    let base_tex = Tex {
+        header: TexHeader {
+            format: TexFormat::Dxt1,
+            flags: TexFlags::NONE,
+            texture_width: 644,
+            texture_height: 364,
+            image_width: 640,
+            image_height: 360,
+            unknown: 0,
+        },
+        version: TexImageContainerVersion::V3,
+        image_format: FreeImageFormat::Unknown,
+        images: vec![TexImage {
+            mipmaps: vec![TexMipmap {
+                width: 644,
+                height: 364,
+                format: MipmapFormat::Dxt(DxtFlags::Dxt1),
+                lz4: true,
+                decompressed_length: dxt_bytes.len(),
+                stored_length: compressed.len(),
+                condition_json: None,
+                bytes: Some(compressed),
+            }],
+        }],
+        animation: None,
+    };
+    entries.push(entry("materials/base.tex", serialized(&base_tex)));
+    entries.push(entry(
+        "materials/base.json",
+        json!({"passes":[{"textures":["base"]}]}).to_string().into_bytes(),
+    ));
+
+    let mut body = RgbaImage::new(640, 360);
+    for y in 80..280 {
+        for x in 200..440 {
+            body.put_pixel(x, y, Rgba([220, 40, 60, 255]));
+        }
+    }
+    let mut hair = RgbaImage::new(640, 360);
+    for y in 0..40 {
+        for x in 0..40 {
+            hair.put_pixel(x, y, Rgba([40, 200, 220, 128]));
+        }
+    }
+    for y in 120..180 {
+        for x in 260..380 {
+            hair.put_pixel(x, y, Rgba([40, 200, 220, 255]));
+        }
+    }
+    for (name, img) in [("body", &body), ("hair", &hair)] {
+        entries.push(entry(&format!("materials/{name}.tex"), tex(img)));
+        entries.push(entry(
+            &format!("materials/{name}.json"),
+            json!({"passes":[{"textures":[name]}]}).to_string().into_bytes(),
+        ));
+    }
+    let scene = json!({"general":{"orthogonalprojection":{"width":640,"height":360}},"objects":[
+        {"material":"base","origin":"320 180","size":"640 360"},
+        {"id":1,"origin":"320 180","scale":"1.05 1.05"},
+        {"parent":1,"material":"body","size":"640 360"},
+        {"parent":1,"material":"hair","size":"640 360"}
+    ]});
+    entries.push(entry("scene.json", scene.to_string().into_bytes()));
+    package(&dir.path().join("scene.pkg"), entries);
+
+    let items = scan(dir.path()).unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].name, "scene.png");
+    let (ext, bytes) = items[0].image().unwrap();
+    assert_eq!(ext, "png");
+    let merged = image::load_from_memory(&bytes).unwrap().into_rgba8();
+    assert_eq!(merged.dimensions(), (640, 360));
+    // Center is covered by hair ([40, 200, 220]), mid-body by body ([220, 40, 60]), corner by base.
+    assert_eq!(merged.get_pixel(320, 150).0, [40, 200, 220, 255]);
+    assert_eq!(merged.get_pixel(220, 100).0, [220, 40, 60, 255]);
+    assert_eq!(merged.get_pixel(639, 359).0, [0, 0, 255, 255]);
+    // Semi-transparent region near top-left edge blends hair over blue base without dark fringing.
+    let blended = merged.get_pixel(5, 5).0;
+    assert!(blended[1] > 90 && blended[2] > 200 && blended[3] == 255);
+}
+
+#[test]
+fn dxt_decode_region_matches_cropped_full_decode() {
+    let color = [0x00u8, 0xf8, 0xe0, 0x07, 0xe4, 0x1b, 0x4e, 0xb1];
+    let dxt1_block = color;
+    let dxt3_block = [
+        0x70, 0xff, 0x21, 0x43, 0x65, 0x87, 0x09, 0xab,
+        0x00, 0xf8, 0xe0, 0x07, 0xe4, 0x1b, 0x4e, 0xb1,
+    ];
+    let dxt5_block = [
+        80, 156, 0x88, 0xc6, 0xfa, 0x88, 0xc6, 0xfa,
+        0x00, 0xf8, 0xe0, 0x07, 0xe4, 0x1b, 0x4e, 0xb1,
+    ];
+    let zero_block = [0u8; 16];
+    let cases: &[(DxtFlags, &[u8])] = &[
+        (DxtFlags::Dxt1, &dxt1_block),
+        (DxtFlags::Dxt3, &dxt3_block),
+        (DxtFlags::Dxt5, &dxt5_block),
+    ];
+    for &(dxt_fmt, block) in cases {
+        let mut raw = Vec::new();
+        for i in 0..20usize {
+            if dxt_fmt != DxtFlags::Dxt1 && i % 3 == 0 {
+                raw.extend_from_slice(&zero_block);
+            } else {
+                raw.extend_from_slice(block);
+            }
+        }
+        let full = crate::dxt::decode(&raw, 20, 16, dxt_fmt).unwrap();
+        let region = crate::dxt::decode_region(&raw, 20, 16, 13, 11, dxt_fmt).unwrap();
+        for y in 0..11usize {
+            let full_row = &full[y * 20 * 4..y * 20 * 4 + 13 * 4];
+            let reg_row = &region[y * 13 * 4..(y + 1) * 13 * 4];
+            assert_eq!(reg_row, full_row);
+        }
+    }
 }

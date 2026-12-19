@@ -30,6 +30,24 @@ export function previewMime(bytes: Uint8Array): string | null {
 
 export async function videoThumbnail(source: Blob, signal: AbortSignal): Promise<Blob | null> {
   const url = URL.createObjectURL(source);
+  const canvas = document.createElement('canvas');
+  try {
+    if (!await drawVideoFrame(url, canvas, signal)) return null;
+    return await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+let frameQueue = Promise.resolve();
+
+export function drawVideoFrame(url: string, canvas: HTMLCanvasElement, signal: AbortSignal, maxEdge = 720) {
+  const frame = frameQueue.then(() => signal.aborted ? false : decodeFrame(url, canvas, signal, maxEdge));
+  frameQueue = frame.then(() => {}, () => {});
+  return frame;
+}
+
+async function decodeFrame(url: string, canvas: HTMLCanvasElement, signal: AbortSignal, maxEdge: number) {
   const video = document.createElement('video');
   video.preload = 'auto';
   video.muted = true;
@@ -48,18 +66,16 @@ export async function videoThumbnail(source: Blob, signal: AbortSignal): Promise
       signal.addEventListener('abort', fail, { once: true });
       video.src = url;
     });
-    if (!hasFrame || signal.aborted || !video.videoWidth || !video.videoHeight) return null;
-    const canvas = document.createElement('canvas');
-    const scale = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
+    if (!hasFrame || signal.aborted || !video.videoWidth || !video.videoHeight) return false;
+    const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
     canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
     canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
     const context = canvas.getContext('2d');
-    if (!context) return null;
+    if (!context) return false;
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    return await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+    return true;
   } finally {
     video.removeAttribute('src');
     video.load();
-    URL.revokeObjectURL(url);
   }
 }

@@ -19,6 +19,13 @@ pub(crate) enum TextureUsage {
 #[derive(Default)]
 pub(crate) struct SceneTextureUsage(HashMap<String, TextureUsage>, HashSet<String>);
 
+pub(crate) struct BackgroundLayer {
+    pub order: usize,
+    pub viewport: Option<(f64, f64)>,
+    pub center: (f64, f64),
+    pub size: (f64, f64),
+}
+
 impl SceneTextureUsage {
     pub(super) fn read<R: Read + Seek>(reader: &mut R, package: &Package) -> Self {
         if !package.entries.iter().any(|entry| {
@@ -78,17 +85,23 @@ impl SceneTextureUsage {
     pub(crate) fn backgrounds<R: Read + Seek>(
         reader: &mut R,
         package: &Package,
-    ) -> (Self, Option<String>) {
+    ) -> (Self, Option<String>, HashMap<String, BackgroundLayer>) {
+        let mut layers = HashMap::new();
         let mut docs = SceneDocuments::new(reader, package);
         let preview = docs
             .json("project.json", "")
             .and_then(|p| p["preview"].as_str().map(normalize_asset_path));
         let mut usage = Self::default();
         let Some(scene) = docs.json("scene.json", "") else {
-            return (usage, preview);
+            return (usage, preview, layers);
         };
         let canvas = &scene["general"]["orthogonalprojection"];
-        for layer in array(&scene["objects"]) {
+        let objects = array(&scene["objects"]);
+        let parents: HashMap<_, _> = objects
+            .iter()
+            .filter_map(|o| Some((o["id"].as_u64()?, o)))
+            .collect();
+        for (order, layer) in objects.iter().enumerate() {
             let name = layer["image"]
                 .as_str()
                 .or_else(|| layer["model"].as_str())
@@ -105,7 +118,11 @@ impl SceneTextureUsage {
                     usage.record_passes(&docs, &material, true);
                 }
             }
-            let excluded = !visible(layer)
+            // A selector can hide all but one of several complete wallpapers.
+            let selectable = layer["visible"]["user"]["condition"].is_string()
+                && layer["visible"]["user"]["name"].is_string();
+            let excluded = (!visible(layer) && !selectable)
+                || property(&layer["alpha"]).as_f64().is_some_and(|a| a <= 0.)
                 || !visible(&model)
                 || !layer["particle"].is_null()
                 || !layer["sound"].is_null()
@@ -144,6 +161,11 @@ impl SceneTextureUsage {
                         } else {
                             TextureUsage::Primary
                         };
+                        if role == TextureUsage::Primary && !sheet && visible(layer) {
+                            if let Some(layout) = background_layer(order, layer, &parents, canvas) {
+                                layers.insert(path.clone(), layout);
+                            }
+                        }
                         usage
                             .0
                             .entry(path)
@@ -159,7 +181,7 @@ impl SceneTextureUsage {
         for effect in array(&scene["effects"]) {
             usage.background_effect(&mut docs, effect);
         }
-        (usage, preview)
+        (usage, preview, layers)
     }
 
     fn background_effect<R: Read + Seek>(
@@ -374,6 +396,45 @@ fn pair(value: &Value) -> Option<(f64, f64)> {
         return Some((n, n));
     }
     Some((value[0].as_f64()?, value[1].as_f64()?))
+}
+
+// Scene coordinates are centered on each parent, with Y pointing up.
+fn background_layer<'a>(
+    order: usize,
+    mut layer: &'a Value,
+    parents: &HashMap<u64, &'a Value>,
+    canvas: &Value,
+) -> Option<BackgroundLayer> {
+    let mut size = pair(&layer["size"])?;
+    let mut center = (0., 0.);
+    for _ in 0..16 {
+        if !visible(layer) || property(&layer["alpha"]).as_f64().unwrap_or(1.) != 1. {
+            return None;
+        }
+        if !layer["angles"].is_null()
+            && !property(&layer["angles"])
+                .as_str()?
+                .split_whitespace()
+                .all(|v| v.parse::<f64>() == Ok(0.))
+        {
+            return None;
+        }
+        let scale = pair(&layer["scale"]).unwrap_or((1., 1.));
+        let origin = pair(&layer["origin"]).unwrap_or((0., 0.));
+        center = (origin.0 + center.0 * scale.0, origin.1 + center.1 * scale.1);
+        size = (size.0 * scale.0, size.1 * scale.1);
+        if layer["parent"].is_null() {
+            return (size.0 > 0. && size.1 > 0. && center.0.is_finite() && center.1.is_finite())
+                .then_some(BackgroundLayer {
+                    order,
+                    viewport: canvas["width"].as_f64().zip(canvas["height"].as_f64()),
+                    center,
+                    size,
+                });
+        }
+        layer = parents.get(&layer["parent"].as_u64()?)?;
+    }
+    None
 }
 
 fn covers(layer: &Value, model: &Value, canvas: &Value) -> bool {

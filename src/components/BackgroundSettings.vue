@@ -59,22 +59,79 @@
           <button id="select-bg-wallpaper" type="button"
             class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
             @click="openPicker()">{{ t('background.pick') }}</button>
-          <span v-if="appliedLocal?.wallpaperName" class="min-w-0 flex-1 break-all text-xs text-[var(--text-secondary)] leading-relaxed">
-            {{ t('background.source', { name: appliedLocal.wallpaperName }) }}
+          <span v-if="wallpaperSource" class="min-w-0 flex-1 break-all text-xs text-[var(--text-secondary)] leading-relaxed">
+            {{ t('background.source', { name: wallpaperSource }) }}
           </span>
         </div>
       </div>
 
       <Transition name="background-preview">
-        <div v-if="preview" id="bg-preview-container">
-          <label class="mb-2 block text-sm font-medium leading-5">{{ t('background.preview') }}</label>
-          <div class="relative aspect-video glass-effect rounded-md overflow-hidden">
-            <img v-if="preview.type === 'image'" id="bg-image-preview" :src="preview.url" alt="" class="w-full h-full object-cover">
-            <video v-else id="bg-video-preview" :src="preview.url" class="w-full h-full object-cover" muted loop autoplay playsinline />
+        <div v-if="activePreview" id="bg-preview-container">
+          <div class="mb-2 flex items-center justify-between gap-2 max-w-md">
+            <label class="text-sm font-medium leading-5">{{ t('background.preview') }}</label>
+            <span class="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+              <span class="rounded bg-[var(--bg-tertiary)] px-1.5 py-0.5">{{ previewBadge }}</span>
+              <span v-if="activePreview.pending" class="rounded bg-[var(--accent-wash)] px-1.5 py-0.5 text-[var(--accent-fg)]">
+                {{ t('background.preview_pending') }}
+              </span>
+            </span>
+          </div>
+          <div class="relative aspect-video max-w-md overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-tertiary)]"
+            @mouseenter="previewHover = true" @mouseleave="previewHover = false">
+            <template v-if="activePreview.type === 'image'">
+              <img v-if="previewImageState !== 'failed'" id="bg-image-preview" :key="activePreview.url" :src="activePreview.url" alt=""
+                class="h-full w-full object-cover transition-opacity duration-200"
+                :class="previewImageState === 'ready' ? 'opacity-100' : 'opacity-0'"
+                @load="previewImageState = 'ready'" @error="previewImageState = 'failed'">
+              <span v-if="previewImageState === 'loading'" class="bg-preview-shimmer pointer-events-none absolute inset-0" aria-hidden="true" />
+              <span v-else-if="previewImageState === 'failed'"
+                class="absolute inset-0 grid place-items-center px-3 text-center text-xs text-[var(--text-secondary)]">
+                {{ t('resources.unavailable') }}
+              </span>
+            </template>
+            <template v-else-if="activePreview.type === 'video'">
+              <VideoPoster id="bg-video-preview" :src="activePreview.url" class="h-full w-full" />
+              <video v-if="previewHover" :src="activePreview.url"
+                class="absolute inset-0 h-full w-full object-cover" muted loop autoplay playsinline />
+            </template>
+            <template v-else>
+              <img v-if="activePreview.url && previewImageState !== 'failed'" id="bg-image-preview" :key="activePreview.url" :src="activePreview.url" alt=""
+                class="h-full w-full object-cover transition-opacity duration-200"
+                :class="previewImageState === 'ready' ? 'opacity-100' : 'opacity-0'"
+                @load="previewImageState = 'ready'" @error="previewImageState = 'failed'">
+              <span v-if="scenePreviewLoading || (activePreview.url && previewImageState === 'loading')"
+                class="bg-preview-shimmer pointer-events-none absolute inset-0" aria-hidden="true" />
+              <span v-else-if="!activePreview.url || previewImageState === 'failed'"
+                class="absolute inset-0 flex items-center justify-center bg-[var(--accent-wash)] text-[var(--accent-color)]" aria-hidden="true">
+                <svg width="36" height="36" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                  <rect x="2" y="4" width="20" height="16" rx="3" />
+                  <path d="m10 9 5 3-5 3z" />
+                </svg>
+              </span>
+            </template>
+            <div v-if="activePreview.label"
+              class="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-3 pb-2 pt-6">
+              <p class="truncate text-xs font-medium text-white drop-shadow-sm">{{ activePreview.label }}</p>
+            </div>
           </div>
         </div>
       </Transition>
 
+      <div v-if="current?.type === 'scene'" class="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span id="scene-fps-label" class="text-sm font-medium leading-5">{{ t('background.scene_fps') }}</span>
+          <div class="glass-effect grid grid-cols-2 gap-1 rounded-lg p-1" role="group" aria-labelledby="scene-fps-label">
+            <button v-for="n in ([30, 60] as const)" :key="n" type="button" class="theme-btn rounded-md px-3"
+              :aria-pressed="fps === n" @click="fps = n; saveScene()">{{ n }} FPS</button>
+          </div>
+        </div>
+        <div v-if="mediaState === 'inactive'" role="alert"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-tertiary)]/50 px-3 py-2 text-xs">
+          <span class="text-[var(--danger-text)]">{{ t('background.scene_failed') }}</span>
+          <button type="button" class="glass-effect rounded-md text-[var(--accent-fg)]"
+            @click="openPackage(current.url, wallpaperSource ?? restored?.name ?? '')">{{ t('background.pick_fallback') }}</button>
+        </div>
+      </div>
       <div>
         <label for="bg-opacity" class="mb-2 block text-sm font-medium leading-5">{{ t('background.opacity') }}</label>
         <input id="bg-opacity" v-model.number="opacity" type="range" min="0" max="1" step="0.01" class="w-full" :disabled="!hydrated" @input="persistPreference({ opacity })">
@@ -85,7 +142,9 @@
   <Teleport to="body">
     <div v-if="enabled && current" id="custom-background" aria-hidden="true"
       class="fixed inset-0 -z-10 pointer-events-none overflow-hidden" :style="{ opacity: mediaState === 'visible' ? opacity : 0 }">
-      <img v-if="current.type === 'image'" :key="current.url" :src="current.url" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
+      <SceneBackgroundCanvas v-if="current.type === 'scene'" :key="JSON.stringify([current.url, sceneVersion])" :path="current.url"
+        :version="sceneVersion" :fps="fps" :paused="opacity === 0" @ready="mediaState = 'visible'" @error="sceneError" />
+      <img v-else-if="current.type === 'image'" :key="current.url" :src="current.url" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
       <video v-else :key="current.url" ref="backgroundVideo" :src="current.url" @loadeddata="mediaState = 'visible'" @error="mediaState = 'inactive'"
         class="w-full h-full object-cover" muted loop autoplay playsinline />
     </div>
@@ -93,9 +152,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { WallpaperState } from '../lib/window-backdrop';
-import { openPicker } from '../lib/wallpaper-background';
+import VideoPoster from './VideoPoster.vue';
+import SceneBackgroundCanvas from './SceneBackgroundCanvas.vue';
+import { openPicker, openPackage } from '../lib/wallpaper-background';
+import { loadExtractPreview } from '../lib/extract-preview';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import { keepBackgroundVideoPlaying } from '../lib/background-playback';
@@ -104,7 +166,7 @@ import { notify } from '../lib/notifications';
 import { backgroundImported, initializeSettings, parseBackgroundUrl, saveBackgroundPreference, saveSetting, settings, settingsRecovered } from '../lib/settings';
 import type { BackgroundSettings, MediaType } from '../lib/settings';
 
-interface Media { url: string; type: MediaType }
+interface Media { url: string; type: MediaType | 'scene' }
 interface LocalMedia extends Media {
   name: string;
   size: number | null;
@@ -124,6 +186,18 @@ function mimeFor(name: string) {
   const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();
   return extension && Object.hasOwn(mimeTypes, extension) ? mimeTypes[extension] : undefined;
 }
+const fps = ref<30 | 60>(30);
+const sceneVersion = ref<string>();
+function saveScene() {
+  if (!unresolvedLocal || unresolvedLocal.type !== 'scene') return;
+  unresolvedLocal = { ...unresolvedLocal, sceneFps: fps.value };
+  void persist();
+}
+function sceneError(error: unknown) {
+  console.warn('Scene playback failed', error);
+  mediaState.value = 'inactive';
+  void notify(t(/changed|os error [23]\b/.test(String(error)) ? 'background.file_missing' : 'background.scene_failed'));
+}
 const enabled = ref(false);
 const hydrated = ref(false);
 const opacity = ref(0.3);
@@ -132,7 +206,7 @@ const current = shallowRef<Media>();
 const emit = defineEmits<{ state: [value: WallpaperState] }>();
 const mediaState = ref<WallpaperState>('loading');
 const resolving = ref(false);
-watch([enabled, () => current.value?.url], () => { mediaState.value = 'loading'; });
+watch([enabled, () => current.value?.url, sceneVersion], () => { mediaState.value = 'loading'; });
 watch((): WallpaperState => {
   if (!hydrated.value) return 'loading';
   if (!enabled.value || opacity.value === 0) return 'inactive';
@@ -141,15 +215,71 @@ watch((): WallpaperState => {
 }, state => emit('state', state));
 
 const preview = shallowRef<Media>();
+const previewHover = ref(false);
+const previewImageState = ref<'loading' | 'ready' | 'failed'>('loading');
+const scenePreviewUrl = ref<string>();
+const scenePreviewLoading = ref(false);
 const pending = shallowRef<LocalMedia>();
 const appliedLocal = shallowRef<LocalMedia>();
-const restored = shallowRef<{ name: string; key?: TranslationKey }>();
+const restored = shallowRef<{ name: string; key?: TranslationKey; wallpaperName?: string }>();
 const applying = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const backgroundVideo = ref<HTMLVideoElement>();
 let selectionVersion = 0;
 let previewTimer: number | undefined;
 let unresolvedLocal: BackgroundSettings | undefined;
+
+const wallpaperSource = computed(() => appliedLocal.value?.wallpaperName ?? restored.value?.wallpaperName ?? null);
+const activePreview = computed(() => {
+  if (preview.value) {
+    return {
+      type: preview.value.type,
+      url: preview.value.url,
+      pending: true,
+      label: pending.value?.name ?? urlInput.value.trim()
+    };
+  }
+  if (!current.value) return undefined;
+  return {
+    type: current.value.type,
+    url: current.value.type === 'scene' ? scenePreviewUrl.value ?? '' : current.value.url,
+    pending: false,
+    label: wallpaperSource.value ?? appliedLocal.value?.name ?? restored.value?.name ?? current.value.url
+  };
+});
+const previewBadge = computed(() => {
+  const item = activePreview.value;
+  if (!item) return '';
+  if (item.type === 'scene') return `${t('background.scene')} · ${fps.value} FPS`;
+  if (item.type === 'video') return t('background.video');
+  return /\.gif(?:$|\?)/i.test(item.label || item.url) ? t('background.gif') : t('background.image');
+});
+
+watch(() => activePreview.value ? `${activePreview.value.type}\0${activePreview.value.url}` : '', () => {
+  previewImageState.value = 'loading';
+  previewHover.value = false;
+});
+watch([() => current.value?.type, () => current.value?.url, sceneVersion], ([type, url], _, onCleanup) => {
+  scenePreviewUrl.value = undefined;
+  scenePreviewLoading.value = false;
+  if (type !== 'scene' || !url || !isDesktop()) return;
+  const controller = new AbortController();
+  let objectUrl: string | undefined;
+  scenePreviewLoading.value = true;
+  void loadExtractPreview(url, controller.signal).then(blob => {
+    if (controller.signal.aborted) return;
+    if (blob) {
+      objectUrl = URL.createObjectURL(blob);
+      scenePreviewUrl.value = objectUrl;
+    }
+  }).finally(() => {
+    if (!controller.signal.aborted) scenePreviewLoading.value = false;
+  });
+  onCleanup(() => {
+    controller.abort();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  });
+});
 
 function buildState(): BackgroundSettings {
   const local = appliedLocal.value;
@@ -189,6 +319,7 @@ function changeMedia(media?: Media, local?: LocalMedia) {
     URL.revokeObjectURL(appliedLocal.value.url);
   }
   resolving.value = false;
+  sceneVersion.value = undefined;
   current.value = media;
   appliedLocal.value = local;
   unresolvedLocal = undefined;
@@ -270,6 +401,7 @@ async function chooseLocalFile() {
   try {
     const file = await call('select_background_file');
     if (!file || request !== selectionVersion) return;
+    if (/\.m?pkg$/i.test(file.fileName)) return openPackage(file.filePath, file.fileName);
     const mimeType = mimeFor(file.fileName);
     if (!mimeType) return notify(t('background.invalid_file_type'));
     discardSelection();
@@ -354,6 +486,13 @@ async function hydrateBackground(imported = false) {
   if (!saved.isLocalFile) return;
   if (!saved.fileName) return;
   const { fileName: name, fileSize: size, fileType, type } = saved;
+  if (type === 'scene' && saved.filePath) {
+    sceneVersion.value = saved.sceneVersion;
+    fps.value = saved.sceneFps ?? 30;
+    restored.value = { name, wallpaperName: saved.wallpaperName ?? undefined };
+    current.value = { url: saved.filePath, type };
+    return;
+  }
   resolving.value = true;
   const path = isDesktop() && type && saved.filePath ? await call('resolve_background_file', {
     filePath: saved.filePath, fileName: name, fileSize: size ?? null

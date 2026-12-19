@@ -74,6 +74,18 @@ test('wallpaper picker routes zero, one and multiple assets and ignores stale re
   assert.match(bg.problem.value, /64 MiB/);
   assert.equal(settings.settings['custom-background'].wallpaperName, 'Sunset');
   assert.deepEqual(chosen, [1, 0]);
+  const source = {fileName:'scene.pkg',filePath:'D:/demo/scene.pkg',fileSize:42};
+  response = [{kind:'scene',source,thumbnail:[],version:'v2'}];
+  await bg.openPackage(source.filePath,source.fileName);
+  const scene = settings.settings['custom-background'];
+  assert.equal(scene.type,'scene');
+  assert.ok(!('sceneMode' in scene));
+  assert.equal(scene.sceneFps,30);
+  assert.equal(scene.sceneVersion,'v2');
+  assert.deepEqual(chosen,[1,0]);
+  assert.equal(await legacy({...scene,sceneMode:'full',sceneFps:60}),true);
+  assert.ok(!('sceneMode' in settings.settings['custom-background']));
+  assert.equal(settings.settings['custom-background'].sceneFps,60);
 });
 
 test('large thumbnail URLs are revoked on replacement and picker unmount', async t => {
@@ -84,9 +96,10 @@ test('large thumbnail URLs are revoked on replacement and picker unmount', async
   const scope = effectScope();
   const previews = scope.run(() => bg.useCandidatePreviews());
   const thumbnail = Array(256 * 1024).fill(123);
-  bg.candidates.value = [{ thumbnail }];
+  bg.candidates.value = [{ name: 'scene.png', thumbnail }, { kind: 'scene', thumbnail: [] }];
   await nextTick();
   const first = previews.value[0];
+  assert.equal(previews.value[1], first);
   const blob = await (await fetch(first)).blob();
   assert.equal(blob.size, thumbnail.length);
   assert.equal(blob.type, 'image/jpeg');
@@ -95,6 +108,10 @@ test('large thumbnail URLs are revoked on replacement and picker unmount', async
   const second = previews.value[0];
   await assert.rejects(fetch(first));
   assert.deepEqual([...new Uint8Array(await (await fetch(second)).arrayBuffer())], [1, 2, 3]);
+  // Without scene.png, a scene candidate falls back to the first available image thumbnail.
+  bg.candidates.value = [{ name: 'bg.png', thumbnail: [4, 5, 6] }, { kind: 'scene', thumbnail: [] }];
+  await nextTick();
+  assert.equal(previews.value[1], previews.value[0]);
   scope.stop();
-  await assert.rejects(fetch(second));
+  await assert.rejects(fetch(previews.value[0]));
 });

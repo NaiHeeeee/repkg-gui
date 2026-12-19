@@ -1,6 +1,6 @@
 <template>
   <button ref="card" type="button" class="wallpaper-card cursor-pointer text-left" :aria-label="wallpaper.name"
-    @click="select" @contextmenu.prevent="openMenu" @mouseenter="setHover(true)" @mouseleave="setHover(false)"
+    @click="select" @contextmenu.prevent="openMenu" @mouseenter="hovering = true" @mouseleave="hovering = false"
     @keydown.shift.f10.prevent="openMenu">
     <div class="aspect-square bg-[var(--bg-tertiary)] rounded-lg overflow-hidden relative">
       <div v-if="failed" class="w-full h-full flex items-center justify-center bg-[var(--bg-secondary)] text-[var(--text-secondary)]">
@@ -8,8 +8,11 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
         </svg>
       </div>
-      <video v-else-if="preview?.video" ref="video" :src="preview.url"
-        class="w-full h-full object-cover" preload="metadata" muted loop playsinline @error="failed = true" />
+      <template v-else-if="preview?.video">
+        <VideoPoster :src="preview.url" :max-edge="384" class="w-full h-full" />
+        <video v-if="hovering" :src="preview.url" class="absolute inset-0 w-full h-full object-cover"
+          muted loop autoplay playsinline />
+      </template>
       <img v-else-if="preview" :src="preview.url" alt="" class="w-full h-full object-cover"
         draggable="false" @error="failed = true">
       <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-secondary)]">
@@ -27,6 +30,7 @@ import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { loadWallpaperPreview } from '../lib/workshop';
 import type { Wallpaper } from '../lib/workshop';
 import type { CardSelection } from '../lib/details';
+import VideoPoster from './VideoPoster.vue';
 import SpinnerIcon from './SpinnerIcon.vue';
 
 const { wallpaper } = defineProps<{ wallpaper: Wallpaper }>();
@@ -35,11 +39,10 @@ const emit = defineEmits<{
   menu: [selection: CardSelection, event: MouseEvent | KeyboardEvent];
 }>();
 const card = ref<HTMLButtonElement>();
-const video = ref<HTMLVideoElement>();
+const hovering = ref(false);
 const visible = ref(false);
 const preview = shallowRef<Awaited<ReturnType<typeof loadWallpaperPreview>>>();
 const failed = ref(false);
-let hovering = false;
 let observer: IntersectionObserver | undefined;
 
 function select() {
@@ -49,16 +52,6 @@ function select() {
 function openMenu(event: MouseEvent | KeyboardEvent) {
   if (card.value) emit('menu', { wallpaper, anchor: card.value }, event);
 }
-
-function setHover(value: boolean) {
-  hovering = value;
-  if (value && video.value) void video.value.play().catch(() => undefined);
-  else video.value?.pause();
-}
-
-watch(video, element => {
-  if (element && hovering) setHover(true);
-});
 
 watch(() => visible.value ? wallpaper : undefined, async (item, _, onCleanup) => {
   preview.value = undefined;

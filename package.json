@@ -18,6 +18,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2",
     "@vitejs/plugin-vue": "^6.0.11",
+    "diff": "9.0.0",
     "tailwindcss": "^4.3.5",
     "typescript": "~5.9.3",
     "vite": "^7.3.8",
@@ -25,6 +26,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.8.0",
-    "vue": "^3.5.46"
+    "vue": "^3.5.46",
+    "webwallgl": "3.3.0"
   }
 }

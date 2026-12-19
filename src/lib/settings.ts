@@ -36,7 +36,9 @@ export interface BackgroundSettings {
   wallpaperName?: string | null;
   enabled: boolean;
   url: string | null;
-  type: MediaType | null;
+  type: MediaType | 'scene' | null;
+  sceneFps?: 30 | 60;
+  sceneVersion?: string;
   opacity: number;
   isLocalFile: boolean;
   fileName: string | null;
@@ -156,7 +158,11 @@ function readBackground(value: unknown): BackgroundSettings | null {
     opacity: typeof data.opacity === 'number' && Number.isFinite(data.opacity)
       ? Math.min(1, Math.max(0, data.opacity)) : 0.3,
     url,
-    type: (local || url) && (data.type === 'image' || data.type === 'video') ? data.type : null,
+    ...(local && data.type === 'scene' ? {
+      sceneFps: data.sceneFps === 60 ? 60 as const : 30 as const,
+      sceneVersion: typeof data.sceneVersion === 'string' ? data.sceneVersion : undefined
+    } : {}),
+    type: local && data.type === 'scene' ? 'scene' : (local || url) && (data.type === 'image' || data.type === 'video') ? data.type : null,
     isLocalFile: local,
     ...(local && typeof data.wallpaperName === 'string' ? { wallpaperName: data.wallpaperName } : {}),
     fileName: local && typeof data.fileName === 'string' ? data.fileName : null,
@@ -610,7 +616,8 @@ function isValidBackground(value: unknown) {
   if ('enabled' in data && typeof data.enabled !== 'boolean') return false;
   if ('opacity' in data && (typeof data.opacity !== 'number' || !Number.isFinite(data.opacity))) return false;
   if ('isLocalFile' in data && typeof data.isLocalFile !== 'boolean') return false;
-  if ('type' in data && data.type !== null && data.type !== 'image' && data.type !== 'video') return false;
+  if ('type' in data && data.type !== null && data.type !== 'image' && data.type !== 'video' && data.type !== 'scene') return false;
+  if (data.type === 'scene' && (data.isLocalFile !== true || typeof data.filePath !== 'string' || !/\.m?pkg$/i.test(data.filePath))) return false;
   if ('url' in data && data.url !== null && !parseBackgroundUrl(data.url)) return false;
   for (const field of ['fileName', 'fileType', 'filePath', 'wallpaperName'] as const) {
     if (field in data && data[field] !== null && typeof data[field] !== 'string') return false;

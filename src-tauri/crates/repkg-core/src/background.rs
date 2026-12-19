@@ -2,17 +2,137 @@ mod images;
 mod video;
 
 use crate::binary::{invalid, read_bytes, SectionReader};
-use crate::info::scene_preview::{normalize_asset_path, SceneTextureUsage, TextureUsage};
-use crate::tex_reader::{background_header, read_conversion_tex};
+use crate::info::scene_preview::{
+    normalize_asset_path, BackgroundLayer, SceneTextureUsage, TextureUsage,
+};
+use crate::tex_reader::{read_conversion_tex, read_tex_headers};
 use crate::tex_types::*;
+use image::RgbaImage;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, Cursor, Read, Seek};
+use std::io::{self, BufReader, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 pub use images::LIMIT;
+
+const MAX_SCAN_WORKERS: usize = 6;
+
+const HASH_K0: u64 = 0x9E37_79B1_85EB_CA87;
+const HASH_K1: u64 = 0xC2B2_AE3D_27D4_EB4F;
+const HASH_K2: u64 = 0x1656_67B1_9E37_79F9;
+const HASH_K3: u64 = 0x85EB_CA77_C2B2_AE63;
+
+/// Fast chunk-size-independent 128-bit content hash used purely for deduplicating
+/// identical background candidates within a single scan.
+struct ContentHash {
+    lanes: [u64; 4],
+    total: u64,
+    tail: [u8; 32],
+    tail_len: usize,
+}
+
+impl ContentHash {
+    fn new() -> Self {
+        Self {
+            lanes: [HASH_K0, HASH_K1, HASH_K2, HASH_K3],
+            total: 0,
+            tail: [0; 32],
+            tail_len: 0,
+        }
+    }
+
+    #[inline(always)]
+    fn mix_block(&mut self, block: &[u8]) {
+        let a = u64::from_le_bytes(block[0..8].try_into().unwrap());
+        let b = u64::from_le_bytes(block[8..16].try_into().unwrap());
+        let c = u64::from_le_bytes(block[16..24].try_into().unwrap());
+        let d = u64::from_le_bytes(block[24..32].try_into().unwrap());
+        self.lanes[0] = self.lanes[0]
+            .wrapping_add(a.wrapping_mul(HASH_K1))
+            .rotate_left(31)
+            .wrapping_mul(HASH_K0);
+        self.lanes[1] = self.lanes[1]
+            .wrapping_add(b.wrapping_mul(HASH_K2))
+            .rotate_left(31)
+            .wrapping_mul(HASH_K1);
+        self.lanes[2] = self.lanes[2]
+            .wrapping_add(c.wrapping_mul(HASH_K3))
+            .rotate_left(31)
+            .wrapping_mul(HASH_K2);
+        self.lanes[3] = self.lanes[3]
+            .wrapping_add(d.wrapping_mul(HASH_K0))
+            .rotate_left(31)
+            .wrapping_mul(HASH_K3);
+    }
+
+    fn update(&mut self, mut bytes: &[u8]) {
+        self.total = self.total.wrapping_add(bytes.len() as u64);
+        if self.tail_len > 0 {
+            let need = 32 - self.tail_len;
+            let take = need.min(bytes.len());
+            self.tail[self.tail_len..self.tail_len + take].copy_from_slice(&bytes[..take]);
+            self.tail_len += take;
+            bytes = &bytes[take..];
+            if self.tail_len == 32 {
+                let block = self.tail;
+                self.mix_block(&block);
+                self.tail_len = 0;
+            }
+        }
+        let mut chunks = bytes.chunks_exact(32);
+        for chunk in &mut chunks {
+            self.mix_block(chunk);
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            self.tail[..rem.len()].copy_from_slice(rem);
+            self.tail_len = rem.len();
+        }
+    }
+
+    fn update_reader(&mut self, reader: &mut dyn Read) -> io::Result<()> {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                return Ok(());
+            }
+            self.update(&buf[..n]);
+        }
+    }
+
+    fn finalize(mut self) -> [u64; 2] {
+        if self.tail_len > 0 {
+            self.tail[self.tail_len..].fill(0);
+            let block = self.tail;
+            self.mix_block(&block);
+        }
+        let av = |mut x: u64| {
+            x ^= x >> 33;
+            x = x.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+            x ^= x >> 33;
+            x = x.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+            x ^ (x >> 33)
+        };
+        let lo = av(self.lanes[0]
+            .rotate_left(1)
+            .wrapping_add(self.lanes[1].rotate_left(7))
+            .wrapping_add(self.lanes[2].rotate_left(12))
+            .wrapping_add(self.lanes[3].rotate_left(18))
+            ^ self.total);
+        let hi = av(self.lanes[0]
+            .wrapping_mul(HASH_K2)
+            ^ self.lanes[1].rotate_left(19).wrapping_mul(HASH_K3)
+            ^ self.lanes[2].rotate_left(37).wrapping_mul(HASH_K0)
+            ^ self.lanes[3].rotate_left(53).wrapping_mul(HASH_K1)
+            ^ self.total.rotate_left(29));
+        [lo, hi]
+    }
+}
 
 #[derive(Clone)]
 struct Source {
@@ -53,7 +173,9 @@ pub struct Candidate {
     #[serde(skip)]
     source: Source,
     #[serde(skip)]
-    digest: [u8; 32],
+    digest: [u64; 2],
+    #[serde(skip)]
+    composite: Option<RgbaImage>,
 }
 
 impl Candidate {
@@ -68,28 +190,40 @@ impl Candidate {
         if !self.video() {
             return Err(invalid("Expected video"));
         }
-        let mut file = self.source.open()?;
-        let mut input = SectionReader::new(&mut file, self.source.start, self.source.len)?;
-        if self.source.texture {
-            let mut tex = read_conversion_tex(&mut input)?;
-            let bytes = tex.images[0].mipmaps[0]
-                .bytes
-                .take()
-                .ok_or_else(|| invalid("Missing video"))?;
-            read(&mut Cursor::new(bytes))
-        } else {
-            read(&mut input)
-        }
+        let mut file = BufReader::new(self.source.open()?);
+        with_video_from_reader(&mut file, &self.source, read)
     }
 
     pub fn image(&self) -> io::Result<(String, Vec<u8>)> {
         if self.video() {
             return Err(invalid("Expected image"));
         }
+        if let Some(pixels) = &self.composite {
+            self.source.open()?;
+            return images::encode_static_ref(pixels, LIMIT);
+        }
         images::load(&self.source)?
             .filter(|p| p.valid())
             .ok_or_else(|| invalid("Wallpaper changed"))?
             .encode()
+    }
+}
+
+fn with_video_from_reader<R: Read + Seek, T>(
+    reader: &mut R,
+    source: &Source,
+    read: impl FnOnce(&mut dyn VideoReader) -> io::Result<T>,
+) -> io::Result<T> {
+    let mut input = SectionReader::new(reader, source.start, source.len)?;
+    if source.texture {
+        let mut tex = read_conversion_tex(&mut input)?;
+        let bytes = tex.images[0].mipmaps[0]
+            .bytes
+            .take()
+            .ok_or_else(|| invalid("Missing video"))?;
+        read(&mut Cursor::new(bytes))
+    } else {
+        read(&mut input)
     }
 }
 
@@ -100,21 +234,52 @@ fn large(w: u32, h: u32) -> bool {
     w.max(h) >= 640 && w.min(h) >= 360
 }
 
-fn inspect(mut source: Source, name: String, rank: u8) -> io::Result<Option<Candidate>> {
-    let mut extension = name
+struct WorkItem<'a> {
+    name: String,
+    source: Source,
+    rank: u8,
+    sheet: bool,
+    layer: Option<&'a BackgroundLayer>,
+    from_pkg: bool,
+}
+
+enum Inspected {
+    None,
+    Candidate {
+        item: Box<Candidate>,
+        base_pic: Option<Box<images::Picture>>,
+    },
+    Cutout(images::Cutout),
+}
+
+fn inspect_work(
+    work: &WorkItem<'_>,
+    pkg_base: &Source,
+    pkg_reader: &mut Option<BufReader<File>>,
+) -> io::Result<Inspected> {
+    let mut external_reader;
+    let reader: &mut BufReader<File> = if work.from_pkg {
+        if pkg_reader.is_none() {
+            *pkg_reader = Some(BufReader::new(pkg_base.open()?));
+        }
+        pkg_reader.as_mut().unwrap()
+    } else {
+        external_reader = BufReader::new(work.source.open()?);
+        &mut external_reader
+    };
+    let mut source = work.source.clone();
+    let mut extension = work
+        .name
         .rsplit('.')
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
     let mut dimensions = None;
     let mut size = source.len;
+    let mut parsed_tex = None;
     if source.texture {
-        let mut file = source.open()?;
-        let (tex, start) = background_header(&mut SectionReader::new(
-            &mut file,
-            source.start,
-            source.len,
-        )?)?;
+        let mut section = SectionReader::new(&mut *reader, source.start, source.len)?;
+        let (tex, offsets) = read_tex_headers(&mut section)?;
         if tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
             || tex.image_format == FreeImageFormat::Mp4
         {
@@ -126,30 +291,33 @@ fn inspect(mut source: Source, name: String, rank: u8) -> io::Result<Option<Cand
                     return Err(invalid("LZ4 video exceeds 64 MiB"));
                 }
                 if tex.images.len() != 1 {
-                    return Ok(None);
+                    return Ok(Inspected::None);
                 }
                 size = mip.decompressed_length as u64;
             } else {
                 source.texture = false;
-                source.start += start;
+                source.start += offsets[0][0];
                 source.len = mip.stored_length as u64;
                 size = source.len;
             }
+        } else {
+            parsed_tex = Some((tex, offsets));
         }
     }
     let mut item = Candidate {
-        name,
+        name: work.name.clone(),
         width: 0,
         height: 0,
         size,
         extension,
         thumbnail: Vec::new(),
         source,
-        rank,
-        digest: [0; 32],
+        rank: work.rank,
+        digest: [0; 2],
+        composite: None,
     };
     if matches!(item.extension.as_str(), "mp4" | "mov" | "avi" | "webm") {
-        let (dims, digest) = item.with_video(|mut input| {
+        let (dims, digest) = with_video_from_reader(reader, &item.source, |mut input| {
             if dimensions.is_some() {
                 let mut header = [0u8; 12];
                 input.read_exact(&mut header)?;
@@ -160,34 +328,48 @@ fn inspect(mut source: Source, name: String, rank: u8) -> io::Result<Option<Cand
             }
             let dims = video::dimensions(&mut input, &item.extension).or(dimensions);
             input.rewind()?;
-            let mut hash = Sha256::new();
-            io::copy(&mut input, &mut hash)?;
-            Ok((dims, hash.finalize().into()))
+            let mut hash = ContentHash::new();
+            hash.update_reader(&mut input)?;
+            Ok((dims, hash.finalize()))
         })?;
         let Some((w, h)) = dims.filter(|&(w, h)| large(w, h)) else {
-            return Ok(None);
+            return Ok(Inspected::None);
         };
         item.width = w;
         item.height = h;
         item.digest = digest;
-    } else {
-        let Some(pic) = images::load(&item.source)?.filter(|p| p.valid()) else {
-            return Ok(None);
-        };
-        (item.width, item.height) = pic.rgba.dimensions();
-        item.thumbnail = pic.thumbnail()?;
-        item.extension = pic.ext;
-        let mut hash = Sha256::new();
-        hash.update(item.width.to_le_bytes());
-        hash.update(item.height.to_le_bytes());
-        if let Some(digest) = pic.animation_digest {
-            hash.update(digest);
-        } else {
-            hash.update(pic.rgba.as_raw());
-        }
-        item.digest = hash.finalize().into();
+        return Ok(Inspected::Candidate {
+            item: Box::new(item),
+            base_pic: None,
+        });
     }
-    Ok(Some(item))
+    let Some(pic) = images::load_from_reader(reader, &item.source, parsed_tex)? else {
+        return Ok(Inspected::None);
+    };
+    match pic.classify(work.layer.is_some()) {
+        images::Classification::Reject => Ok(Inspected::None),
+        images::Classification::Cutout(cutout) => Ok(Inspected::Cutout(cutout)),
+        images::Classification::Valid => {
+            (item.width, item.height) = pic.rgba.dimensions();
+            item.thumbnail = pic.thumbnail()?;
+            item.extension = pic.ext.clone();
+            let mut hash = ContentHash::new();
+            hash.update(&item.width.to_le_bytes());
+            hash.update(&item.height.to_le_bytes());
+            if let Some(digest) = pic.animation_digest {
+                hash.update(&digest[0].to_le_bytes());
+                hash.update(&digest[1].to_le_bytes());
+            } else {
+                hash.update(pic.rgba.as_raw());
+            }
+            item.digest = hash.finalize();
+            let base_pic = (work.layer.is_some() && pic.ext != "gif").then(|| Box::new(pic));
+            Ok(Inspected::Candidate {
+                item: Box::new(item),
+                base_pic,
+            })
+        }
+    }
 }
 
 pub fn scan(folder: &Path) -> io::Result<Vec<Candidate>> {
@@ -195,8 +377,19 @@ pub fn scan(folder: &Path) -> io::Result<Vec<Candidate>> {
 }
 
 pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Candidate>> {
-    let folder = folder.canonicalize()?;
-    let path = folder.join("scene.pkg");
+    scan_package(&folder.join("scene.pkg"), true, active)
+}
+
+pub fn scan_package(
+    path: &Path,
+    external: bool,
+    active: impl Fn() -> bool,
+) -> io::Result<Vec<Candidate>> {
+    let path = path.canonicalize()?;
+    let folder = path
+        .parent()
+        .ok_or_else(|| invalid("Missing folder"))?
+        .to_owned();
     let modified = fs::symlink_metadata(&path)?.modified()?;
     let base = Source {
         path,
@@ -205,12 +398,13 @@ pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Ca
         texture: false,
         modified,
     };
-    let mut file = std::io::BufReader::new(base.open()?);
-    let package = crate::package::read_package(&mut file, false)?;
-    let (usage, preview) = SceneTextureUsage::backgrounds(&mut file, &package);
+    let mut file = BufReader::new(base.open()?);
+    let mut package = crate::package::read_package(&mut file, false)?;
+    let (usage, preview, layers) = SceneTextureUsage::backgrounds(&mut file, &package);
     let project = folder.join("project.json");
-    let local = fs::symlink_metadata(&project)
-        .ok()
+    let local = external
+        .then(|| fs::symlink_metadata(&project))
+        .and_then(Result::ok)
         .filter(|m| m.is_file() && m.len() <= 4 * 1024 * 1024)
         .and_then(|_| fs::read(project).ok())
         .and_then(|data| {
@@ -220,10 +414,16 @@ pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Ca
             .ok()
         })
         .and_then(|json| json["preview"].as_str().map(normalize_asset_path));
-    let mut result = Vec::new();
+    if layers.len() >= 3 {
+        package.entries.sort_by_cached_key(|e| {
+            layers
+                .get(&normalize_asset_path(&e.path))
+                .map_or(usize::MAX, |l| l.order)
+        });
+    }
     let mut paths = HashSet::new();
-    let mut limit_error = None;
-    let mut add = |name: String, source: Source, external: bool| {
+    let mut work_items = Vec::new();
+    let mut enqueue = |name: String, source: Source, external: bool| {
         let key = normalize_asset_path(&name);
         let Some((stem, ext)) = key.rsplit('/').next().and_then(|n| n.rsplit_once('.')) else {
             return;
@@ -242,6 +442,9 @@ pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Ca
             || stem.split('.').next() == Some("preview")
             || stem.starts_with("lut")
             || stem.starts_with("ui_")
+            || stem
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .any(|s| s == "logo")
             || crate::info::is_auxiliary_texture(&key, label)
             || ["alpha", "noise", "icon", "overlay", "flow_map", "lightmap"]
                 .iter()
@@ -264,19 +467,23 @@ pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Ca
             None if external => 1,
             None => 2,
         };
-        match inspect(source, name, rank) {
-            Ok(Some(item)) if !sheet || item.extension == "gif" => result.push(item),
-            Err(e) if e.to_string().contains("budget") || e.to_string().contains("64 MiB") => {
-                limit_error = Some(e)
-            }
-            _ => {}
-        }
+        let layer = layers
+            .get(&key)
+            .filter(|_| !external && !sheet && layers.len() >= 3);
+        work_items.push(WorkItem {
+            name,
+            source,
+            rank,
+            sheet,
+            layer,
+            from_pkg: !external,
+        });
     };
     for entry in package.entries {
         if !active() {
             return Err(invalid("Selection expired"));
         }
-        add(
+        enqueue(
             entry.path,
             Source {
                 start: package.data_start + u64::from(entry.offset),
@@ -287,7 +494,7 @@ pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Ca
             false,
         );
     }
-    for entry in fs::read_dir(&folder)?.flatten() {
+    for entry in fs::read_dir(&folder)?.flatten().take(if external { usize::MAX } else { 0 }) {
         if !active() {
             return Err(invalid("Selection expired"));
         }
@@ -297,7 +504,7 @@ pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Ca
         if !meta.is_file() {
             continue;
         }
-        add(
+        enqueue(
             entry.file_name().to_string_lossy().into_owned(),
             Source {
                 path: entry.path(),
@@ -309,6 +516,114 @@ pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Ca
             true,
         );
     }
+
+    let mut result = Vec::new();
+    let mut canvas: Option<images::Canvas> = None;
+    let mut limit_error = None;
+    let mut reduce = |work: &WorkItem<'_>, outcome: io::Result<Inspected>| match outcome {
+        Ok(Inspected::Candidate { item, base_pic }) => {
+            let item = *item;
+            let source = item.source.clone();
+            if !work.sheet || item.extension == "gif" {
+                result.push(item);
+            }
+            if let (Some(layout), Some(pic)) = (work.layer, base_pic) {
+                canvas = Some(images::Canvas::new(layout, *pic, source));
+            }
+        }
+        Ok(Inspected::Cutout(cutout)) => {
+            if let (Some(layout), Some(base_canvas)) = (work.layer, canvas.as_mut()) {
+                base_canvas.overlay(layout, &cutout);
+            }
+        }
+        Ok(Inspected::None) => {}
+        Err(e) if e.to_string().contains("budget") || e.to_string().contains("64 MiB") => {
+            limit_error = Some(e);
+        }
+        Err(_) => {}
+    };
+
+    if work_items.len() <= 1 {
+        let mut pkg_reader = Some(file);
+        for work in &work_items {
+            if !active() {
+                return Err(invalid("Selection expired"));
+            }
+            let outcome = inspect_work(work, &base, &mut pkg_reader);
+            reduce(work, outcome);
+        }
+    } else {
+        drop(file);
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(MAX_SCAN_WORKERS)
+            .min(work_items.len());
+        let next_job = AtomicUsize::new(0);
+        let cancelled = AtomicBool::new(false);
+        let expired = std::thread::scope(|scope| {
+            let (tx, rx) = mpsc::channel();
+            for _ in 0..workers {
+                let tx = tx.clone();
+                let work_ref = &work_items;
+                let base_ref = &base;
+                let next_ref = &next_job;
+                let cancel_ref = &cancelled;
+                scope.spawn(move || {
+                    let mut pkg_reader = None;
+                    loop {
+                        if cancel_ref.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                        if idx >= work_ref.len() {
+                            break;
+                        }
+                        let outcome = inspect_work(&work_ref[idx], base_ref, &mut pkg_reader);
+                        if tx.send((idx, outcome)).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            let mut ready: Vec<Option<io::Result<Inspected>>> =
+                (0..work_items.len()).map(|_| None).collect();
+            let mut next_reduce = 0;
+            let mut remaining = work_items.len();
+            while remaining > 0 {
+                if !active() {
+                    cancelled.store(true, Ordering::Relaxed);
+                    return true;
+                }
+                match rx.recv_timeout(Duration::from_millis(25)) {
+                    Ok((idx, outcome)) => {
+                        ready[idx] = Some(outcome);
+                        remaining -= 1;
+                        while next_reduce < work_items.len() {
+                            let Some(done) = ready[next_reduce].take() else {
+                                break;
+                            };
+                            reduce(&work_items[next_reduce], done);
+                            next_reduce += 1;
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            false
+        });
+        if expired {
+            return Err(invalid("Selection expired"));
+        }
+    }
+
+    if !active() {
+        return Err(invalid("Selection expired"));
+    }
+    if let Some(item) = canvas.and_then(|c| c.finish().ok().flatten()) {
+        result.insert(0, item);
+    }
     if result.is_empty() {
         if let Some(error) = limit_error {
             return Err(error);
@@ -316,6 +631,7 @@ pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Ca
     }
     result.sort_by_key(|item| {
         (
+            item.composite.is_none(),
             item.rank,
             std::cmp::Reverse(u64::from(item.width) * u64::from(item.height)),
         )
@@ -323,4 +639,20 @@ pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Ca
     let mut seen = HashSet::new();
     result.retain(|item| seen.insert(item.digest));
     Ok(result)
+}
+
+#[cfg(test)]
+#[test]
+fn content_hash_is_independent_of_chunk_boundaries() {
+    let data: Vec<u8> = (0..1000).map(|i| (i * 37 % 251) as u8).collect();
+    let mut whole = ContentHash::new();
+    whole.update(&data);
+    let expected = whole.finalize();
+    for size in [1, 7, 13, 31, 32, 33, 64, 100] {
+        let mut chunked = ContentHash::new();
+        for piece in data.chunks(size) {
+            chunked.update(piece);
+        }
+        assert_eq!(chunked.finalize(), expected);
+    }
 }

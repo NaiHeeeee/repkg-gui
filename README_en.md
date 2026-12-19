@@ -36,7 +36,7 @@
 - **Built-in pure-Rust engine, zero external tools**: Statically links `repkg-core` for `.pkg` / `.mpkg` unpacking, LZ4 decompression, and `.tex` conversion to PNG, GIF, or MP4—no external `RePKG.exe` or extra runtime required.
 - **Live progress and safe cancellation**. Windows shows a floating progress card and taskbar progress, and rolls back staged output on cancellation. One foreground service handles imports from all Android entry points. Extraction and import both offer a cancellable floating progress pill and **native Live Updates on Android 16** while the app is open or in the background.
 - **Built for real wallpaper libraries**: Multi-library Steam Workshop auto-scan, cross-folder SHA-256 deduplication, extracted-status badges with one-tap folder jump, and one-click desktop import into the Wallpaper Engine editor.
-- **Crafted UI & verified delivery**: Warm Paper light / Warm Charcoal dark themes with custom image or video frosted-glass backgrounds on desktop; Liquid Glass navigation, Material 3 HCT colors, eight curated presets, and **AMOLED pure-black dark mode** on Android; plus **SHA-256 verified** in-app updates on both platforms.
+- **Crafted UI & verified delivery**: Warm Paper light / Warm Charcoal dark themes with custom image, video, `.tex`, and dynamic scene backgrounds (with layered frosted glass and fullscreen wallpaper mode) on desktop; Liquid Glass navigation, Material 3 HCT colors, eight curated presets, and **AMOLED pure-black dark mode** on Android; plus **SHA-256 verified** in-app updates on both platforms.
 
 ## Quick start
 
@@ -69,7 +69,7 @@
 | **Browse & filter** | Search by title / ID, content-rating filter, sort by name / date, pagination, one-click ID copy | 1:1 cover grid, extracted badges & folder jump, search by title / tags / filename, sort by date / name / size, cross-folder SHA-256 deduplication, direct `.tex` scanning with resolution and format details (excludes `.tex` files in the extraction output folder) |
 | **Extraction** | Live thumbnails for `.pkg` / `.mpkg` / `.tex` in the manual queue (still and animated images, plus video first frames), floating and taskbar progress, cancellation with rollback, auto-open output folder | Manual queue thumbnails, background extraction with cancellation, MediaScanner refresh, ZIP sharing |
 | **Exclusive workflows** | One-click import to Wallpaper Engine editor, context menu | External share Intent support, Predictive Back gesture transitions, interruptible spring animations throughout the app (including overlapping wallpaper detail transitions), managed storage stats and safe migration |
-| **Appearance & themes** | Warm Paper light / Warm Charcoal dark, custom image or video background, opacity & frosted glass | Dedicated Appearance settings, Material 3 HCT, wallpaper-based dynamic color (Material You), eight curated presets, inline 2D saturation / brightness picker with live preview and HEX entry, **AMOLED pure-black dark mode** |
+| **Appearance & themes** | Warm Paper light / Warm Charcoal dark, custom image, video, TEX, and PKG / MPKG dynamic scene backgrounds, opacity & frosted glass | Dedicated Appearance settings, Material 3 HCT, wallpaper-based dynamic color (Material You), eight curated presets, inline 2D saturation / brightness picker with live preview and HEX entry, **AMOLED pure-black dark mode** |
 | **Distribution & updates** | Standalone installer (`.exe`) and portable ZIP (`.zip`), verified in-app updater | Signed APK (`API 31+` / `arm64-v8a`), verified in-app updater |
 
 ### Shared extraction & localization options
@@ -77,6 +77,13 @@
 - **Four-mode file filtering**: Switch between **All**, **Media only**, **Include only**, and **Exclude**; custom extension rules match `.tex` entries against their final converted output format.
 - **Texture & project controls**: Independently toggle **Skip TEX conversion**, **Keep original `.tex` files**, **Generate `.tex-json` metadata**, and **Copy project files** (`project.json` and preview image).
 - **Output layout & languages**: Organize per wallpaper (optionally named after the wallpaper title), flatten subfolders, or overwrite existing files; both platforms support Light / Dark / System themes and 4 UI languages (English, 简体中文, 繁體中文, 日本語).
+
+### Windows dynamic scene backgrounds
+
+On Windows, you can pick local `.pkg` / `.mpkg` files or library wallpapers as dynamic scene backgrounds and preview both pending and active backgrounds in Settings (including hover video playback and scene cover previews):
+
+- **Pure subject mode & performance**: Text overlays, clocks, author prompts, cursor effects, and audio visualizers are pruned automatically, with SceneScript and audio disabled. Choose a **30 or 60 FPS** cap; the built-in [WebWallGL](https://github.com/oneincase/webwallgl) renderer caps effect FBOs to the viewport's pixel density and streams embedded MP4 video textures on demand.
+- **Source retention & static fallback**: Dynamic scenes read assets directly from the original `.pkg` / `.mpkg`, so keep the source file on disk. If a scene relies on scripts or renders unexpectedly, switch to its layered static composite (`scene.png`) or another asset in the candidate picker.
 
 ## Updates & security
 
@@ -92,7 +99,7 @@
   <img src="./assets/readme/architecture-light.svg" width="100%" alt="RePKG-GUI architecture diagram: .pkg, .mpkg, .tex, and json inputs decoded by the shared pure-Rust repkg-core engine for both Windows (Tauri + Vue 3 with live progress and editor import) and Android (Jetpack Compose + JNI with Live Updates, Root read, and ZIP share)">
 </picture>
 
-Both Windows and Android link the exact same pure-Rust engine (`repkg-core`) directly—as a workspace crate on desktop and via JNI on Android—handling `.pkg` / `.mpkg` unpacking, LZ4 decompression, and DXT1 / DXT1a / DXT3 / DXT5 / ETC2 / RGB888 texture conversion to PNG, GIF, or MP4 with identical output and zero external runtime dependencies. Thumbnail previews use a zero-copy `SectionReader` to load the needed mipmap and support WebP decoding. Cover selection reads primary material slots from `scene.json` and TEX headers to rank main artwork ahead of auxiliary textures such as depth maps and masks.
+Both Windows and Android link the exact same pure-Rust engine (`repkg-core`) directly—as a workspace crate on desktop and via JNI on Android—handling `.pkg` / `.mpkg` unpacking, LZ4 decompression, and DXT1 / DXT1a / DXT3 / DXT5 / ETC2 / RGB888 texture conversion to PNG, GIF, or MP4 with identical output and zero external runtime dependencies. Thumbnail previews use a zero-copy `SectionReader` to load the needed mipmap and support WebP decoding. Cover selection reads primary material slots from `scene.json` and TEX headers to rank main artwork ahead of auxiliary textures such as depth maps and masks; on desktop, `repkg-core` also handles scene purification, layered static compositing, and streamed video texture serving for the built-in [WebWallGL](https://github.com/oneincase/webwallgl) renderer.
 
 ## Settings & data
 
@@ -158,8 +165,9 @@ Released under the [MIT license](./LICENSE).
 | Project | Role | License |
 | --- | --- | --- |
 | [notscuffed/repkg](https://github.com/notscuffed/repkg) | Upstream source reference for the built-in pure-Rust `repkg-core` engine | MIT |
+| [oneincase/webwallgl](https://github.com/oneincase/webwallgl) | WebGL2 dynamic scene wallpaper renderer on Windows | MIT |
 | [Tauri](https://tauri.app/) | Windows desktop application and standalone installer framework | MIT / Apache-2.0 |
 | [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) | Android Liquid Glass components and interaction physics | Apache-2.0 |
 | [topjohnwu/libsu](https://github.com/topjohnwu/libsu) | Isolated Root service access on Android | Apache-2.0 |
 
-Full third-party notices: [Core engine notices](./src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt) · [Android notices](./android/THIRD_PARTY_NOTICES.md).
+Full third-party notices: [Core engine notices](./src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt) · [WebWallGL license](./src/public/WebWallGL-LICENSE.txt) · [Android notices](./android/THIRD_PARTY_NOTICES.md).

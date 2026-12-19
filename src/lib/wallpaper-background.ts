@@ -8,7 +8,7 @@ import type { Wallpaper } from './workshop';
 
 export const pickerOpen = ref(false);
 export const fromSettings = ref(false);
-export const wallpaper = shallowRef<Wallpaper>();
+export const wallpaper = shallowRef<Pick<Wallpaper, 'name' | 'previewKey' | 'path'>>();
 export const candidates = shallowRef<BackgroundCandidate[]>([]);
 export const busy = ref(false);
 export const saving = ref(false);
@@ -23,11 +23,18 @@ export function useCandidatePreviews() {
   watch(candidates, (items, _, onCleanup) => {
     const blobs: string[] = [];
     previews.value = items.map((item, index) => {
+      if (item.kind === 'scene') return '';
       if (!item.thumbnail.length) return convertFileSrc('background-' + token.value + '-' + index, 'workshop-preview');
       const url = URL.createObjectURL(new Blob([new Uint8Array(item.thumbnail)], { type: 'image/jpeg' }));
       blobs.push(url);
       return url;
     });
+    const composite = items.findIndex(item => item.name === 'scene.png' && item.thumbnail.length);
+    const fallback = composite >= 0 ? composite : items.findIndex(item => item.thumbnail.length);
+    if (fallback >= 0) {
+      const scene = items.findIndex(item => item.kind === 'scene');
+      if (scene >= 0) previews.value[scene] = previews.value[fallback];
+    }
     onCleanup(() => blobs.forEach(url => URL.revokeObjectURL(url)));
   }, { immediate: true });
   return previews;
@@ -70,7 +77,14 @@ function failed(error: unknown) {
   problem.value = t(/budget|64 MiB/.test(String(error)) ? 'background.too_large' : 'background.failed');
 }
 
-export async function inspect(item: Wallpaper) {
+export function openPackage(path: string, name: string) {
+  if (saving.value) return;
+  fromSettings.value = false;
+  pickerOpen.value = true;
+  return inspect({ path, name });
+}
+
+export async function inspect(item: Pick<Wallpaper, 'name' | 'previewKey' | 'path'>) {
   if (saving.value) return;
   back();
   const request = version;
@@ -78,11 +92,13 @@ export async function inspect(item: Wallpaper) {
   busy.value = true;
   token.value = crypto.randomUUID();
   try {
-    const items = await call('inspect_background', { key: item.previewKey, token: token.value });
+    const items = await call('inspect_background', { key: item.previewKey, path: item.previewKey ? undefined : item.path, token: token.value });
     if (version !== request) return;
     if (!items.length) problem.value = t('background.no_assets');
-    else if (items.length === 1) await applyCandidate(0);
-    else candidates.value = items;
+    else {
+      candidates.value = items;
+      if (items.length === 1) await applyCandidate(0);
+    }
   } catch (error) {
     if (version === request) failed(error);
   } finally {
@@ -99,10 +115,18 @@ export async function applyCandidate(index: number) {
   try {
     await initializeSettings();
     if (request !== version) return;
-    const file = await call('cache_wallpaper_background', { key: item.previewKey, token: token.value, index });
+    const choice = candidates.value[index];
+    const file = choice?.source ?? await call('cache_wallpaper_background', { key: item.previewKey ?? '', token: token.value, index });
     if (request !== version) return;
     saving.value = true;
-    const state = wallpaperState(file, item.name, settings['custom-background']);
+    const previous = settings['custom-background'];
+    const state = wallpaperState(file, item.name, previous);
+    if (choice?.kind === 'scene') {
+      state.type = 'scene';
+      state.fileType = 'application/x-repkg-scene';
+      state.sceneVersion = choice.version;
+      state.sceneFps = previous?.sceneFps ?? 30;
+    }
     const saved = saveSetting('custom-background', state);
     backgroundImported.value++;
     if (!await saved) {

@@ -2074,3 +2074,170 @@ fn oversized_scene_metadata_preserves_name_based_preview_ranking() {
 }
 
 mod wallpaper_background;
+
+#[test]
+fn webwallgl_hides_text_and_cursor_without_losing_main_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scene.mpkg");
+    package(&path, vec![
+        PackageEntry::new("scene.json".into(), serde_json::json!({"objects":[
+            {"name":"Clock"},
+            {"particle":"particles/presets/trail_1.json","visible":{"user":"shu","value":true}},
+            {"image":"models/m.json"},
+            {"text":{"user":"title","value":"Hello"}},
+            {"name":"提示框2"},
+            {"name":"伊蕾娜 果园春色 有水印横屏"},
+            {"name":"cherry blossoms on cursor"},
+            {"particle":"particles/鼠标绿叶光标.json"},
+            {"particle":"particles/presets/snowperspective.json"}
+        ]}).to_string().into_bytes()),
+        PackageEntry::new("materials/m.tex".into(), vec![1, 2, 3]),
+    ]);
+    let archive = crate::scene::SceneArchive::open(&path, None).unwrap();
+    let bytes = archive.read("scene.json").unwrap().unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    for index in [0, 1, 3, 4, 6, 7] {
+        assert_eq!(doc["objects"][index]["visible"], false);
+    }
+    assert!(doc["objects"][5].get("visible").is_none());
+    assert!(doc["objects"][8].get("visible").is_none());
+    assert!(doc["objects"][2].get("visible").is_none());
+    assert_eq!(archive.read("Materials/M.TEX").unwrap().unwrap(), [1, 2, 3]);
+    assert!(archive.read("../other.json").unwrap().is_none());
+}
+
+#[test]
+fn scene_video_stream_is_limited_to_uncompressed_mp4_mip() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    let bytes = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00";
+    let movie = video_bytes_to_tex(bytes.to_vec(), Some(640), Some(360)).unwrap();
+    let mut invalid = serialized(&movie);
+    let signature = invalid.windows(4).position(|s| s == b"ftyp").unwrap();
+    invalid[signature] = 0;
+    package(&path, vec![
+        PackageEntry::new("scene.json".into(), br#"{"objects":[]}"#.to_vec()),
+        PackageEntry::new("movie.tex".into(), serialized(&movie)),
+        PackageEntry::new("bad.tex".into(), invalid),
+    ]);
+    let scene = crate::scene::SceneArchive::open(&path, None).unwrap();
+    assert!(scene.texture("../movie.tex", true).is_none());
+    assert!(scene.texture("bad.tex", true).is_none());
+    let Some(crate::scene::SceneTexture::Video {media, width, height}) = scene.texture("movie.tex", true) else {
+        panic!("missing stream");
+    };
+    // WebWallGL uses the top mip dimensions, which can include power-of-two padding.
+    let first = &movie.images[0].mipmaps[0];
+    assert_eq!((width, height), (first.width, first.height));
+    let mut data = Vec::new();
+    media.read_video(|reader| reader.read_to_end(&mut data)).unwrap().unwrap();
+    assert_eq!(data, bytes);
+    std::fs::write(path, b"changed").unwrap();
+    assert!(media.check().is_err());
+}
+
+#[test]
+fn scene_embedded_image_keeps_the_original_full_resolution_payload() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    let bytes = vec![39; 256 * 1024];
+    let mut image = texture(TexImageContainerVersion::V3, TexFormat::Rgba8888, &bytes);
+    image.image_format = FreeImageFormat::Png;
+    let format = MipmapFormat::from_tex(image.header.format, image.image_format);
+    image.images[0].mipmaps[0].format = format;
+    let mut lower = texture(TexImageContainerVersion::V3, TexFormat::Rgba8888, &[9; 32])
+        .images[0].mipmaps.remove(0);
+    lower.width = 2;
+    lower.height = 2;
+    lower.format = format;
+    image.images[0].mipmaps.push(lower);
+    package(&path, vec![
+        PackageEntry::new("scene.json".into(), br#"{"objects":[]}"#.to_vec()),
+        PackageEntry::new("image.tex".into(), serialized(&image)),
+    ]);
+    let scene = crate::scene::SceneArchive::open(&path, None).unwrap();
+    assert!(scene.texture("image.tex", true).is_none());
+    let Some(crate::scene::SceneTexture::Image(data)) = scene.texture("image.tex", false) else {
+        panic!("missing image");
+    };
+    image.images[0].mipmaps.truncate(1);
+    assert_eq!(data, serialized(&image));
+}
+
+#[test]
+fn scene_read_asset_handles_uppercase_tex_video_cache_and_invalidation() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("scene.pkg");
+    let mp4 = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00";
+    let movie = video_bytes_to_tex(mp4.to_vec(), Some(640), Some(360)).unwrap();
+    let raw_small = serialized(&texture(
+        TexImageContainerVersion::V1,
+        TexFormat::R8,
+        &[42; 16],
+    ));
+    let embedded_bytes = vec![51; 256 * 1024];
+    let mut embedded = texture(
+        TexImageContainerVersion::V3,
+        TexFormat::Rgba8888,
+        &embedded_bytes,
+    );
+    embedded.image_format = FreeImageFormat::Png;
+    let format = MipmapFormat::from_tex(embedded.header.format, embedded.image_format);
+    embedded.images[0].mipmaps[0].format = format;
+    let mut lower = texture(TexImageContainerVersion::V3, TexFormat::Rgba8888, &[9; 32])
+        .images[0]
+        .mipmaps
+        .remove(0);
+    lower.width = 2;
+    lower.height = 2;
+    lower.format = format;
+    embedded.images[0].mipmaps.push(lower);
+
+    package(
+        &path,
+        vec![
+            PackageEntry::new("scene.json".into(), br#"{"objects":[]}"#.to_vec()),
+            PackageEntry::new("materials/movie.tex".into(), serialized(&movie)),
+            PackageEntry::new("materials/image.tex".into(), serialized(&embedded)),
+            PackageEntry::new("materials/small.tex".into(), raw_small.clone()),
+        ],
+    );
+    let scene = crate::scene::SceneArchive::open(&path, None).unwrap();
+    let first = &movie.images[0].mipmaps[0];
+    match scene.read_asset("Materials/MOVIE.TEX").unwrap().unwrap() {
+        crate::scene::SceneAsset::Video { width, height } => {
+            assert_eq!((width, height), (first.width, first.height));
+        }
+        _ => panic!("expected video asset"),
+    }
+    // Cached video read still returns full MP4 payload.
+    for _ in 0..2 {
+        let mut streamed = Vec::new();
+        let len = scene
+            .read_video_asset("Materials/MOVIE.TEX", |reader, len| {
+                reader.read_to_end(&mut streamed).unwrap();
+                len
+            })
+            .unwrap();
+        assert_eq!(len, mp4.len() as u64);
+        assert_eq!(streamed, mp4);
+    }
+    // Embedded multi-mip PNG trims lower mips even for uppercase .TEX requests.
+    match scene.read_asset("Materials/IMAGE.TEX").unwrap().unwrap() {
+        crate::scene::SceneAsset::Bytes(data) => {
+            embedded.images[0].mipmaps.truncate(1);
+            assert_eq!(data, serialized(&embedded));
+        }
+        _ => panic!("expected embedded image bytes"),
+    }
+    // Non-embedded/small .tex falls back to raw bytes in a single open.
+    match scene.read_asset("Materials/SMALL.TEX").unwrap().unwrap() {
+        crate::scene::SceneAsset::Bytes(data) => assert_eq!(data, raw_small),
+        _ => panic!("expected raw bytes"),
+    }
+    assert!(scene.read_video_asset("Materials/SMALL.TEX", |_, _| ()).is_none());
+    // Tampering with the package invalidates cached video metadata immediately.
+    std::fs::write(&path, b"changed").unwrap();
+    assert!(scene.read_asset("Materials/MOVIE.TEX").is_err());
+    assert!(scene.read_video_asset("Materials/MOVIE.TEX", |_, _| ()).is_none());
+}

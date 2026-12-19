@@ -425,11 +425,11 @@ fn crop_raw_pixels(
 ) -> Vec<u8> {
     let stride = source_width as usize * channels;
     let row_bytes = target_width as usize * channels;
-    pixels
-        .chunks_exact(stride)
-        .take(target_height as usize)
-        .flat_map(|row| row[..row_bytes].iter().copied())
-        .collect()
+    let mut out = Vec::with_capacity(row_bytes * target_height as usize);
+    for row in pixels.chunks_exact(stride).take(target_height as usize) {
+        out.extend_from_slice(&row[..row_bytes]);
+    }
+    out
 }
 
 fn encode_png(tex: &Tex, mipmap: &TexMipmap) -> io::Result<Vec<u8>> {

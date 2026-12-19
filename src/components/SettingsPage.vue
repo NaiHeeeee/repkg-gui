@@ -244,6 +244,23 @@
                           <pre class="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap p-3 rounded-md border border-[var(--border-subtle)] text-xs font-mono leading-relaxed">{{ repkgNotices }}</pre>
                       </details>
                   </div>
+                  <div class="px-4 py-3.5 settings-glass rounded-lg">
+                      <div class="flex items-center justify-between">
+                          <span class="text-sm font-medium leading-5">WebWallGL</span>
+                          <a href="https://github.com/oneincase/webwallgl" target="_blank" rel="noopener noreferrer"
+                              class="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-fg)] hover:underline flex items-center gap-1">
+                              <img src="../assets/github.svg" alt="GitHub" class="w-4 h-4" v-show="!dark">
+                              <img src="../assets/github-white.svg" alt="GitHub" class="w-4 h-4" v-show="dark">
+                              oneincase/webwallgl
+                          </a>
+                      </div>
+                      <hr class="border-[var(--border-color)] my-3">
+                      <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('about.webwallgl_desc') }}</p>
+                      <details class="mt-2 text-xs text-[var(--text-secondary)]" @toggle="loadWebWallGLLicense">
+                          <summary class="cursor-pointer hover:text-[var(--accent-fg)]">{{ t('about.repkg_license') }}</summary>
+                          <pre class="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap p-3 rounded-md border border-[var(--border-subtle)] text-xs font-mono leading-relaxed">{{ webwallglLicense || t('resources.loading') }}</pre>
+                      </details>
+                  </div>
               </div>
           </div>
           </div>
@@ -281,6 +298,19 @@ const languageOpen = ref(false);
 const legacyFile = ref<HTMLInputElement>();
 const resetDialog = ref<HTMLDialogElement>();
 const resetting = ref(false);
+const webwallglLicense = ref('');
+
+function loadWebWallGLLicense(event: Event) {
+  if (webwallglLicense.value || !(event.target as HTMLDetailsElement).open) return;
+  void fetch('./WebWallGL-LICENSE.txt')
+    .then(res => res.ok ? res.text() : '')
+    .then(text => {
+      webwallglLicense.value = text || 'MIT License — Copyright (c) 2026 oneincase';
+    })
+    .catch(() => {
+      webwallglLicense.value = 'MIT License — Copyright (c) 2026 oneincase';
+    });
+}
 
 function showResetDialog() {
   const dialog = resetDialog.value;

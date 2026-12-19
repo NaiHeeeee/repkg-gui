@@ -20,6 +20,9 @@ interface ProjectInfo {
 }
 
 export interface BackgroundCandidate {
+  kind?: 'scene' | 'image' | 'video';
+  source?: BackgroundFile;
+  version?: string;
   name: string;
   extension: string;
   width: number;
@@ -123,6 +126,8 @@ interface CommandResults {
   retry_extract_recovery: ExtractionRecovery;
   find_wallpaper_engine_steamapps: string | null;
   import_to_wallpaper_editor: string;
+  open_dynamic_scene: Record<string, unknown> | null;
+  close_dynamic_scene: void;
   inspect_background: BackgroundCandidate[];
   cache_wallpaper_background: BackgroundFile;
   select_background_file: BackgroundFile | null;

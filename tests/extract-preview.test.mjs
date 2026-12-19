@@ -90,3 +90,36 @@ test('video texture draws a bounded first frame and releases the original video 
     else globalThis.document = originalDocument;
   }
 });
+
+test('static video posters release the decoder on cancellation and skip queued stale previews', async t => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  t.after(() => server.close());
+  const { drawVideoFrame } = await server.ssrLoadModule('/lib/extract-preview.ts');
+  const original = globalThis.document;
+  t.after(() => { if (original) globalThis.document = original; else delete globalThis.document; });
+  const requests = [];
+  let releases = 0;
+  globalThis.document = {
+    createElement: () => ({
+      videoWidth: 1920, videoHeight: 1080,
+      set src(url) {
+        requests.push(url);
+        if (url === 'visible') queueMicrotask(() => this.onloadeddata());
+      },
+      removeAttribute() {},
+      load() { releases++; }
+    })
+  };
+  const canvas = { getContext: () => ({ drawImage() {} }) };
+  const active = new AbortController(), stale = new AbortController();
+  const first = drawVideoFrame('removed', canvas, active.signal);
+  const second = drawVideoFrame('stale', canvas, stale.signal);
+  const third = drawVideoFrame('visible', canvas, new AbortController().signal, 384);
+  await Promise.resolve();
+  active.abort();
+  stale.abort();
+  assert.deepEqual(await Promise.all([first, second, third]), [false, false, true]);
+  assert.deepEqual(requests, ['removed', 'visible']);
+  assert.equal(releases, 2);
+  assert.deepEqual([canvas.width, canvas.height], [384, 216]);
+});

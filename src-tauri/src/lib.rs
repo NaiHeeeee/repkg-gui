@@ -24,6 +24,7 @@ mod wallpaper_editor;
 use wallpaper_editor::{find_wallpaper_engine_steamapps, import_to_wallpaper_editor};
 mod window_backdrop;
 mod wallpaper_background;
+mod scene_host;
 mod workshop_preview;
 use workshop_preview::{
     discover_workshop_paths, read_workshop_directories, resolve_workshop_preview, WorkshopLibrary,
@@ -519,15 +520,58 @@ const BACKGROUND_VIDEOS: [&str; 4] = ["mp4", "webm", "mov", "avi"];
 const BACKGROUND_IMAGE_LIMIT: u64 = repkg_core::background::LIMIT;
 
 #[tauri::command]
-async fn select_background_file(app: tauri::AppHandle) -> Result<Option<BackgroundFileInfo>, String> {
+async fn select_background_file(
+    app: tauri::AppHandle,
+) -> Result<Option<BackgroundFileInfo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let extensions: Vec<_> = BACKGROUND_IMAGES.into_iter().chain(BACKGROUND_VIDEOS).collect();
-        let Some(selected) = app.dialog().file().add_filter("Images and videos", &extensions)
-            .blocking_pick_file() else { return Ok(None) };
+        let extensions: Vec<_> = BACKGROUND_IMAGES
+            .into_iter()
+            .chain(BACKGROUND_VIDEOS)
+            .chain(["pkg", "mpkg", "tex"])
+            .collect();
+        let Some(selected) = app
+            .dialog()
+            .file()
+            .add_filter("Backgrounds", &extensions)
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
         let source = selected.into_path().map_err(|error| error.to_string())?;
+        let ext = source
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if matches!(ext.as_str(), "pkg" | "mpkg") {
+            let a =
+                repkg_core::scene::SceneArchive::open(&source, None).map_err(|e| e.to_string())?;
+            if !a.has_dynamic_features() {
+                return Err("Missing scene layers".into());
+            }
+            return Ok(Some(scene_host::info(&a.source)));
+        }
         let directory = background_dir()?;
         fs::create_dir_all(&directory).map_err(|error| format!("无法创建背景目录: {error}"))?;
-        cache_background_file(&source, &directory).map(Some)
+        if ext == "tex" {
+            let mut input =
+                std::io::BufReader::new(fs::File::open(&source).map_err(|e| e.to_string())?);
+            let (tex, _) =
+                repkg_core::tex_reader::read_preview_tex(&mut input, 8192, 256, 64 << 20)
+                    .map_err(|e| e.to_string())?;
+            let converted =
+                repkg_core::tex_converter::convert_tex(&tex).map_err(|e| e.to_string())?;
+            return cache_background_stream(
+                converted.bytes.as_ref(),
+                &directory,
+                &format!("background.{}", converted.extension),
+                converted.extension,
+            )
+            .map(Some)
+            .map_err(|e| e.to_string());
+        }
+        cache_background_file(&source, &directory)
+            .map(Some)
             .map_err(|error| format!("无法复制背景文件: {error}"))
     })
     .await
@@ -704,6 +748,7 @@ fn find_cached_background(
 pub fn run() {
     tauri::Builder::default()
         .manage(WorkshopLibrary::default())
+        .manage(scene_host::SceneHost::default())
         .manage(ActiveTasks::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -715,6 +760,11 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("workshop-preview", |context, request, responder| {
             let library = context.app_handle().state::<WorkshopLibrary>();
             if context.webview_label() == "main" {
+                if request.uri().path().starts_with("/scene-") {
+                    let host = context.app_handle().state::<scene_host::SceneHost>().inner().clone();
+                    tauri::async_runtime::spawn_blocking(move || responder.respond(scene_host::serve(&host, request)));
+                    return;
+                }
                 if request.uri().path().starts_with("/resource-") {
                     tauri::async_runtime::spawn_blocking(move || {
                         responder.respond(extract_preview::serve_media(request));
@@ -775,6 +825,8 @@ pub fn run() {
             import_to_wallpaper_editor,
             find_wallpaper_engine_steamapps,
             resolve_background_file,
+            scene_host::open_dynamic_scene,
+            scene_host::close_dynamic_scene,
             wallpaper_background::inspect_background,
             wallpaper_background::cache_wallpaper_background,
             select_background_file,
