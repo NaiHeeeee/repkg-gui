@@ -44,6 +44,8 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -141,6 +143,13 @@ fun SettingsScreen(
 
     var showLanguageSheet by rememberSaveable { mutableStateOf(false) }
     var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(updateState) {
+        if (availableUpdate == null && updateState !is UpdateChecker.CheckResult.Checking) {
+            showUpdateSheet = false
+        }
+    }
+    val canDownload = availableUpdate?.downloadUrl != null && availableUpdate.sha256 != null &&
+        updateState !is UpdateChecker.CheckResult.Checking && updateDownloadState is UpdateDownloadState.Idle
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     var showClearManagedDialog by rememberSaveable { mutableStateOf(false) }
     var editingPathTarget by rememberSaveable { mutableStateOf<PathEditTarget?>(null) }
@@ -537,7 +546,15 @@ fun SettingsScreen(
                                 icon = Icons.Rounded.SystemUpdate,
                                 title = stringResource(R.string.settings_check_update),
                                 subtitle = updateSubtitle,
-                                trailingText = availableUpdate?.let {
+                                trailingContent = if (canDownload) {
+                                    {
+                                        TextButton(onClick = {
+                                            showUpdateSheet = true
+                                            viewModel.startUpdateDownload()
+                                        }) { Text(stringResource(R.string.update_download)) }
+                                    }
+                                } else null,
+                                trailingText = if (canDownload) null else availableUpdate?.let {
                                     when (val current = updateDownloadState) {
                                         is UpdateDownloadState.Ready, is UpdateDownloadState.PermissionRequired ->
                                             stringResource(R.string.update_install_short)
@@ -550,11 +567,8 @@ fun SettingsScreen(
                                     }
                                 },
                                 onClick = {
-                                    if (availableUpdate != null) {
-                                        showUpdateSheet = true
-                                    } else {
-                                        viewModel.checkForUpdates()
-                                    }
+                                    showUpdateSheet = true
+                                    if (availableUpdate == null) viewModel.checkForUpdates()
                                 }
                             )
                             SettingsGroupDivider()

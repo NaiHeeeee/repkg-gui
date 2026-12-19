@@ -1,4 +1,4 @@
-import { ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import { getVersion } from '@tauri-apps/api/app';
 import { listen } from '@tauri-apps/api/event';
 import { version as packageVersion } from '../../package.json';
@@ -83,6 +83,19 @@ export const updateState = flow.state;
 export const updateRelease = flow.release;
 export const runUpdateAction = flow.primaryAction;
 export const cancelUpdateDownload = flow.cancel;
+
+export const canDownloadInstaller = computed(() => {
+  const release = updateRelease.value;
+  return !checking.value && updateState.value.kind === 'available' &&
+    release?.distributionKind === 'installer' && release.inAppSupported &&
+    !!release.assetName && !!release.downloadUrl && !!release.sha256;
+});
+
+export function downloadInstaller() {
+  if (!canDownloadInstaller.value) return;
+  openUpdateDialog();
+  return flow.primaryAction();
+}
 
 export function openUpdateDialog() {
   if (updateRelease.value) updateDialogOpen.value = true;
@@ -484,7 +497,10 @@ export async function checkForUpdates(silent = false) {
       availableVersion.value = latest.version;
       releaseUrl.value = latest.releaseUrl;
       updateStatus.value = { key: 'about.update_available', params: { latest: latest.version } };
-      if (!silent) updateDismissed.value = false;
+      if (!silent) {
+        updateDismissed.value = false;
+        if (latest.distributionKind === 'installer') openUpdateDialog();
+      }
     } else {
       availableVersion.value = '';
       updateDialogOpen.value = false;

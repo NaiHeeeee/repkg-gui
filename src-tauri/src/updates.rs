@@ -605,10 +605,58 @@ async fn fetch_latest_release(current_version: &str) -> Result<Option<LatestRele
             return enrich_release(&client, &cached, current_version, &target, kind).await;
         }
         let head_tag = fetch_head_latest_tag(&client).await?;
+        if kind == DistributionKind::Installer {
+            if let Some(parsed) = parse_release_tag(&head_tag).filter(|tag| {
+                !tag.prerelease && tag.platform.as_deref().is_none_or(|p| p == "windows")
+                    && parse_semver(current_version).is_some_and(|(v, _)| tag.version > v)
+            }) {
+                let url = format!("{REPO_RELEASES_URL}/download/{head_tag}/SHA256SUMS.txt");
+                if let Ok(manifest) = protocol::fetch_checksum_manifest(&client, &url).await {
+                    if let Some(release) = installer_from_manifest(&parsed, &manifest, current_version, &target)? {
+                        return Ok(Some(release));
+                    }
+                }
+            }
+        }
         return evaluate_head_fallback_tag(&head_tag, current_version, &target);
     }
 
     Err(format!("GitHub Releases returned {}", status.as_u16()))
+}
+
+// A tag alone cannot establish that a unified release includes the Windows installer.
+fn installer_from_manifest(
+    tag: &ParsedReleaseTag,
+    manifest: &str,
+    current_version: &str,
+    target: &UpdateTarget,
+) -> Result<Option<LatestReleaseInfo>, String> {
+    let version = tag.version.display();
+    let name = format!("repkg-gui_{}_x64-installer.exe", version.trim_start_matches('v'));
+    let Some(hash) = protocol::manifest_sha256(manifest, &name) else {
+        return Ok(None);
+    };
+    let url = format!("{REPO_RELEASES_URL}/download/{}/{name}", tag.raw_tag);
+    if !protocol::is_release_asset_url(&url, &tag.raw_tag, &name) {
+        return Ok(None);
+    }
+    let release = GithubRelease {
+        tag_name: tag.raw_tag.clone(),
+        draft: false,
+        prerelease: tag.prerelease,
+        assets: vec![GithubAsset {
+            name,
+            browser_download_url: Some(url),
+            digest: Some(format!("sha256:{hash}")),
+            size: None,
+        }],
+        body: None,
+    };
+    let mut result = select_latest_release(&[release], current_version, target, DistributionKind::Installer)?;
+    if let Some(info) = &mut result {
+        info.in_app_supported = info.download_url.is_some() && info.sha256.is_some();
+    }
+    Ok(result)
 }
 
 async fn enrich_release(
@@ -670,6 +718,26 @@ mod tests {
             platform: platform.to_owned(),
             arches: arches.iter().map(|a| (*a).to_owned()).collect(),
         }
+    }
+
+    #[test]
+    fn rate_limited_installer_requires_matching_manifest_and_target() {
+        let hash = "ab".repeat(32);
+        let manifest = format!("{hash}  repkg-gui_1.5.0_x64-installer.exe");
+        let resolve = |tag: &str, arch: &str, text: &str| {
+            installer_from_manifest(&parse_release_tag(tag).unwrap(), text, "1.4.1",
+                &target("windows", &[arch])).unwrap()
+        };
+        for tag in ["v1.5.0", "windows-v1.5.0"] {
+            let info = resolve(tag, "x64", &manifest).unwrap();
+            assert!(info.in_app_supported);
+            assert_eq!(info.sha256.as_deref(), Some(hash.as_str()));
+            assert_eq!(info.distribution_kind, DistributionKind::Installer);
+        }
+        assert!(resolve("v1.5.0", "arm64", &manifest).is_none());
+        assert!(resolve("android-v1.5.0", "x64", &manifest).is_none());
+        assert!(resolve("v1.5.1", "x64", &manifest).is_none());
+        assert!(resolve("v1.5.0", "x64", &manifest.replace("-installer.exe", ".zip")).is_none());
     }
 
     #[test]

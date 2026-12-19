@@ -53,9 +53,13 @@
             class="pointer-events-auto settings-glass rounded-xl shadow-lg px-4 py-2.5 flex items-center gap-3 text-sm">
             <span class="w-2 h-2 rounded-full bg-[var(--accent-color)] shrink-0" aria-hidden="true"></span>
             <span>{{ t('about.update_available', { latest: availableVersion }) }}</span>
+            <button v-if="canDownloadInstaller" type="button" class="btn-blue rounded-md px-3 whitespace-nowrap"
+                @click="downloadInstaller">{{ t('update.download') }}</button>
             <button type="button" @click="openUpdateDialog"
                 class="font-medium text-[var(--accent-fg)] hover:underline whitespace-nowrap"
-                >{{ t('update.details') }}</button>
+                ><template v-if="updateState.kind === 'downloading'">{{ updateState.stage === 'verifying' ? t('update.verifying') :
+                    updateState.percent == null ? t('update.progress') : Math.floor(updateState.percent) + '%' }}</template>
+                <template v-else>{{ t(updateState.kind === 'ready' ? 'update.verified' : 'update.details') }}</template></button>
             <button type="button" @click="dismissUpdate" :aria-label="t('window.close')" :title="t('window.close')"
                 class="w-6 h-6 -mr-1 flex items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] transition-colors">×</button>
         </aside>
@@ -111,7 +115,7 @@ import { drawerOpen } from './lib/details';
 import { closeUnsavedPrompt, initializeSettings, legacyMigrationPrompt, settings } from './lib/settings';
 import { notification } from './lib/notifications';
 import { importConflict, restoreExtractPaths } from './lib/extraction';
-import { availableVersion, checkForUpdates, dismissUpdate, openUpdateDialog, updateDismissed } from './lib/updates';
+import { availableVersion, canDownloadInstaller, downloadInstaller, checkForUpdates, updateState, dismissUpdate, openUpdateDialog, updateDismissed } from './lib/updates';
 import { loadWallpapers } from './lib/workshop';
 import TitleBar from './components/TitleBar.vue';
 import ManualExtract from './components/ManualExtract.vue';

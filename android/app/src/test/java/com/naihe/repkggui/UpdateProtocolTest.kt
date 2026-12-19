@@ -32,6 +32,24 @@ class UpdateProtocolTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
+    fun rateLimitedApkRequiresMatchingManifestAndTarget() {
+        val hash = "ab".repeat(32)
+        val name = "repkg-gui_1.5.0_android-arm64-v8a.apk"
+        fun resolve(tag: String, arch: String = "arm64-v8a") = UpdateChecker.apkFromManifest(
+            requireNotNull(UpdateChecker.parseReleaseTag(tag)), "$hash  $name", "1.4.1",
+            UpdateChecker.UpdateTarget("android", listOf(arch))
+        )
+        for (tag in listOf("v1.5.0", "android-v1.5.0")) {
+            val result = requireNotNull(resolve(tag))
+            assertEquals(hash, result.sha256)
+            assertEquals("${UpdateChecker.RELEASES_URL}/download/$tag/$name", result.downloadUrl)
+        }
+        assertNull(resolve("v1.5.1"))
+        assertNull(resolve("windows-v1.5.0"))
+        assertNull(resolve("v1.5.0", "x86_64"))
+    }
+
+    @Test
     fun packageCopyRejectsOversizedChunkBeforeWritingAndRejectsShortBody() {
         val bytes = ByteArray(65_537) { 42 }
         val output = ByteArrayOutputStream()

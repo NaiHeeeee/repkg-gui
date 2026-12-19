@@ -309,15 +309,28 @@ test('desktop rechecks missing checksums and excludes concurrent checks, downloa
     await updates.runUpdateAction();
     assert.equal(updates.updateState.value.kind, 'available');
     assert.equal(downloads, 0);
-    finishCheck(portableRelease);
+    const installer = {
+      ...portableRelease, distributionKind: 'installer', assetName: 'repkg-gui_1.3.0_x64-installer.exe',
+      downloadUrl: 'https://github.com/NaiHeeeee/repkg-gui/releases/download/windows-v1.3.0/repkg-gui_1.3.0_x64-installer.exe',
+    };
+    assert.equal(updates.canDownloadInstaller.value, false);
+    finishCheck(installer);
     await checking;
 
-    const downloading = updates.runUpdateAction();
+    assert.equal(updates.updateDialogOpen.value, true);
+    updates.updateDialogOpen.value = false;
+    assert.equal(updates.canDownloadInstaller.value, true);
+    const downloading = updates.downloadInstaller();
+    assert.equal(updates.updateDialogOpen.value, true);
+    assert.equal(updates.canDownloadInstaller.value, false);
+    await updates.downloadInstaller();
     await updates.checkForUpdates();
     assert.equal(checks, 3);
-    finishDownload('verified.zip');
+    finishDownload('verified.exe');
     await downloading;
     assert.equal(downloads, 1);
+    await updates.downloadInstaller();
+    assert.equal(updates.updateState.value.kind, 'ready');
 
     const installing = updates.runUpdateAction();
     await updates.checkForUpdates();

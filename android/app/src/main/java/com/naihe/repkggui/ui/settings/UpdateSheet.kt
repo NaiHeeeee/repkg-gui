@@ -51,13 +51,6 @@ internal fun UpdateSheet(
             if (release.assetSize > 0) {
                 Text(updateSize(release.assetSize), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (release.releaseNotes.isNotBlank()) {
-                Text(stringResource(R.string.update_notes), style = MaterialTheme.typography.titleSmall)
-                ReleaseNotesContent(
-                    release.releaseNotes,
-                    modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())
-                )
-            }
             when (state) {
                 UpdateDownloadState.Idle -> when {
                     release.downloadUrl == null -> Text(stringResource(R.string.update_manual_only))
@@ -114,6 +107,13 @@ internal fun UpdateSheet(
                         }
                     }
                 }
+            }
+            if (release.releaseNotes.isNotBlank()) {
+                Text(stringResource(R.string.update_notes), style = MaterialTheme.typography.titleSmall)
+                ReleaseNotesContent(
+                    release.releaseNotes,
+                    modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())
+                )
             }
             if (state !is UpdateDownloadState.Downloading && state !is UpdateDownloadState.Installing) {
                 if (checkError != null) {

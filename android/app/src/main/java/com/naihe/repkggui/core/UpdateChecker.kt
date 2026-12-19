@@ -177,7 +177,20 @@ object UpdateChecker {
                     }
                     val headTag = fetchHeadLatestTag(currentVersion)
                     if (headTag != null) {
-                        return@withContext evaluateHeadFallbackTag(headTag, currentVersion, target, "HTTP $code")
+                        val fallback = evaluateHeadFallbackTag(headTag, currentVersion, target, "HTTP $code")
+                        if (fallback is CheckResult.UpToDate) return@withContext fallback
+                        val parsed = parseReleaseTag(headTag)
+                        if (parsed != null && !parsed.prerelease &&
+                            (parsed.platform == null || parsed.platform == target.platform)
+                        ) {
+                            val manifest = try {
+                                UpdateProtocol.fetchManifest("$RELEASES_URL/download/$headTag/SHA256SUMS.txt")
+                            } catch (_: IOException) {
+                                return@withContext fallback
+                            }
+                            return@withContext apkFromManifest(parsed, manifest, currentVersion, target) ?: fallback
+                        }
+                        return@withContext fallback
                     }
                 }
                 CheckResult.Failed("HTTP $code")
@@ -437,6 +450,22 @@ object UpdateChecker {
         } catch (_: IOException) {
             result.copy(checksumFetchFailed = true)
         }
+    }
+
+    internal fun apkFromManifest(
+        tag: ParsedReleaseTag,
+        manifest: String,
+        currentVersion: String,
+        target: UpdateTarget
+    ): CheckResult.UpdateAvailable? {
+        val version = tag.version.display().removePrefix("v")
+        val name = "repkg-gui_${version}_android-arm64-v8a.apk"
+        val hash = UpdateProtocol.manifestSha256(manifest, name) ?: return null
+        val url = "$RELEASES_URL/download/${tag.rawTag}/$name"
+        if (!UpdateProtocol.isReleaseAssetUrl(url, tag.rawTag, name)) return null
+        val asset = GithubAssetDto(name, url, digest = "sha256:$hash")
+        val release = GithubReleaseDto(tagName = tag.rawTag, assets = listOf(asset))
+        return selectLatestRelease(listOf(release), currentVersion, target)
     }
 
     internal fun evaluateHeadFallbackTag(

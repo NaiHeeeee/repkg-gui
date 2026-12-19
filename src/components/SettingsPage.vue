@@ -214,7 +214,9 @@
                       </div>
                       <div class="flex flex-wrap items-baseline gap-x-3">
                           <p id="update-check-status" class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed empty:hidden" role="status">{{ updateStatus ? t(updateStatus.key, updateStatus.params) : '' }}</p>
-                          <a id="update-release-link" :href="releaseUrl" :hidden="!releaseUrl" @click="openRelease" target="_blank" rel="noopener noreferrer"
+                          <button v-if="canDownloadInstaller" type="button" class="btn-blue rounded-md px-3 text-sm"
+                              @click="downloadInstaller">{{ t('update.download') }}</button>
+                          <a v-else id="update-release-link" :href="releaseUrl" :hidden="!releaseUrl" @click="openRelease" target="_blank" rel="noopener noreferrer"
                               class="mt-0.5 text-xs text-[var(--accent-fg)] leading-relaxed hover:underline"
                               >{{ t('about.view_release') }}</a>
                       </div>
@@ -268,7 +270,7 @@ import { isDesktop } from '../lib/desktop';
 import { chooseFolder } from '../lib/extraction';
 import { notify } from '../lib/notifications';
 import { extractFilterModes, getWorkshopPathRevision, importLegacySettings, resetSettingsToDefaults, saveSetting, settings } from '../lib/settings';
-import { checkForUpdates, checking, openRelease, openUpdateDialog, releaseUrl, updateRelease, updateStatus, version } from '../lib/updates';
+import { canDownloadInstaller, downloadInstaller, checkForUpdates, checking, openRelease, openUpdateDialog, releaseUrl, updateRelease, updateStatus, version } from '../lib/updates';
 import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
 import { useWindowBackdrop } from '../lib/window-backdrop';
 import GlassSettings from './GlassSettings.vue';
