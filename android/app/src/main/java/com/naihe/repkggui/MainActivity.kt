@@ -13,6 +13,7 @@ import android.os.BadParcelableException
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +21,7 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -33,6 +35,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -44,6 +48,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -55,7 +60,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,15 +71,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
@@ -87,6 +100,14 @@ import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.ui.MainViewModel
 import com.naihe.repkggui.ui.components.FloatingExtractionPill
 import com.naihe.repkggui.ui.components.FloatingImportPill
+import com.naihe.repkggui.ui.components.SELECTION_BACK_MAX_DOCK_PEEK
+import com.naihe.repkggui.ui.components.computeBackgroundDepthScale
+import com.naihe.repkggui.ui.components.computeDetachedCornerRadiusPx
+import com.naihe.repkggui.ui.components.computeSettingsSlideRevealProgress
+import com.naihe.repkggui.ui.components.computeTabBackTransform
+import com.naihe.repkggui.ui.components.easePredictiveBackProgress
+import com.naihe.repkggui.ui.components.predictiveBackEdgeOutlineAlpha
+import com.naihe.repkggui.ui.components.rememberDisplayCornerRadiusPx
 import com.naihe.repkggui.ui.dock.DockDestination
 import com.naihe.repkggui.ui.dock.LiquidGlassDock
 import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
@@ -104,6 +125,8 @@ import com.naihe.repkggui.ui.settings.SettingsPage
 import com.naihe.repkggui.ui.settings.SettingsScreen
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
 import com.naihe.repkggui.ui.theme.RePkgTheme
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -369,8 +392,20 @@ private fun RePkgAppScaffold(
     }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var isLibrarySelectionMode by remember { mutableStateOf(false) }
+    var settingsSubpageProgress by remember { mutableFloatStateOf(if (settingsPage != null) 1f else 0f) }
+    var selectionBackProgress by remember { mutableFloatStateOf(0f) }
+    val selectionDockHide = remember { Animatable(0f, visibilityThreshold = 0.001f) }
+    val tabBackProgress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
+    var tabBackExitingTab by remember { mutableStateOf<Int?>(null) }
+    val tabBackExitPresence = remember { Animatable(0f, visibilityThreshold = 0.001f) }
+    val foregroundTabEnter = remember { Animatable(if (selectedTab != 0) 1f else 0f, visibilityThreshold = 0.001f) }
     val showDock = (selectedTab != 2 || settingsPage == null) && !(selectedTab == 0 && isLibrarySelectionMode)
     val density = LocalDensity.current
+    val isDarkTheme = LocalIsDarkTheme.current
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val displayCornerPx = rememberDisplayCornerRadiusPx(fallbackDp = 28.dp)
+    val tabBackShadowPx = with(density) { 18.dp.toPx() }
+    val outlineStrokePx = with(density) { 1.dp.toPx() }
     val haptic = LocalHapticFeedback.current
     var bottomChromeHeight by remember { mutableStateOf(0.dp) }
     var floatingPillsHeight by remember { mutableStateOf(0.dp) }
@@ -418,6 +453,7 @@ private fun RePkgAppScaffold(
     var isPreparingShareZip by remember { mutableStateOf(false) }
     var nextDetailSessionId by remember { mutableLongStateOf(1L) }
     var detailSessions by remember { mutableStateOf<List<WallpaperDetailSession<WallpaperLaunchOrigin>>>(emptyList()) }
+    val detailDepthBySession = remember { mutableStateMapOf<Long, Float>() }
     val hasOpenDetail = detailSessions.any { it.isOpen }
     val hiddenWallpaperIds = remember(detailSessions) {
         detailSessions.mapTo(HashSet()) { it.origin.item.id }
@@ -425,10 +461,84 @@ private fun RePkgAppScaffold(
     val openWallpaperId = detailSessions.lastOrNull { it.isOpen }?.origin?.item?.id
 
     LaunchedEffect(selectedTab) {
+        if (tabBackProgress.value > 0.001f) {
+            tabBackProgress.snapTo(0f)
+        }
         if (selectedTab != 0) {
+            val wasOnLibrary = foregroundTabEnter.value < 0.01f
+            tabBackExitingTab = null
+            tabBackExitPresence.snapTo(0f)
             isLibrarySelectionMode = false
+            selectionBackProgress = 0f
             if (detailSessions.any { it.isOpen }) {
                 detailSessions = detailSessions.map { if (it.isOpen) it.copy(isOpen = false) else it }
+            }
+            if (wasOnLibrary) {
+                foregroundTabEnter.animateTo(1f, tween(150))
+            } else {
+                foregroundTabEnter.snapTo(1f)
+            }
+        } else if (tabBackExitingTab == null) {
+            foregroundTabEnter.snapTo(0f)
+        }
+        if (selectedTab != 2) {
+            settingsSubpageProgress = 0f
+        }
+    }
+
+    LaunchedEffect(tabBackExitingTab) {
+        if (tabBackExitingTab != null) {
+            val result = tabBackExitPresence.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.95f,
+                    stiffness = 480f,
+                    visibilityThreshold = 0.001f
+                )
+            )
+            if (result.endReason == androidx.compose.animation.core.AnimationEndReason.Finished && selectedTab == 0) {
+                tabBackExitingTab = null
+            }
+        }
+    }
+
+    LaunchedEffect(selectedTab, isLibrarySelectionMode) {
+        val hideTarget = if (selectedTab == 0 && isLibrarySelectionMode) 1f else 0f
+        if (hideTarget == 0f && selectionBackProgress > 0.001f) {
+            val peek = easePredictiveBackProgress(selectionBackProgress) * SELECTION_BACK_MAX_DOCK_PEEK
+            selectionDockHide.snapTo((selectionDockHide.value * (1f - peek)).coerceIn(0f, 1f))
+            selectionBackProgress = 0f
+        }
+        selectionDockHide.animateTo(
+            targetValue = hideTarget,
+            animationSpec = spring(
+                dampingRatio = 0.90f,
+                stiffness = 480f,
+                visibilityThreshold = 0.001f
+            )
+        )
+    }
+
+    val canPredictiveBackToLibrary = selectedTab != 0 &&
+        !hasOpenDetail &&
+        !showFirstRunPermissions &&
+        !(selectedTab == 2 && settingsPage != null)
+    PredictiveBackHandler(enabled = canPredictiveBackToLibrary) { backEvents ->
+        try {
+            backEvents.collect { event ->
+                tabBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            val handoffPresence = computeSettingsSlideRevealProgress(1f, tabBackProgress.value)
+            tabBackExitingTab = selectedTab
+            tabBackExitPresence.snapTo(handoffPresence)
+            tabBackProgress.snapTo(0f)
+            viewModel.selectTab(0)
+        } catch (_: CancellationException) {
+            coroutineScope.launch {
+                tabBackProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f)
+                )
             }
         }
     }
@@ -508,56 +618,171 @@ private fun RePkgAppScaffold(
                     .background(backgroundColor)
             ) {
                 val tabShiftPx = with(density) { 14.dp.roundToPx() }
-                AnimatedContent(
-                    targetState = selectedTab,
-                    transitionSpec = {
-                        val direction = if (targetState >= initialState) 1 else -1
-                        val slideSpec = spring<androidx.compose.ui.unit.IntOffset>(
-                            dampingRatio = 0.94f,
-                            stiffness = 560f
-                        )
-                        (slideInHorizontally(slideSpec) { direction * tabShiftPx } + fadeIn(tween(160)))
-                            .togetherWith(
-                                slideOutHorizontally(slideSpec) { -direction * tabShiftPx } + fadeOut(tween(120))
+                val activeForegroundTab = if (selectedTab != 0) selectedTab else tabBackExitingTab
+                // Persistent base layer: Library stays mounted so predictive back from Extract/Settings
+                // reveals the complete, live destination screen immediately with preserved scroll state.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val presence = when {
+                                selectedTab != 0 -> computeSettingsSlideRevealProgress(1f, tabBackProgress.value)
+                                tabBackExitingTab != null -> tabBackExitPresence.value.coerceIn(0f, 1f)
+                                else -> 0f
+                            }
+                            if (activeForegroundTab == null) {
+                                val maxDepth = detailDepthBySession.values.maxOrNull() ?: 0f
+                                val depthScale = computeBackgroundDepthScale(maxDepth)
+                                scaleX = depthScale
+                                scaleY = depthScale
+                                translationX = 0f
+                                alpha = 1f
+                            } else if (presence < 0.999f) {
+                                translationX = -size.width * 0.22f * presence
+                                scaleX = 1f
+                                scaleY = 1f
+                                alpha = lerp(1f, 0.78f, presence)
+                            } else if (foregroundTabEnter.value < 0.999f) {
+                                translationX = 0f
+                                scaleX = 1f
+                                scaleY = 1f
+                                alpha = 1f
+                            } else {
+                                alpha = 0f
+                            }
+                        }
+                ) {
+                    LibraryScreen(
+                        viewModel = viewModel,
+                        bottomInset = bottomInset,
+                        pillsBottomInset = pillsBottomInset,
+                        hiddenWallpaperIds = hiddenWallpaperIds,
+                        openWallpaperId = openWallpaperId,
+                        isSelectionMode = isLibrarySelectionMode,
+                        onSelectionModeChange = { isLibrarySelectionMode = it },
+                        onSelectionBackProgressChange = { selectionBackProgress = it },
+                        onOpenWallpaperDetail = { item, bounds, liveBounds ->
+                            detailSessions = openOrReopenDetailSession(
+                                sessions = detailSessions,
+                                itemId = item.id,
+                                origin = WallpaperLaunchOrigin(item, bounds, liveBounds),
+                                nextId = { nextDetailSessionId++ },
+                                idOf = { it.item.id }
                             )
-                    },
-                    label = "main-tabs"
-                ) { tab ->
-                    when (tab) {
-                        0 -> LibraryScreen(
-                            viewModel = viewModel,
-                            bottomInset = bottomInset,
-                            pillsBottomInset = pillsBottomInset,
-                            hiddenWallpaperIds = hiddenWallpaperIds,
-                            openWallpaperId = openWallpaperId,
-                            isSelectionMode = isLibrarySelectionMode,
-                            onSelectionModeChange = { isLibrarySelectionMode = it },
-                            onOpenWallpaperDetail = { item, bounds, liveBounds ->
-                                detailSessions = openOrReopenDetailSession(
-                                    sessions = detailSessions,
-                                    itemId = item.id,
-                                    origin = WallpaperLaunchOrigin(item, bounds, liveBounds),
-                                    nextId = { nextDetailSessionId++ },
-                                    idOf = { it.item.id }
+                        },
+                        onOpenExtractedFolder = ::openExtractedFolder,
+                        onBeforeExtract = onEnsureNotificationPermission,
+                        onBeforeImport = onEnsureNotificationPermission
+                    )
+                }
+
+                if (activeForegroundTab != null) {
+                    val isForegroundInteractive = selectedTab != 0
+                    // Scrim & tap shield between live Library and foreground tab (Extract / Settings)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val presence = when {
+                                    selectedTab != 0 -> computeSettingsSlideRevealProgress(1f, tabBackProgress.value)
+                                    tabBackExitingTab != null -> tabBackExitPresence.value.coerceIn(0f, 1f)
+                                    else -> 0f
+                                }
+                                alpha = if (presence < 0.999f) 0.14f * presence else 0f
+                            }
+                            .background(Color.Black)
+                            .then(
+                                if (isForegroundInteractive) {
+                                    Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {}
+                                    )
+                                } else Modifier
+                            )
+                    )
+
+                    // Opaque full-height foreground tab surface so sliding right cleanly exposes Library
+                    // underneath without status-bar or translucent header seams.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val presence = when {
+                                    selectedTab != 0 -> computeSettingsSlideRevealProgress(1f, tabBackProgress.value)
+                                    tabBackExitingTab != null -> tabBackExitPresence.value.coerceIn(0f, 1f)
+                                    else -> 0f
+                                }
+                                val reveal = (1f - presence).coerceIn(0f, 1f)
+                                val enter = if (tabBackExitingTab != null) 1f else foregroundTabEnter.value.coerceIn(0f, 1f)
+                                val cornerPx = computeDetachedCornerRadiusPx(reveal, displayCornerPx, displayCornerPx)
+                                translationX = if (reveal > 0.001f) {
+                                    size.width * reveal
+                                } else {
+                                    (1f - enter) * tabShiftPx
+                                }
+                                alpha = enter
+                                clip = cornerPx > 0.5f
+                                if (clip) {
+                                    shape = RoundedCornerShape(cornerPx)
+                                }
+                                shadowElevation = tabBackShadowPx * (reveal * presence * 4f).coerceIn(0f, 1f)
+                            }
+                            .background(backgroundColor)
+                            .drawWithContent {
+                                drawContent()
+                                val presence = when {
+                                    selectedTab != 0 -> computeSettingsSlideRevealProgress(1f, tabBackProgress.value)
+                                    tabBackExitingTab != null -> tabBackExitPresence.value.coerceIn(0f, 1f)
+                                    else -> 0f
+                                }
+                                val reveal = (1f - presence).coerceIn(0f, 1f)
+                                val edgeAlpha = predictiveBackEdgeOutlineAlpha(
+                                    activityFraction = (reveal * presence * 4f).coerceIn(0f, 1f),
+                                    isDarkTheme = isDarkTheme
                                 )
+                                if (edgeAlpha > 0.001f) {
+                                    val cornerPx = computeDetachedCornerRadiusPx(reveal, displayCornerPx, displayCornerPx)
+                                    drawRoundRect(
+                                        color = outlineColor.copy(alpha = edgeAlpha),
+                                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                        style = Stroke(width = outlineStrokePx)
+                                    )
+                                }
+                            }
+                    ) {
+                        AnimatedContent(
+                            targetState = activeForegroundTab,
+                            transitionSpec = {
+                                val direction = if (targetState >= initialState) 1 else -1
+                                val slideSpec = spring<androidx.compose.ui.unit.IntOffset>(
+                                    dampingRatio = 0.94f,
+                                    stiffness = 560f
+                                )
+                                (slideInHorizontally(slideSpec) { direction * tabShiftPx } + fadeIn(tween(150)))
+                                    .togetherWith(
+                                        slideOutHorizontally(slideSpec) { -direction * tabShiftPx } + fadeOut(tween(110))
+                                    )
                             },
-                            onOpenExtractedFolder = ::openExtractedFolder,
-                            onBeforeExtract = onEnsureNotificationPermission,
-                            onBeforeImport = onEnsureNotificationPermission
-                        )
-                        1 -> ExtractScreen(
-                            viewModel = viewModel,
-                            bottomInset = bottomInset
-                        )
-                        else -> SettingsScreen(
-                            viewModel = viewModel,
-                            bottomInset = bottomInset,
-                            page = settingsPage,
-                            onNavigate = { settingsPage = it },
-                            isActive = selectedTab == 2 && !hasOpenDetail,
-                            onRequestNotificationPermission = { onRequestNotificationPermission(false) },
-                            onRequestMediaPermission = { onRequestMediaPermission(false) }
-                        )
+                            label = "foreground-tabs"
+                        ) { tab ->
+                            when (tab) {
+                                1 -> ExtractScreen(
+                                    viewModel = viewModel,
+                                    bottomInset = bottomInset
+                                )
+                                else -> SettingsScreen(
+                                    viewModel = viewModel,
+                                    bottomInset = bottomInset,
+                                    page = settingsPage,
+                                    onNavigate = { settingsPage = it },
+                                    isActive = selectedTab == 2 && !hasOpenDetail,
+                                    onRequestNotificationPermission = { onRequestNotificationPermission(false) },
+                                    onRequestMediaPermission = { onRequestMediaPermission(false) },
+                                    onSubpageProgressChange = { settingsSubpageProgress = it }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -689,28 +914,46 @@ private fun RePkgAppScaffold(
                         }
                     }
                 }
-                val dockSlideSpec = remember {
-                    spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.88f, stiffness = 480f)
-                }
-                val dockSizeSpec = remember {
-                    spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 0.92f, stiffness = 480f)
-                }
-                AnimatedVisibility(
-                    visible = showDock,
-                    enter = expandVertically(dockSizeSpec, expandFrom = Alignment.Top) +
-                        slideInVertically(dockSlideSpec) { it / 2 } +
-                        fadeIn(tween(160)),
-                    exit = shrinkVertically(dockSizeSpec, shrinkTowards = Alignment.Top) +
-                        slideOutVertically(dockSlideSpec) { it / 2 } +
-                        fadeOut(tween(130))
-                ) {
-                    LiquidGlassDock(
-                        destinations = destinations,
-                        selectedIndex = selectedTab,
-                        onSelect = { viewModel.selectTab(it) },
-                        backdrop = backdrop,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
-                    )
+                val settingsDockHide = if (selectedTab == 2) settingsSubpageProgress.coerceIn(0f, 1f) else 0f
+                val selectionPeek = easePredictiveBackProgress(selectionBackProgress) * SELECTION_BACK_MAX_DOCK_PEEK
+                val effectiveSelectionHide = (selectionDockHide.value * (1f - selectionPeek)).coerceIn(0f, 1f)
+                val dockVisibility = (1f - maxOf(settingsDockHide, effectiveSelectionHide)).coerceIn(0f, 1f)
+                val dockPreviewIndex = if (selectedTab != 0 && tabBackProgress.value > 0.001f) {
+                    computeTabBackTransform(
+                        widthPx = 1f,
+                        selectedTab = selectedTab,
+                        rawProgress = tabBackProgress.value
+                    ).dockPreviewIndex
+                } else null
+                if (dockVisibility > 0.001f) {
+                    Box(
+                        modifier = Modifier
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                val visibleHeight = (placeable.height * dockVisibility).roundToInt()
+                                layout(placeable.width, visibleHeight) {
+                                    placeable.place(0, 0)
+                                }
+                            }
+                            .graphicsLayer {
+                                alpha = dockVisibility
+                                translationY = (1f - dockVisibility) * 24.dp.toPx()
+                                val s = lerp(0.95f, 1f, dockVisibility)
+                                scaleX = s
+                                scaleY = s
+                            }
+                    ) {
+                        LiquidGlassDock(
+                            destinations = destinations,
+                            selectedIndex = selectedTab,
+                            onSelect = {
+                                if (showDock) viewModel.selectTab(it)
+                            },
+                            backdrop = backdrop,
+                            previewIndex = dockPreviewIndex,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                        )
+                    }
                 }
             }
 
@@ -732,6 +975,7 @@ private fun RePkgAppScaffold(
                                     detailSessions = markDetailSessionClosing(detailSessions, session.id)
                                 },
                                 onDismissFinished = {
+                                    detailDepthBySession.remove(session.id)
                                     detailSessions = removeDetailSession(detailSessions, session.id)
                                 },
                                 onPathCopied = { postTopNotice(pathCopiedMessage) },
@@ -751,6 +995,13 @@ private fun RePkgAppScaffold(
                                         listOf(item),
                                         deleteSourceAfterImport = deleteSource
                                     )
+                                },
+                                onDepthProgressChange = { depth ->
+                                    if (depth <= 0.001f) {
+                                        detailDepthBySession.remove(session.id)
+                                    } else {
+                                        detailDepthBySession[session.id] = depth
+                                    }
                                 }
                             )
                         }

@@ -24,8 +24,17 @@ import com.naihe.repkggui.root.requireAbsolutePath
 import com.naihe.repkggui.service.ExtractionCoordinator
 import com.naihe.repkggui.service.ExtractionJobItem
 import com.naihe.repkggui.ui.MainViewModel
+import com.naihe.repkggui.ui.components.SETTINGS_BACK_MAX_REVEAL_FRACTION
+import com.naihe.repkggui.ui.components.computeBackgroundDepthScale
+import com.naihe.repkggui.ui.components.computeDetailScrimAlpha
+import com.naihe.repkggui.ui.components.computeDetachedCornerRadiusPx
+import com.naihe.repkggui.ui.components.computeDialogBackTransform
 import com.naihe.repkggui.ui.components.computePredictiveBackTransform
+import com.naihe.repkggui.ui.components.computeSettingsSlideRevealProgress
+import com.naihe.repkggui.ui.components.computeTabBackTransform
 import com.naihe.repkggui.ui.components.easePredictiveBackProgress
+import com.naihe.repkggui.ui.components.predictiveBackEdgeOutlineAlpha
+import com.naihe.repkggui.ui.components.resolveDisplayCornerRadiusPx
 import com.naihe.repkggui.ui.library.WallpaperDetailSession
 import com.naihe.repkggui.ui.library.markDetailSessionClosing
 import com.naihe.repkggui.ui.library.openOrReopenDetailSession
@@ -2109,6 +2118,103 @@ class CoreLogicTest {
         assertEquals(4, sessions.size) // 3 closing + 1 open
         assertTrue(sessions.last().isOpen)
         assertTrue(sessions.dropLast(1).none { it.isOpen })
+    }
+
+    @Test
+    fun predictiveBackDisplayCornersSlideRevealScrimAndSurfacesAreContinuous() {
+        // Physical display corner resolution & clamping
+        assertEquals(84f, resolveDisplayCornerRadiusPx(null, 84f), 1e-4f)
+        assertEquals(84f, resolveDisplayCornerRadiusPx(0f, 84f), 1e-4f)
+        assertEquals(110f, resolveDisplayCornerRadiusPx(110f, 84f), 1e-4f)
+        assertEquals(42f, resolveDisplayCornerRadiusPx(12f, 84f), 1e-4f)
+        assertEquals(84f * 1.85f, resolveDisplayCornerRadiusPx(400f, 84f), 1e-3f)
+
+        // Detached corners stay 0 while idle and start at display corner once detached
+        assertEquals(0f, computeDetachedCornerRadiusPx(0f, 108f, 120f), 1e-4f)
+        assertTrue(computeDetachedCornerRadiusPx(0.05f, 108f, 120f) >= 108f)
+        assertEquals(120f, computeDetachedCornerRadiusPx(1f, 108f, 120f), 1e-4f)
+
+        val detachedWithDisplayCorner = computePredictiveBackTransform(
+            widthPx = 1080f,
+            heightPx = 2400f,
+            rawProgress = 0.05f,
+            swipeEdge = BackEventCompat.EDGE_LEFT,
+            minScale = 0.85f,
+            maxCornerPx = 120f,
+            startCornerPx = 108f
+        )
+        assertTrue(detachedWithDisplayCorner.cornerRadiusPx >= 108f)
+
+        // Settings slide-reveal progress & zero-jump commit handoff
+        assertEquals(1f, computeSettingsSlideRevealProgress(1f, 0f), 1e-4f)
+        assertEquals(0f, computeSettingsSlideRevealProgress(0f, 0f), 1e-4f)
+        val midReveal = computeSettingsSlideRevealProgress(1f, 0.5f)
+        val maxReveal = computeSettingsSlideRevealProgress(1f, 1f)
+        assertEquals(1f - SETTINGS_BACK_MAX_REVEAL_FRACTION, maxReveal, 1e-4f)
+        assertTrue(midReveal in maxReveal..1f)
+        // Handoff: snapping subpageTransition to midReveal and backProgress to 0 reproduces exact same visual position
+        assertEquals(midReveal, computeSettingsSlideRevealProgress(midReveal, 0f), 1e-4f)
+
+        // Detail scrim continuity: zero flash on commit from predictive back or pull-to-dismiss
+        val preCommitBackAlpha = computeDetailScrimAlpha(
+            openProgress = 1f,
+            dragFraction = 0f,
+            backProgress = 0.8f,
+            capturedCloseScrimScale = 1f,
+            isOpen = true
+        )
+        val capturedBackScale = 1f - easePredictiveBackProgress(0.8f) * 0.68f
+        val postCommitBackAlpha = computeDetailScrimAlpha(
+            openProgress = 1f,
+            dragFraction = 0f,
+            backProgress = 0f,
+            capturedCloseScrimScale = capturedBackScale,
+            isOpen = false
+        )
+        assertEquals(preCommitBackAlpha, postCommitBackAlpha, 1e-4f)
+        val closingLaterAlpha = computeDetailScrimAlpha(
+            openProgress = 0.5f,
+            dragFraction = 0f,
+            backProgress = 0f,
+            capturedCloseScrimScale = capturedBackScale,
+            isOpen = false
+        )
+        assertTrue(closingLaterAlpha < postCommitBackAlpha)
+
+        // Background depth & dark/AMOLED edge outline
+        assertEquals(1f, computeBackgroundDepthScale(0f), 1e-4f)
+        assertEquals(0.96f, computeBackgroundDepthScale(1f), 1e-4f)
+        assertEquals(0f, predictiveBackEdgeOutlineAlpha(0f, isDarkTheme = true), 1e-4f)
+        assertTrue(
+            predictiveBackEdgeOutlineAlpha(0.5f, isDarkTheme = true) >
+                predictiveBackEdgeOutlineAlpha(0.5f, isDarkTheme = false)
+        )
+
+        // Top-level Tab predictive back reveals live Library underneath & pulls Dock preview toward Tab 0
+        val tabIdle = computeTabBackTransform(widthPx = 1080f, selectedTab = 2, rawProgress = 0f)
+        assertEquals(0f, tabIdle.revealFraction, 1e-4f)
+        assertEquals(0f, tabIdle.foregroundTranslationX, 1e-4f)
+        assertTrue(tabIdle.backgroundTranslationX < 0f)
+        assertEquals(2f, tabIdle.dockPreviewIndex, 1e-4f)
+
+        val tabFull = computeTabBackTransform(widthPx = 1080f, selectedTab = 2, rawProgress = 1f)
+        assertEquals(SETTINGS_BACK_MAX_REVEAL_FRACTION, tabFull.revealFraction, 1e-4f)
+        assertEquals(1080f * SETTINGS_BACK_MAX_REVEAL_FRACTION, tabFull.foregroundTranslationX, 1e-2f)
+        assertTrue(tabFull.backgroundTranslationX > tabIdle.backgroundTranslationX)
+        assertTrue(tabFull.backgroundAlpha > tabIdle.backgroundAlpha)
+        assertTrue(tabFull.scrimAlpha < tabIdle.scrimAlpha)
+        assertTrue(tabFull.dockPreviewIndex in 0f..0.4f)
+
+        // Confirmation dialog predictive back
+        val dialogIdle = computeDialogBackTransform(rawProgress = 0f, maxTranslationYPx = 42f)
+        assertEquals(1f, dialogIdle.scale, 1e-4f)
+        assertEquals(0f, dialogIdle.translationY, 1e-4f)
+        assertEquals(1f, dialogIdle.alpha, 1e-4f)
+
+        val dialogFull = computeDialogBackTransform(rawProgress = 1f, maxTranslationYPx = 42f)
+        assertEquals(0.90f, dialogFull.scale, 1e-4f)
+        assertEquals(42f, dialogFull.translationY, 1e-4f)
+        assertEquals(0.72f, dialogFull.alpha, 1e-4f)
     }
 
 }

@@ -12,10 +12,11 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -89,6 +90,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,6 +112,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -128,9 +131,11 @@ import com.naihe.repkggui.ui.components.IosLargeTitle
 import com.naihe.repkggui.ui.components.IosNavigationBar
 import com.naihe.repkggui.ui.components.IosSheet
 import com.naihe.repkggui.ui.components.RootAccessHintCard
+import com.naihe.repkggui.ui.components.easePredictiveBackProgress
 import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
 import com.naihe.repkggui.ui.dock.LiquidGlassSegmentedSelector
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -144,6 +149,7 @@ fun LibraryScreen(
     openWallpaperId: String? = null,
     isSelectionMode: Boolean = false,
     onSelectionModeChange: (Boolean) -> Unit = {},
+    onSelectionBackProgressChange: (Float) -> Unit = {},
     onOpenWallpaperDetail: (WallpaperItem, Rect, () -> Rect?) -> Unit,
     onOpenExtractedFolder: (String) -> Unit,
     onBeforeExtract: () -> Unit,
@@ -174,7 +180,10 @@ fun LibraryScreen(
     var pendingBatchImportItems by remember { mutableStateOf<List<WallpaperItem>?>(null) }
 
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectionBackProgress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
     val latestOnSelectionModeChange by rememberUpdatedState(onSelectionModeChange)
+    val latestOnSelectionBackProgressChange by rememberUpdatedState(onSelectionBackProgressChange)
+    val latestIsSelectionMode by rememberUpdatedState(isSelectionMode)
     val allAlreadyManagedMsg = stringResource(R.string.library_all_already_managed)
     val visibleUnmanagedIds = remember(wallpapers) {
         wallpapers.asSequence().filterNot { it.isManaged }.map { it.id }.toCollection(LinkedHashSet())
@@ -194,10 +203,20 @@ fun LibraryScreen(
         if (!isSelectionMode) {
             selectedIds = emptySet()
             pendingBatchImportItems = null
+            selectionBackProgress.snapTo(0f)
+            latestOnSelectionBackProgressChange(0f)
+        }
+    }
+    LaunchedEffect(selectionBackProgress) {
+        snapshotFlow { selectionBackProgress.value }.collect { value ->
+            latestOnSelectionBackProgressChange(value)
         }
     }
     DisposableEffect(Unit) {
-        onDispose { latestOnSelectionModeChange(false) }
+        onDispose {
+            latestOnSelectionBackProgressChange(0f)
+            latestOnSelectionModeChange(false)
+        }
     }
     LaunchedEffect(allWallpapers) {
         if (selectedIds.isNotEmpty() || isSelectionMode) {
@@ -211,8 +230,22 @@ fun LibraryScreen(
             }
         }
     }
-    BackHandler(enabled = isSelectionMode) {
-        exitSelectionMode()
+    PredictiveBackHandler(enabled = isSelectionMode) { backEvents ->
+        try {
+            backEvents.collect { event ->
+                selectionBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            exitSelectionMode()
+        } catch (_: CancellationException) {
+            if (latestIsSelectionMode) {
+                pullRefreshScope.launch {
+                    selectionBackProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f)
+                    )
+                }
+            }
+        }
     }
 
     val hasActiveFilters = sortMode != LibrarySortMode.MODIFIED ||
@@ -257,7 +290,8 @@ fun LibraryScreen(
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
         label = "selection-bar-alpha"
     )
-    val effectiveCollapse = maxOf(collapse, selectionBarAlpha)
+    val selectionBackEased = easePredictiveBackProgress(selectionBackProgress.value)
+    val effectiveCollapse = maxOf(collapse, selectionBarAlpha * (1f - selectionBackEased * 0.4f))
     val statusBarsTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val batchButtonBottomPadding = pillsBottomInset
     val effectiveBottomInset = if (isSelectionMode) batchButtonBottomPadding + 78.dp else bottomInset
@@ -431,6 +465,7 @@ fun LibraryScreen(
                             isExtracted = isExtracted,
                             isSelectionMode = isSelectionMode,
                             isSelected = isSelected,
+                            selectionBackProgress = { selectionBackProgress.value },
                             canQuickExtract = !extractionState.isRunning,
                             viewport = { gridCoordinates },
                             onCardClick = { bounds, liveBounds -> onOpenWallpaperDetail(item, bounds, liveBounds) },
@@ -537,6 +572,14 @@ fun LibraryScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val backEased = easePredictiveBackProgress(selectionBackProgress.value)
+                        alpha = (1f - backEased * 0.72f).coerceIn(0f, 1f)
+                        translationY = backEased * 36.dp.toPx()
+                        val s = lerp(1f, 0.94f, backEased)
+                        scaleX = s
+                        scaleY = s
+                    }
                     .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = batchButtonBottomPadding),
                 contentAlignment = Alignment.Center
             ) {
@@ -751,6 +794,7 @@ private fun ImmersiveWallpaperCard(
     isExtracted: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    selectionBackProgress: () -> Float = { 0f },
     canQuickExtract: Boolean,
     viewport: () -> LayoutCoordinates?,
     onCardClick: (Rect, () -> Rect?) -> Unit,
@@ -795,9 +839,12 @@ private fun ImmersiveWallpaperCard(
             modifier = Modifier.fillMaxWidth().aspectRatio(1f)
                 .onGloballyPositioned { cardCoordinates = it }
                 .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
-                    alpha = if (isLifted) 0f else dimAlpha
+                    val backEased = easePredictiveBackProgress(selectionBackProgress())
+                    val effectiveScale = lerp(pressScale, 1f, backEased * 0.65f)
+                    val effectiveAlpha = lerp(dimAlpha, 1f, backEased * 0.65f)
+                    scaleX = effectiveScale
+                    scaleY = effectiveScale
+                    alpha = if (isLifted) 0f else effectiveAlpha
                 }
                 .clip(coverShape)
                 .combinedClickable(

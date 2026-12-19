@@ -115,7 +115,8 @@ fun LiquidGlassDock(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     backdrop: Backdrop,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    previewIndex: Float? = null
 ) {
     val tabsCount = destinations.size
     if (tabsCount == 0) return
@@ -195,6 +196,14 @@ fun LiquidGlassDock(
         LaunchedEffect(selectedIndex) {
             if (currentIndex != selectedIndex) {
                 currentIndex = selectedIndex
+            }
+        }
+
+        LaunchedEffect(previewIndex, currentIndex) {
+            if (previewIndex != null) {
+                dampedDragAnimation.updateValue(previewIndex)
+            } else if (dampedDragAnimation.targetValue != currentIndex.toFloat()) {
+                dampedDragAnimation.animateToValue(currentIndex.toFloat())
             }
         }
 

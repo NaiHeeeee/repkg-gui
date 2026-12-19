@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.core.net.toUri
 import android.content.Intent
 import android.text.format.Formatter
-import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,21 +47,24 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -95,8 +97,10 @@ import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
 import com.naihe.repkggui.ui.components.SettingsSwitchRow
-import com.naihe.repkggui.ui.components.computePredictiveBackTransform
-import com.naihe.repkggui.ui.components.easePredictiveBackProgress
+import com.naihe.repkggui.ui.components.computeDetachedCornerRadiusPx
+import com.naihe.repkggui.ui.components.computeSettingsSlideRevealProgress
+import com.naihe.repkggui.ui.components.predictiveBackEdgeOutlineAlpha
+import com.naihe.repkggui.ui.components.rememberDisplayCornerRadiusPx
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
 import com.naihe.repkggui.ui.theme.findThemeColorPreset
 import com.naihe.repkggui.ui.theme.formatHexRgb
@@ -112,7 +116,8 @@ fun SettingsScreen(
     onNavigate: (SettingsPage?) -> Unit,
     isActive: Boolean,
     onRequestNotificationPermission: () -> Unit = {},
-    onRequestMediaPermission: () -> Unit = {}
+    onRequestMediaPermission: () -> Unit = {},
+    onSubpageProgressChange: (Float) -> Unit = {}
 ) {
     val context = LocalContext.current
     val managedPickerUnsupported = stringResource(R.string.managed_picker_unsupported)
@@ -228,21 +233,31 @@ fun SettingsScreen(
     val title = stringResource(R.string.settings_title)
     val statusBarsTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val density = LocalDensity.current
-    val backMaxCornerPx = with(density) { 28.dp.toPx() }
-    val backEdgeMarginPx = with(density) { 8.dp.toPx() }
-    val backMaxVerticalShiftPx = with(density) { 24.dp.toPx() }
-    val backShadowPx = with(density) { 16.dp.toPx() }
-    val backExitSlidePx = with(density) { 56.dp.toPx() }
+    val isDarkTheme = LocalIsDarkTheme.current
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val displayCornerPx = rememberDisplayCornerRadiusPx(fallbackDp = 28.dp)
+    val backShadowPx = with(density) { 18.dp.toPx() }
+    val outlineStrokePx = with(density) { 1.dp.toPx() }
 
     val scope = rememberCoroutineScope()
     val latestPage by rememberUpdatedState(page)
+    val latestOnSubpageProgressChange by rememberUpdatedState(onSubpageProgressChange)
     var renderedPage by remember { mutableStateOf(page) }
     val subpageTransition = remember { Animatable(if (page != null) 1f else 0f, visibilityThreshold = 0.001f) }
     val backProgress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
-    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-    var backTouchDeltaY by remember { mutableFloatStateOf(0f) }
     var isPredictiveBackActive by remember { mutableStateOf(false) }
-    var closingFromPredictiveBack by remember { mutableStateOf(false) }
+
+    LaunchedEffect(renderedPage, subpageTransition, backProgress) {
+        snapshotFlow {
+            if (renderedPage == null) 0f
+            else computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
+        }.collect { effective ->
+            latestOnSubpageProgressChange(effective)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnSubpageProgressChange(0f) }
+    }
 
     LaunchedEffect(page) {
         if (page != null) {
@@ -250,22 +265,16 @@ fun SettingsScreen(
             val isSwitchingFromOther = renderedPage != null && renderedPage != page
             renderedPage = page
             if (isSwitchingFromOther) {
-                closingFromPredictiveBack = false
                 backProgress.snapTo(0f)
-                backTouchDeltaY = 0f
                 subpageTransition.snapTo(0f)
             } else if (!isSamePageCatch) {
-                closingFromPredictiveBack = false
                 backProgress.snapTo(0f)
-                backTouchDeltaY = 0f
             } else if (backProgress.value > 0.001f) {
-                // Mid-exit catch of same page: unwind predictive-back scale/corner concurrently with slide-in
                 launch {
                     backProgress.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f)
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f)
                     )
-                    backTouchDeltaY = 0f
                 }
             }
             if (subpageTransition.value < 0.999f) {
@@ -278,31 +287,24 @@ fun SettingsScreen(
                     )
                 )
             }
-            if (latestPage == page && backProgress.value <= 0.001f) {
-                closingFromPredictiveBack = false
-            }
         } else if (renderedPage != null) {
             isPredictiveBackActive = false
-            val exitStiffness = if (closingFromPredictiveBack) 520f else 460f
             val result = subpageTransition.animateTo(
                 targetValue = 0f,
                 animationSpec = spring(
-                    dampingRatio = 0.94f,
-                    stiffness = exitStiffness,
+                    dampingRatio = 0.95f,
+                    stiffness = 480f,
                     visibilityThreshold = 0.001f
                 )
             )
             if (result.endReason == AnimationEndReason.Finished && latestPage == null) {
                 renderedPage = null
-                closingFromPredictiveBack = false
                 backProgress.snapTo(0f)
-                backTouchDeltaY = 0f
             }
         }
     }
 
     PredictiveBackHandler(enabled = isActive && page != null) { backEvents ->
-        var initialTouchY: Float? = null
         var interruptedEnter = false
         try {
             backEvents.collect { event ->
@@ -313,13 +315,12 @@ fun SettingsScreen(
                         interruptedEnter = true
                     }
                 }
-                if (initialTouchY == null) initialTouchY = event.touchY
-                backSwipeEdge = event.swipeEdge
-                backTouchDeltaY = event.touchY - initialTouchY
                 backProgress.snapTo(event.progress.coerceIn(0f, 1f))
             }
             isPredictiveBackActive = false
-            closingFromPredictiveBack = backProgress.value > 0.01f
+            val handoff = computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
+            subpageTransition.snapTo(handoff)
+            backProgress.snapTo(0f)
             onNavigate(null)
         } catch (_: CancellationException) {
             isPredictiveBackActive = false
@@ -328,9 +329,8 @@ fun SettingsScreen(
                     launch {
                         backProgress.animateTo(
                             targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f)
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f)
                         )
-                        backTouchDeltaY = 0f
                     }
                     if (interruptedEnter || subpageTransition.value < 0.999f) {
                         launch {
@@ -350,24 +350,15 @@ fun SettingsScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        // Base layer: Settings home stays mounted behind active subpage for zero-jank predictive back preview
+        // Base layer: Settings home stays mounted behind active subpage for smooth parallax slide-reveal
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val t = subpageTransition.value.coerceIn(0f, 1f)
-                    val bp = backProgress.value.coerceIn(0f, 1f)
-                    if (renderedPage != null && (bp > 0.001f || closingFromPredictiveBack)) {
-                        val backEased = easePredictiveBackProgress(bp)
-                        val homeReveal = if (closingFromPredictiveBack) lerp(1f, backEased, t) else backEased
-                        val s = lerp(0.96f, 1f, homeReveal)
-                        scaleX = s
-                        scaleY = s
-                        translationX = 0f
-                        alpha = 1f
-                    } else if (renderedPage != null) {
-                        translationX = -size.width * 0.25f * t
-                        alpha = lerp(1f, 0.72f, t)
+                    if (renderedPage != null) {
+                        val effective = computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
+                        translationX = -size.width * 0.22f * effective
+                        alpha = lerp(1f, 0.78f, effective)
                     }
                 }
         ) {
@@ -620,15 +611,8 @@ fun SettingsScreen(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val t = subpageTransition.value.coerceIn(0f, 1f)
-                        val bp = backProgress.value.coerceIn(0f, 1f)
-                        alpha = if (bp > 0.001f || closingFromPredictiveBack) {
-                            val backEased = easePredictiveBackProgress(bp)
-                            val homeReveal = if (closingFromPredictiveBack) lerp(1f, backEased, t) else backEased
-                            0.18f * (1f - homeReveal)
-                        } else {
-                            0.12f * t
-                        }
+                        val effective = computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
+                        alpha = 0.14f * effective
                     }
                     .background(Color.Black)
                     .then(
@@ -646,34 +630,31 @@ fun SettingsScreen(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val t = subpageTransition.value.coerceIn(0f, 1f)
-                        val bp = backProgress.value.coerceIn(0f, 1f)
-                        if (bp > 0.001f || closingFromPredictiveBack) {
-                            val bt = computePredictiveBackTransform(
-                                widthPx = size.width,
-                                heightPx = size.height,
-                                rawProgress = bp,
-                                swipeEdge = backSwipeEdge,
-                                touchDeltaYPx = backTouchDeltaY,
-                                minScale = 0.88f,
-                                maxCornerPx = backMaxCornerPx,
-                                edgeMarginPx = backEdgeMarginPx,
-                                maxVerticalShiftPx = backMaxVerticalShiftPx
+                        val effective = computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
+                        val reveal = (1f - effective).coerceIn(0f, 1f)
+                        val cornerPx = computeDetachedCornerRadiusPx(reveal, displayCornerPx, displayCornerPx)
+                        translationX = size.width * reveal
+                        clip = cornerPx > 0.5f
+                        if (clip) {
+                            shape = RoundedCornerShape(cornerPx)
+                        }
+                        shadowElevation = backShadowPx * (reveal * effective * 4f).coerceIn(0f, 1f)
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        val effective = computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
+                        val reveal = (1f - effective).coerceIn(0f, 1f)
+                        val edgeAlpha = predictiveBackEdgeOutlineAlpha(
+                            activityFraction = (reveal * effective * 4f).coerceIn(0f, 1f),
+                            isDarkTheme = isDarkTheme
+                        )
+                        if (edgeAlpha > 0.001f) {
+                            val cornerPx = computeDetachedCornerRadiusPx(reveal, displayCornerPx, displayCornerPx)
+                            drawRoundRect(
+                                color = outlineColor.copy(alpha = edgeAlpha),
+                                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                style = Stroke(width = outlineStrokePx)
                             )
-                            val exitFraction = if (closingFromPredictiveBack) 1f - t else 0f
-                            val direction = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                            val finalScale = lerp(bt.scale, bt.scale * 0.94f, exitFraction)
-                            scaleX = finalScale
-                            scaleY = finalScale
-                            translationX = bt.translationX + direction * backExitSlidePx * exitFraction
-                            translationY = bt.translationY
-                            alpha = if (closingFromPredictiveBack) t else 1f
-                            clip = bt.cornerRadiusPx > 0.5f
-                            shape = RoundedCornerShape(bt.cornerRadiusPx)
-                            shadowElevation = backShadowPx * bt.easedProgress * t
-                        } else {
-                            translationX = size.width * (1f - t)
-                            shadowElevation = backShadowPx * (1f - t) * t * 4f
                         }
                     }
             ) {

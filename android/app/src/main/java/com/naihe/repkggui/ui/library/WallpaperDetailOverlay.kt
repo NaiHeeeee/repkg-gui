@@ -44,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -54,8 +55,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -66,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -94,9 +98,14 @@ import com.naihe.repkggui.ui.components.IosConfirmation
 import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
+import com.naihe.repkggui.ui.components.computeDetailScrimAlpha
 import com.naihe.repkggui.ui.components.computePredictiveBackTransform
+import com.naihe.repkggui.ui.components.easePredictiveBackProgress
+import com.naihe.repkggui.ui.components.predictiveBackEdgeOutlineAlpha
+import com.naihe.repkggui.ui.components.rememberDisplayCornerRadiusPx
 import com.naihe.repkggui.ui.dock.LiquidGlassCircleIconButton
 import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
+import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -168,7 +177,8 @@ fun WallpaperDetailOverlay(
     onDeleteManaged: (WallpaperItem) -> Unit,
     isImportBusy: Boolean = false,
     deleteSourceOnImport: Boolean = false,
-    onImportToManaged: (WallpaperItem, Boolean) -> Unit = { _, _ -> }
+    onImportToManaged: (WallpaperItem, Boolean) -> Unit = { _, _ -> },
+    onDepthProgressChange: (Float) -> Unit = {}
 ) {
     val item = origin.item
     val context = LocalContext.current
@@ -183,6 +193,9 @@ fun WallpaperDetailOverlay(
     val latestIsOpen by rememberUpdatedState(isOpen)
     val latestOnCloseStarted by rememberUpdatedState(onCloseStarted)
     val latestOnDismissFinished by rememberUpdatedState(onDismissFinished)
+    val latestOnDepthProgressChange by rememberUpdatedState(onDepthProgressChange)
+    val isDarkTheme = LocalIsDarkTheme.current
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
 
     val progress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
     val backProgress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
@@ -195,6 +208,7 @@ fun WallpaperDetailOverlay(
     var actionDispatched by remember(item.id) { mutableStateOf(false) }
     var closeStartRect by remember { mutableStateOf<Rect?>(null) }
     var closeStartCornerPx by remember { mutableFloatStateOf(0f) }
+    var closeStartScrimScale by remember { mutableFloatStateOf(1f) }
     var pendingCloseVelocity by remember { mutableFloatStateOf(0f) }
     var lastKnownSlot by remember { mutableStateOf(origin.boundsInRoot) }
     var overlayPosition by remember { mutableStateOf(Offset.Zero) }
@@ -207,6 +221,9 @@ fun WallpaperDetailOverlay(
     val flingMinimum = with(density) { 18.dp.toPx() }
     val cardCornerPx = with(density) { 20.dp.toPx() }
     val pulledMaxCornerPx = with(density) { 28.dp.toPx() }
+    val displayCornerPx = rememberDisplayCornerRadiusPx(fallbackDp = 28.dp)
+    val backMaxCornerPx = maxOf(displayCornerPx, pulledMaxCornerPx)
+    val outlineStrokePx = with(density) { 1.dp.toPx() }
     val backEdgeMarginPx = with(density) { 8.dp.toPx() }
     val backMaxVerticalShiftPx = with(density) { 28.dp.toPx() }
     val shadowMinPx = with(density) { 4.dp.toPx() }
@@ -215,6 +232,20 @@ fun WallpaperDetailOverlay(
     val topChromeShiftPx = with(density) { 8.dp.toPx() }
     val bottomChromeShiftPx = with(density) { 18.dp.toPx() }
 
+    LaunchedEffect(progress, backProgress) {
+        snapshotFlow {
+            val p = progress.value.coerceIn(0f, 1f)
+            val backLift = easePredictiveBackProgress(backProgress.value) * 0.55f
+            val dragLift = (dragDistance / (pullThreshold * 2f)).coerceIn(0f, 1f) * 0.55f
+            (p * (1f - backLift) * (1f - dragLift)).coerceIn(0f, 1f)
+        }.collect { depth ->
+            latestOnDepthProgressChange(depth)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnDepthProgressChange(0f) }
+    }
+
     fun pulledGeometry(rootW: Float, rootH: Float, drag: Float): Pair<Rect, Float> {
         val pullFraction = (drag / (pullThreshold * 2f)).coerceIn(0f, 1f)
         val pullScale = 1f - 0.14f * pullFraction
@@ -222,7 +253,12 @@ fun WallpaperDetailOverlay(
         val h = rootH * pullScale
         val left = (rootW - w) * 0.5f
         val top = drag * 0.52f + (rootH - h) * 0.12f
-        return Rect(left, top, left + w, top + h) to (pulledMaxCornerPx * pullFraction)
+        val corner = if (pullFraction > 0.001f) {
+            lerp(displayCornerPx, backMaxCornerPx, pullFraction)
+        } else {
+            0f
+        }
+        return Rect(left, top, left + w, top + h) to corner
     }
 
     fun predictiveBackGeometry(rootW: Float, rootH: Float): Pair<Rect, Float> {
@@ -232,10 +268,11 @@ fun WallpaperDetailOverlay(
             rawProgress = backProgress.value,
             swipeEdge = backSwipeEdge,
             touchDeltaYPx = backTouchDeltaY,
-            minScale = 0.85f,
-            maxCornerPx = pulledMaxCornerPx,
+            minScale = 0.78f,
+            maxCornerPx = backMaxCornerPx,
             edgeMarginPx = backEdgeMarginPx,
-            maxVerticalShiftPx = backMaxVerticalShiftPx
+            maxVerticalShiftPx = backMaxVerticalShiftPx,
+            startCornerPx = displayCornerPx
         )
         return transform.rect to transform.cornerRadiusPx
     }
@@ -243,6 +280,7 @@ fun WallpaperDetailOverlay(
     fun triggerClose() {
         if (!latestIsOpen) return
         dragReboundJob?.cancel()
+        closeStartScrimScale = 1f
         pendingCloseVelocity = 0f
         latestOnCloseStarted()
     }
@@ -271,6 +309,8 @@ fun WallpaperDetailOverlay(
                 canPull = null
                 if (dragDistance <= 0.5f) return Velocity.Zero
                 if (dragDistance >= pullThreshold || (dragDistance >= flingMinimum && available.y >= flingThreshold)) {
+                    val pullFraction = (dragDistance / (pullThreshold * 2f)).coerceIn(0f, 1f)
+                    closeStartScrimScale = (1f - pullFraction).coerceIn(0f, 1f)
                     if (containerSizePx.width > 1f && containerSizePx.height > 1f) {
                         val (pulledRect, pulledCorner) = pulledGeometry(containerSizePx.width, containerSizePx.height, dragDistance)
                         closeStartRect = pulledRect
@@ -305,6 +345,7 @@ fun WallpaperDetailOverlay(
         if (isOpen) {
             actionDispatched = false
             pendingCloseVelocity = 0f
+            closeStartScrimScale = 1f
             dragReboundJob?.cancel()
             if (closeStartWeight.value > 0.001f) {
                 launch {
@@ -386,6 +427,7 @@ fun WallpaperDetailOverlay(
                 if (!isPredictiveBackActive) {
                     isPredictiveBackActive = true
                     dragReboundJob?.cancel()
+                    dragDistance = 0f
                     if (progress.isRunning && progress.value < 0.99f) {
                         progress.stop()
                         interruptedOpen = true
@@ -397,7 +439,9 @@ fun WallpaperDetailOverlay(
                 backProgress.snapTo(event.progress.coerceIn(0f, 1f))
             }
             isPredictiveBackActive = false
-            if (backProgress.value > 0.001f && containerSizePx.width > 1f && containerSizePx.height > 1f) {
+            val committedBack = backProgress.value.coerceIn(0f, 1f)
+            closeStartScrimScale = (1f - easePredictiveBackProgress(committedBack) * 0.68f).coerceIn(0f, 1f)
+            if (committedBack > 0.001f && containerSizePx.width > 1f && containerSizePx.height > 1f) {
                 val (backRect, backCorner) = predictiveBackGeometry(containerSizePx.width, containerSizePx.height)
                 closeStartRect = backRect
                 closeStartCornerPx = backCorner
@@ -458,10 +502,14 @@ fun WallpaperDetailOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val p = progress.value.coerceIn(0f, 1f)
-                    val pull = if (!latestIsOpen) 0f else (dragDistance / (pullThreshold * 2f)).coerceIn(0f, 1f)
-                    val backFade = if (!latestIsOpen) 0f else (backProgress.value.coerceIn(0f, 1f) * 0.45f)
-                    alpha = (0.36f * p * (1f - pull) * (1f - backFade)).coerceIn(0f, 1f)
+                    val pull = (dragDistance / (pullThreshold * 2f)).coerceIn(0f, 1f)
+                    alpha = computeDetailScrimAlpha(
+                        openProgress = progress.value,
+                        dragFraction = pull,
+                        backProgress = backProgress.value,
+                        capturedCloseScrimScale = closeStartScrimScale,
+                        isOpen = latestIsOpen
+                    )
                 }
                 .background(Color.Black)
                 .then(
@@ -529,6 +577,52 @@ fun WallpaperDetailOverlay(
                     shadowElevation = lerp(shadowMinPx, shadowMaxPx, animP)
                 }
                 .background(pageBg)
+                .drawWithContent {
+                    drawContent()
+                    val backEased = easePredictiveBackProgress(backProgress.value)
+                    val pullFraction = (dragDistance / (pullThreshold * 2f)).coerceIn(0f, 1f)
+                    val closingActivity = if (!latestIsOpen) progress.value.coerceIn(0f, 1f) else 0f
+                    val edgeAlpha = predictiveBackEdgeOutlineAlpha(
+                        activityFraction = maxOf(backEased, pullFraction, closingActivity),
+                        isDarkTheme = isDarkTheme
+                    )
+                    if (edgeAlpha > 0.001f) {
+                        val animP = progress.value.coerceIn(0f, 1f)
+                        val src = lastKnownSlot
+                            .takeIf { it.width > 1f && it.height > 1f }
+                            ?.translate(-overlayPosition)
+                            ?: Rect(
+                                left = rootWidthPx * 0.25f,
+                                top = rootHeightPx * 0.35f,
+                                right = rootWidthPx * 0.75f,
+                                bottom = rootHeightPx * 0.35f + rootWidthPx * 0.5f
+                            )
+                        val fullRect = Rect(0f, 0f, rootWidthPx, rootHeightPx)
+                        val capturedRect = closeStartRect
+                        val capturedWeight = closeStartWeight.value.coerceIn(0f, 1f)
+                        val (targetRect, targetCornerPx) = when {
+                            backProgress.value > 0.001f -> predictiveBackGeometry(rootWidthPx, rootHeightPx)
+                            dragDistance > 0.5f -> pulledGeometry(rootWidthPx, rootHeightPx, dragDistance)
+                            capturedRect != null && capturedWeight > 0.001f -> {
+                                lerpRect(fullRect, capturedRect, capturedWeight) to (closeStartCornerPx * capturedWeight)
+                            }
+                            else -> fullRect to 0f
+                        }
+                        val currentWidth = lerp(src.width, targetRect.width, animP)
+                        val currentHeight = lerp(src.height, targetRect.height, animP)
+                        val currentCorner = lerp(cardCornerPx, targetCornerPx, animP)
+                        val scale = (currentWidth / rootWidthPx).coerceAtLeast(0.01f)
+                        val clipHeight = (currentHeight / scale).coerceIn(1f, rootHeightPx)
+                        val unscaledCorner = (currentCorner / scale).coerceAtLeast(0f)
+                        drawRoundRect(
+                            color = outlineColor.copy(alpha = edgeAlpha),
+                            topLeft = Offset.Zero,
+                            size = Size(size.width, clipHeight),
+                            cornerRadius = CornerRadius(unscaledCorner, unscaledCorner),
+                            style = Stroke(width = outlineStrokePx / scale)
+                        )
+                    }
+                }
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // Scrollable detail content recorded once at stable full-screen dimensions for Liquid Glass refraction.

@@ -2,9 +2,13 @@ package com.naihe.repkggui.ui.components
 
 import com.naihe.repkggui.ui.dock.LiquidGlassActionGroup
 import com.naihe.repkggui.ui.dock.LiquidGlassAction
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.vibrancy
@@ -24,6 +28,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -37,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.kyant.backdrop.Backdrop
 import com.naihe.repkggui.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 internal val IosNavigationBarHeight = 54.dp
 internal val IosActionGroupTitleInset = 96.dp
@@ -184,7 +194,36 @@ fun IosConfirmation(
     alternative: Pair<String, () -> Unit>? = null
 ) {
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        val backProgress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
+        val scope = rememberCoroutineScope()
+        val latestOnDismiss by rememberUpdatedState(onDismiss)
+        val maxShiftPx = with(LocalDensity.current) { 14.dp.toPx() }
+        PredictiveBackHandler { backEvents ->
+            try {
+                backEvents.collect { event ->
+                    backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                }
+                latestOnDismiss()
+            } catch (_: CancellationException) {
+                scope.launch {
+                    backProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f)
+                    )
+                }
+            }
+        }
+        Surface(
+            modifier = Modifier.graphicsLayer {
+                val transform = computeDialogBackTransform(backProgress.value, maxShiftPx)
+                scaleX = transform.scale
+                scaleY = transform.scale
+                translationY = transform.translationY
+                alpha = transform.alpha
+            },
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
             Column(Modifier.widthIn(max = 340.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Column(
                     Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
