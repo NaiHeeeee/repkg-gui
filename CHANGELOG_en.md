@@ -5,6 +5,25 @@
 All notable changes to **RePKG-GUI** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-19
+
+### Package browsing and selective extraction
+- Open the resource browser from wallpaper details or the manual extraction queue on Windows and Android. On Windows, you can also right-click a wallpaper card.
+- Browse PKG and MPKG folders, search paths, filter by type, review selections, or select all matching files. Preview images, TEX textures and text, and play supported audio and video.
+- Extract selected files or convert TEX textures directly to media. Selective exports track their output folders separately from one-click full extraction.
+
+### Windows
+- Use full-size images or videos from local wallpapers as the app background. Improved glass effects, native window materials and vertical spacing.
+- Click the title bar button or press F11 to show only the wallpaper in fullscreen. Press Esc or F11, or double-click to return.
+
+### Android
+- Added first-run permission guidance and a settings page for storage and media access.
+- Predictive back now reveals the previous screen as you swipe. Returning from a file preview preserves the list position and selection.
+
+### In-app updates
+- Download updates directly from Settings on installed Windows builds and Android. Windows also offers a download button in the update banner. Android shows download progress above the release notes.
+- When GitHub rate-limits API requests and no cached release is available, the app checks the official SHA-256 manifest for a matching installer or APK. Installation requires confirmation after verification.
+
 ## [1.4.1] - 2026-12-09
 
 ### Added · Cross-Platform Preview Engine & Android Managed Import Workflow

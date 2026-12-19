@@ -3313,7 +3313,7 @@ dependencies = [
 
 [[package]]
 name = "repkg-gui"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "chrono",
  "dirs 5.0.1",

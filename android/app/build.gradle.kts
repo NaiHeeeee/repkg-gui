@@ -54,8 +54,8 @@ android {
         applicationId = "com.naihe.repkggui"
         minSdk = 31
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.4.1"
+        versionCode = 6
+        versionName = "1.5.0"
 
         ndk {
             abiFilters += supportedAbis

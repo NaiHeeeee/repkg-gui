@@ -1,6 +1,6 @@
 [package]
 name = "repkg-gui"
-version = "1.4.1"
+version = "1.5.0"
 description = "repkg-gui"
 authors = ["NaiHe"]
 edition = "2021"
