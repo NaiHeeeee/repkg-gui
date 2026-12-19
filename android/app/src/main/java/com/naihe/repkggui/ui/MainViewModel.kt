@@ -9,6 +9,8 @@ import com.naihe.repkggui.BuildConfig
 import com.naihe.repkggui.R
 import com.naihe.repkggui.core.AgeRatingFilter
 import com.naihe.repkggui.core.AppLanguage
+import com.naihe.repkggui.core.AppPermissions
+import com.naihe.repkggui.core.AppPermissionsSnapshot
 import com.naihe.repkggui.core.AppSettings
 import com.naihe.repkggui.core.AppUpdateInstaller
 import com.naihe.repkggui.core.ExtractedRecordAvailability
@@ -91,8 +93,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val extractedRecords: StateFlow<Map<String, ExtractedWallpaperRecord>> = extractedStore.records
     val rootStatus: StateFlow<RootStatus> = RootRepkgClient.status
 
-    private val _hasAllFilesAccess = MutableStateFlow(StorageAccess.hasAllFilesAccess())
-    val hasAllFilesAccess: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
+    private val _permissions = MutableStateFlow(AppPermissions.snapshot(appContext))
+    val permissions: StateFlow<AppPermissionsSnapshot> = _permissions.asStateFlow()
+
+    val hasAllFilesAccess: StateFlow<Boolean> = permissions
+        .map { it.allFilesAccessGranted }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = _permissions.value.allFilesAccessGranted
+        )
+
+    private val _showFirstRunPermissions = MutableStateFlow(false)
+    val showFirstRunPermissions: StateFlow<Boolean> = _showFirstRunPermissions.asStateFlow()
+
+    private val _notificationPermissionPreviouslyRequested = MutableStateFlow(false)
+    val notificationPermissionPreviouslyRequested: StateFlow<Boolean> =
+        _notificationPermissionPreviouslyRequested.asStateFlow()
+
+    private val _mediaPermissionPreviouslyRequested = MutableStateFlow(false)
+    val mediaPermissionPreviouslyRequested: StateFlow<Boolean> =
+        _mediaPermissionPreviouslyRequested.asStateFlow()
+
+    private val _notificationAttemptedInOnboarding = MutableStateFlow(false)
+    val notificationAttemptedInOnboarding: StateFlow<Boolean> =
+        _notificationAttemptedInOnboarding.asStateFlow()
+
+    private val _mediaAttemptedInOnboarding = MutableStateFlow(false)
+    val mediaAttemptedInOnboarding: StateFlow<Boolean> =
+        _mediaAttemptedInOnboarding.asStateFlow()
 
     private val _blockedRootPaths = MutableStateFlow<List<String>>(emptyList())
     val blockedRootPaths: StateFlow<List<String>> = _blockedRootPaths.asStateFlow()
@@ -192,6 +221,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch(Dispatchers.IO) { extractedStore.loadIfNeeded() }
         viewModelScope.launch {
+            val onboarding = settingsStore.permissionOnboardingFlow.first()
+            _notificationPermissionPreviouslyRequested.value = onboarding.notificationPermissionRequested
+            _mediaPermissionPreviouslyRequested.value = onboarding.mediaPermissionRequested
+            val currentPermissions = AppPermissions.snapshot(appContext)
+            _permissions.value = currentPermissions
+            if (AppPermissions.shouldShowFirstRunOnboarding(onboarding.onboardingCompleted, currentPermissions)) {
+                _showFirstRunPermissions.value = true
+            } else if (!onboarding.onboardingCompleted && currentPermissions.hasAllCorePermissions) {
+                settingsStore.markPermissionOnboardingCompleted()
+            }
+        }
+        viewModelScope.launch {
             val initial = settingsStore.settingsFlow.first()
             refreshLibraryInternal(initial)
             if (initial.autoCheckUpdates && !autoUpdateChecked) {
@@ -216,13 +257,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedTab.value = index.coerceIn(0, 2)
     }
 
-    fun refreshStoragePermission() {
-        val prev = _hasAllFilesAccess.value
-        val now = StorageAccess.hasAllFilesAccess()
-        _hasAllFilesAccess.value = now
+    fun refreshPermissions() {
+        val prev = _permissions.value
+        val now = AppPermissions.snapshot(appContext)
+        _permissions.value = now
+        refreshUpdateInstallPermission()
         refreshExtractedRecords()
-        if (!prev && now) {
+        if ((!prev.allFilesAccessGranted && now.allFilesAccessGranted) ||
+            (!prev.mediaAccessGranted && now.mediaAccessGranted)
+        ) {
             refreshLibrary()
+        }
+    }
+
+    fun markNotificationPermissionRequested(fromOnboarding: Boolean = false) {
+        if (fromOnboarding) {
+            _notificationAttemptedInOnboarding.value = true
+        }
+        if (!_notificationPermissionPreviouslyRequested.value) {
+            _notificationPermissionPreviouslyRequested.value = true
+            viewModelScope.launch {
+                settingsStore.markNotificationPermissionRequested()
+            }
+        }
+    }
+
+    fun markMediaPermissionRequested(fromOnboarding: Boolean = false) {
+        if (fromOnboarding) {
+            _mediaAttemptedInOnboarding.value = true
+        }
+        if (!_mediaPermissionPreviouslyRequested.value) {
+            _mediaPermissionPreviouslyRequested.value = true
+            viewModelScope.launch {
+                settingsStore.markMediaPermissionRequested()
+            }
+        }
+    }
+
+    fun completePermissionOnboarding() {
+        _showFirstRunPermissions.value = false
+        _notificationAttemptedInOnboarding.value = false
+        _mediaAttemptedInOnboarding.value = false
+        viewModelScope.launch {
+            settingsStore.markPermissionOnboardingCompleted()
         }
     }
 

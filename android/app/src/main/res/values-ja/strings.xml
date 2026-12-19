@@ -339,4 +339,37 @@
     <string name="update_size_fmt">%1$.1f MB</string>
     <string name="update_progress_fmt">%1$s / %2$s</string>
     <string name="update_percent_fmt">%1$d%%</string>
+
+    <!-- Permissions & First-Run Onboarding -->
+    <string name="settings_sec_permissions">権限</string>
+    <string name="settings_permissions_title">権限設定</string>
+    <string name="settings_permissions_missing_storage">すべてのファイルへのアクセスが必要です</string>
+    <string name="settings_permissions_summary_fmt">%1$d/%2$d 件許可済み</string>
+    <string name="perm_settings_intro">RePKG-GUI が使用するシステム権限を確認・管理します。各項目をタップすると許可またはシステム設定を開けます。</string>
+    <string name="perm_section_core">基本権限</string>
+    <string name="perm_section_optional">オプションと高度な権限</string>
+    <string name="perm_section_optional_short">オプション権限</string>
+    <string name="perm_section_system">システム</string>
+    <string name="perm_media_title">写真と動画</string>
+    <string name="perm_media_desc">端末内の壁紙画像・動画プレビューおよび抽出済みメディアを読み取ります。</string>
+    <string name="perm_notifications_title">通知</string>
+    <string name="perm_notifications_desc">バックグラウンドでの抽出やインポートの進捗と完了通知を表示します。</string>
+    <string name="perm_promoted_notifications_title">ライブアップデート通知</string>
+    <string name="perm_promoted_notifications_desc">抽出・インポートの進捗をライブアップデートで表示します。</string>
+    <string name="perm_promoted_notifications_need_base">ライブアップデート通知を使うには、先に通知権限を有効にしてください。</string>
+    <string name="perm_install_packages_title">アプリ更新のインストール</string>
+    <string name="perm_install_packages_desc">アプリ内でダウンロードした RePKG-GUI の更新パッケージを直接インストールできるようにします。</string>
+    <string name="perm_open_system_settings">システムのアプリ情報</string>
+    <string name="perm_open_system_settings_desc">Android のアプリ情報画面を開いてすべての権限を確認・変更します</string>
+    <string name="perm_open_settings_failed">システムの権限設定を開けませんでした。</string>
+    <string name="perm_status_granted">許可済み</string>
+    <string name="perm_status_partial">一部許可</string>
+    <string name="perm_status_not_granted">未許可</string>
+    <string name="perm_onboarding_title">RePKG-GUI へようこそ</string>
+    <string name="perm_onboarding_desc">ローカル壁紙の走査、バックグラウンド処理の通知、アプリ内更新のために以下の権限を許可してください。後から「設定 → 権限設定」でいつでも変更できます。</string>
+    <string name="perm_onboarding_next_notifications">通知を許可</string>
+    <string name="perm_onboarding_next_media">写真と動画を許可</string>
+    <string name="perm_onboarding_next_storage">ファイルアクセスを許可</string>
+    <string name="perm_onboarding_start">はじめる</string>
+    <string name="perm_onboarding_later">あとで設定</string>
 </resources>

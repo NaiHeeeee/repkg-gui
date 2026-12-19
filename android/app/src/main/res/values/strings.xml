@@ -340,4 +340,37 @@
     <string name="update_size_fmt">%1$.1f MB</string>
     <string name="update_progress_fmt">%1$s / %2$s</string>
     <string name="update_percent_fmt">%1$d%%</string>
+
+    <!-- Permissions & First-Run Onboarding -->
+    <string name="settings_sec_permissions">Permissions</string>
+    <string name="settings_permissions_title">App Permissions</string>
+    <string name="settings_permissions_missing_storage">All Files Access required</string>
+    <string name="settings_permissions_summary_fmt">%1$d of %2$d granted</string>
+    <string name="perm_settings_intro">Manage system permissions used by RePKG-GUI. Tap any item to grant or change it in Android settings.</string>
+    <string name="perm_section_core">Core Permissions</string>
+    <string name="perm_section_optional">Optional &amp; Advanced</string>
+    <string name="perm_section_optional_short">Optional Permissions</string>
+    <string name="perm_section_system">System</string>
+    <string name="perm_media_title">Photos &amp; Videos</string>
+    <string name="perm_media_desc">Read and manage extracted wallpaper images and videos in local media storage.</string>
+    <string name="perm_notifications_title">Notifications</string>
+    <string name="perm_notifications_desc">Show background progress and completion alerts while extracting or importing wallpapers.</string>
+    <string name="perm_promoted_notifications_title">Live Update Notifications</string>
+    <string name="perm_promoted_notifications_desc">Show extraction and import progress as Android Live Updates.</string>
+    <string name="perm_promoted_notifications_need_base">Enable Notifications first to use Android Live Updates.</string>
+    <string name="perm_install_packages_title">Install App Updates</string>
+    <string name="perm_install_packages_desc">Allow installing downloaded RePKG-GUI updates directly inside the app.</string>
+    <string name="perm_open_system_settings">System App Info</string>
+    <string name="perm_open_system_settings_desc">Open Android App Info to inspect or revoke all permissions</string>
+    <string name="perm_open_settings_failed">Unable to open Android permission settings.</string>
+    <string name="perm_status_granted">Granted</string>
+    <string name="perm_status_partial">Limited</string>
+    <string name="perm_status_not_granted">Not granted</string>
+    <string name="perm_onboarding_title">Welcome to RePKG-GUI</string>
+    <string name="perm_onboarding_desc">Grant the permissions below to scan local wallpapers, show background task notifications, and install updates. You can change these anytime in Settings → App Permissions.</string>
+    <string name="perm_onboarding_next_notifications">Allow Notifications</string>
+    <string name="perm_onboarding_next_media">Allow Photos &amp; Videos</string>
+    <string name="perm_onboarding_next_storage">Allow All Files Access</string>
+    <string name="perm_onboarding_start">Get Started</string>
+    <string name="perm_onboarding_later">Set Up Later</string>
 </resources>

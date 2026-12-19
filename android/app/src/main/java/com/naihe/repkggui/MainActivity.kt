@@ -73,13 +73,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.naihe.repkggui.core.AppLanguage
+import com.naihe.repkggui.core.AppPermissions
 import com.naihe.repkggui.core.ExtractedRecordAvailability
+import com.naihe.repkggui.core.RuntimePermissionAction
 import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.ui.MainViewModel
 import com.naihe.repkggui.ui.components.FloatingExtractionPill
@@ -96,6 +99,7 @@ import com.naihe.repkggui.ui.library.WallpaperLaunchOrigin
 import com.naihe.repkggui.ui.library.markDetailSessionClosing
 import com.naihe.repkggui.ui.library.openOrReopenDetailSession
 import com.naihe.repkggui.ui.library.removeDetailSession
+import com.naihe.repkggui.ui.settings.FirstRunPermissionsSheet
 import com.naihe.repkggui.ui.settings.SettingsPage
 import com.naihe.repkggui.ui.settings.SettingsScreen
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
@@ -110,7 +114,15 @@ class MainActivity : AppCompatActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* extraction service still works regardless */ }
+    ) {
+        viewModel.refreshPermissions()
+    }
+
+    private val mediaPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshPermissions()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -157,7 +169,13 @@ class MainActivity : AppCompatActivity() {
 
                 RePkgAppScaffold(
                     viewModel = viewModel,
-                    onEnsureNotificationPermission = { ensureNotificationPermission() }
+                    onEnsureNotificationPermission = { ensureNotificationPermission() },
+                    onRequestNotificationPermission = { fromOnboarding ->
+                        requestNotificationPermissionFromUi(fromOnboarding)
+                    },
+                    onRequestMediaPermission = { fromOnboarding ->
+                        requestMediaPermissionFromUi(fromOnboarding)
+                    }
                 )
             }
         }
@@ -166,7 +184,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         ExtractionNotifications.clearFinishedIfIdle(this)
-        viewModel.refreshStoragePermission()
+        viewModel.refreshPermissions()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -219,7 +237,73 @@ class MainActivity : AppCompatActivity() {
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
+                viewModel.markNotificationPermissionRequested()
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionFromUi(fromOnboarding: Boolean) {
+        val snapshot = AppPermissions.snapshot(this)
+        val runtimeGranted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        val shouldShowRationale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ActivityCompat.shouldShowRequestPermissionRationale(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        } else {
+            false
+        }
+        val action = AppPermissions.resolveNotificationAction(
+            sdkInt = Build.VERSION.SDK_INT,
+            granted = snapshot.notificationsGranted || runtimeGranted,
+            previouslyRequested = viewModel.notificationPermissionPreviouslyRequested.value,
+            shouldShowRationale = shouldShowRationale
+        )
+        when {
+            action == RuntimePermissionAction.REQUEST_RUNTIME &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                viewModel.markNotificationPermissionRequested(fromOnboarding = fromOnboarding)
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            else -> {
+                if (fromOnboarding) {
+                    viewModel.markNotificationPermissionRequested(fromOnboarding = true)
+                }
+                if (!AppPermissions.openNotificationSettings(this)) {
+                    viewModel.showMessage(getString(R.string.perm_open_settings_failed))
+                }
+            }
+        }
+    }
+
+    private fun requestMediaPermissionFromUi(fromOnboarding: Boolean) {
+        val state = AppPermissions.mediaAccessState(this)
+        val permissions = AppPermissions.mediaPermissionsForSdk(Build.VERSION.SDK_INT)
+        val shouldShowRationale = permissions.any { permission ->
+            ActivityCompat.shouldShowRequestPermissionRationale(this, permission)
+        }
+        val action = AppPermissions.resolveMediaAction(
+            state = state,
+            previouslyRequested = viewModel.mediaPermissionPreviouslyRequested.value,
+            shouldShowRationale = shouldShowRationale
+        )
+        when (action) {
+            RuntimePermissionAction.REQUEST_RUNTIME -> {
+                viewModel.markMediaPermissionRequested(fromOnboarding = fromOnboarding)
+                mediaPermissionLauncher.launch(permissions)
+            }
+            RuntimePermissionAction.OPEN_SYSTEM_SETTINGS -> {
+                if (fromOnboarding) {
+                    viewModel.markMediaPermissionRequested(fromOnboarding = true)
+                }
+                if (!AppPermissions.openAppDetailsSettings(this)) {
+                    viewModel.showMessage(getString(R.string.perm_open_settings_failed))
+                }
             }
         }
     }
@@ -251,7 +335,9 @@ private sealed interface ExtractionSlot {
 @Composable
 private fun RePkgAppScaffold(
     viewModel: MainViewModel,
-    onEnsureNotificationPermission: () -> Unit
+    onEnsureNotificationPermission: () -> Unit,
+    onRequestNotificationPermission: (fromOnboarding: Boolean) -> Unit,
+    onRequestMediaPermission: (fromOnboarding: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val openFolderUnavailable = stringResource(R.string.extract_no_app_for_folder)
@@ -259,8 +345,13 @@ private fun RePkgAppScaffold(
     val extractedFolderUnavailable = stringResource(R.string.detail_extracted_folder_unavailable)
     val shareZipFailed = stringResource(R.string.extract_share_zip_failed)
     val pathCopiedMessage = stringResource(R.string.detail_path_copied)
+    val openPermSettingsFailed = stringResource(R.string.perm_open_settings_failed)
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    val showFirstRunPermissions by viewModel.showFirstRunPermissions.collectAsStateWithLifecycle()
+    val notificationAttemptedInOnboarding by viewModel.notificationAttemptedInOnboarding.collectAsStateWithLifecycle()
+    val mediaAttemptedInOnboarding by viewModel.mediaAttemptedInOnboarding.collectAsStateWithLifecycle()
     val allWallpapers by viewModel.allWallpapers.collectAsStateWithLifecycle()
     val isScanningLibrary by viewModel.isScanningLibrary.collectAsStateWithLifecycle()
     val extractionState by viewModel.extractionState.collectAsStateWithLifecycle()
@@ -463,7 +554,9 @@ private fun RePkgAppScaffold(
                             bottomInset = bottomInset,
                             page = settingsPage,
                             onNavigate = { settingsPage = it },
-                            isActive = selectedTab == 2 && !hasOpenDetail
+                            isActive = selectedTab == 2 && !hasOpenDetail,
+                            onRequestNotificationPermission = { onRequestNotificationPermission(false) },
+                            onRequestMediaPermission = { onRequestMediaPermission(false) }
                         )
                     }
                 }
@@ -690,5 +783,32 @@ private fun RePkgAppScaffold(
                 }
             }
         }
+    }
+
+    if (showFirstRunPermissions) {
+        FirstRunPermissionsSheet(
+            snapshot = permissions,
+            notificationAttemptedInSession = notificationAttemptedInOnboarding,
+            mediaAttemptedInSession = mediaAttemptedInOnboarding,
+            onRefreshPermissions = viewModel::refreshPermissions,
+            onRequestAllFilesAccess = {
+                if (!AppPermissions.openAllFilesAccessSettings(context)) {
+                    postTopNotice(openPermSettingsFailed, isError = true)
+                }
+            },
+            onRequestMediaAccess = { onRequestMediaPermission(true) },
+            onRequestNotifications = { onRequestNotificationPermission(true) },
+            onRequestPromotedNotifications = {
+                if (!AppPermissions.openPromotedNotificationSettings(context)) {
+                    postTopNotice(openPermSettingsFailed, isError = true)
+                }
+            },
+            onRequestInstallPackages = {
+                if (!AppPermissions.openInstallUnknownAppsSettings(context)) {
+                    postTopNotice(openPermSettingsFailed, isError = true)
+                }
+            },
+            onComplete = viewModel::completePermissionOnboarding
+        )
     }
 }

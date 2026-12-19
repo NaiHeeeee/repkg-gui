@@ -142,6 +142,12 @@ data class AppSettings(
     }
 }
 
+data class PermissionOnboardingState(
+    val onboardingCompleted: Boolean = false,
+    val notificationPermissionRequested: Boolean = false,
+    val mediaPermissionRequested: Boolean = false
+)
+
 class SettingsStore(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -170,10 +176,39 @@ class SettingsStore(private val context: Context) {
         val LIBRARY_SORT_MODE = stringPreferencesKey("library_sort_mode")
         val LIBRARY_SORT_DIRECTION = stringPreferencesKey("library_sort_direction")
         val DELETE_SOURCE_ON_LIBRARY_IMPORT = booleanPreferencesKey("delete_source_on_library_import")
+        val PERMISSION_ONBOARDING_COMPLETED = booleanPreferencesKey("permission_onboarding_completed")
+        val NOTIFICATION_PERMISSION_REQUESTED = booleanPreferencesKey("notification_permission_requested")
+        val MEDIA_PERMISSION_REQUESTED = booleanPreferencesKey("media_permission_requested")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         decodeFromPrefs(prefs)
+    }
+
+    val permissionOnboardingFlow: Flow<PermissionOnboardingState> = context.settingsDataStore.data.map { prefs ->
+        PermissionOnboardingState(
+            onboardingCompleted = prefs[Keys.PERMISSION_ONBOARDING_COMPLETED] ?: false,
+            notificationPermissionRequested = prefs[Keys.NOTIFICATION_PERMISSION_REQUESTED] ?: false,
+            mediaPermissionRequested = prefs[Keys.MEDIA_PERMISSION_REQUESTED] ?: false
+        )
+    }
+
+    suspend fun markPermissionOnboardingCompleted() {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.PERMISSION_ONBOARDING_COMPLETED] = true
+        }
+    }
+
+    suspend fun markNotificationPermissionRequested() {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.NOTIFICATION_PERMISSION_REQUESTED] = true
+        }
+    }
+
+    suspend fun markMediaPermissionRequested() {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.MEDIA_PERMISSION_REQUESTED] = true
+        }
     }
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
@@ -215,7 +250,19 @@ class SettingsStore(private val context: Context) {
 
     suspend fun resetToDefaults() {
         context.settingsDataStore.edit { prefs ->
+            val onboardingCompleted = prefs[Keys.PERMISSION_ONBOARDING_COMPLETED]
+            val notificationRequested = prefs[Keys.NOTIFICATION_PERMISSION_REQUESTED]
+            val mediaRequested = prefs[Keys.MEDIA_PERMISSION_REQUESTED]
             prefs.clear()
+            if (onboardingCompleted != null) {
+                prefs[Keys.PERMISSION_ONBOARDING_COMPLETED] = onboardingCompleted
+            }
+            if (notificationRequested != null) {
+                prefs[Keys.NOTIFICATION_PERMISSION_REQUESTED] = notificationRequested
+            }
+            if (mediaRequested != null) {
+                prefs[Keys.MEDIA_PERMISSION_REQUESTED] = mediaRequested
+            }
         }
     }
 

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
@@ -78,6 +79,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.naihe.repkggui.BuildConfig
 import com.naihe.repkggui.R
 import com.naihe.repkggui.core.AppLanguage
+import com.naihe.repkggui.core.AppPermissions
 import com.naihe.repkggui.core.AppSettings
 import com.naihe.repkggui.core.ExtractFilterMode
 import com.naihe.repkggui.core.StorageAccess
@@ -108,13 +110,17 @@ fun SettingsScreen(
     bottomInset: Dp,
     page: SettingsPage?,
     onNavigate: (SettingsPage?) -> Unit,
-    isActive: Boolean
+    isActive: Boolean,
+    onRequestNotificationPermission: () -> Unit = {},
+    onRequestMediaPermission: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val managedPickerUnsupported = stringResource(R.string.managed_picker_unsupported)
     val managedOpenUnavailable = stringResource(R.string.managed_open_unavailable)
     val linkOpenFailed = stringResource(R.string.settings_link_open_failed)
+    val openPermSettingsFailed = stringResource(R.string.perm_open_settings_failed)
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val liveAccentPreviewArgb by viewModel.liveAccentPreviewArgb.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
@@ -428,6 +434,33 @@ fun SettingsScreen(
                         }
                     }
 
+                    // Group 1.5: Permissions
+                    item {
+                        SettingsGroupCard(title = stringResource(R.string.settings_sec_permissions)) {
+                            val missingStorage = !permissions.allFilesAccessGranted
+                            SettingsNavRow(
+                                icon = Icons.Rounded.Security,
+                                title = stringResource(R.string.settings_permissions_title),
+                                subtitle = if (missingStorage) {
+                                    stringResource(R.string.settings_permissions_missing_storage)
+                                } else {
+                                    stringResource(
+                                        R.string.settings_permissions_summary_fmt,
+                                        permissions.grantedManagedCount,
+                                        permissions.totalManagedCount
+                                    )
+                                },
+                                iconTint = if (missingStorage) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                iconBg = if (missingStorage) {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                },
+                                onClick = { onNavigate(SettingsPage.PERMISSIONS) }
+                            )
+                        }
+                    }
+
                     // Group 2: Root & Directories
                     item {
                         SettingsGroupCard(title = stringResource(R.string.settings_sec_directories)) {
@@ -658,6 +691,35 @@ fun SettingsScreen(
                                 onUpdateSettings = viewModel::updateSettings,
                                 onLiveAccentPreview = viewModel::setLiveAccentPreview,
                                 onCommitCustomAccent = viewModel::commitCustomAccent
+                            )
+                            SettingsPage.PERMISSIONS -> PermissionsSettingsPage(
+                                snapshot = permissions,
+                                rootModeEnabled = settings.rootModeEnabled,
+                                rootSubtitle = rootSubtitle,
+                                onRefreshPermissions = viewModel::refreshPermissions,
+                                onRequestAllFilesAccess = {
+                                    if (!AppPermissions.openAllFilesAccessSettings(context)) {
+                                        viewModel.showMessage(openPermSettingsFailed)
+                                    }
+                                },
+                                onRequestMediaAccess = onRequestMediaPermission,
+                                onRequestNotifications = onRequestNotificationPermission,
+                                onRequestPromotedNotifications = {
+                                    if (!AppPermissions.openPromotedNotificationSettings(context)) {
+                                        viewModel.showMessage(openPermSettingsFailed)
+                                    }
+                                },
+                                onRequestInstallPackages = {
+                                    if (!AppPermissions.openInstallUnknownAppsSettings(context)) {
+                                        viewModel.showMessage(openPermSettingsFailed)
+                                    }
+                                },
+                                onRootModeChange = viewModel::setRootModeEnabled,
+                                onOpenAppDetails = {
+                                    if (!AppPermissions.openAppDetailsSettings(context)) {
+                                        viewModel.showMessage(openPermSettingsFailed)
+                                    }
+                                }
                             )
                             SettingsPage.SCAN_DIRECTORIES -> ScanDirectoriesPage(
                                 directories = settings.scanDirectories,

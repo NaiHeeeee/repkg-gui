@@ -27,6 +27,7 @@ import com.naihe.repkggui.ui.components.SettingsSwitchRow
 
 enum class SettingsPage(val title: Int) {
     APPEARANCE(R.string.settings_appearance_title),
+    PERMISSIONS(R.string.settings_permissions_title),
     SCAN_DIRECTORIES(R.string.settings_manage_dirs_title),
     MANAGED_DIRECTORY(R.string.settings_managed_dir),
     OUTPUT_DIRECTORY(R.string.settings_output_dir),

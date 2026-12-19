@@ -339,4 +339,37 @@
     <string name="update_size_fmt">%1$.1f MB</string>
     <string name="update_progress_fmt">%1$s / %2$s</string>
     <string name="update_percent_fmt">%1$d%%</string>
+
+    <!-- Permissions & First-Run Onboarding -->
+    <string name="settings_sec_permissions">权限</string>
+    <string name="settings_permissions_title">权限管理</string>
+    <string name="settings_permissions_missing_storage">缺少所有文件访问权限</string>
+    <string name="settings_permissions_summary_fmt">已授权 %1$d/%2$d 项</string>
+    <string name="perm_settings_intro">查看并管理 RePKG-GUI 所需的系统权限，点击对应项目即可授权或前往系统设置调整。</string>
+    <string name="perm_section_core">核心权限</string>
+    <string name="perm_section_optional">可选与高级权限</string>
+    <string name="perm_section_optional_short">可选权限</string>
+    <string name="perm_section_system">系统设置</string>
+    <string name="perm_media_title">照片和视频权限</string>
+    <string name="perm_media_desc">读取与管理本地壁纸图片、视频预览及提取后的媒体文件。</string>
+    <string name="perm_notifications_title">通知权限</string>
+    <string name="perm_notifications_desc">在后台提取或导入壁纸时显示实时进度与完成提醒。</string>
+    <string name="perm_promoted_notifications_title">实时更新通知</string>
+    <string name="perm_promoted_notifications_desc">以系统实时更新形式展示提取与导入进度。</string>
+    <string name="perm_promoted_notifications_need_base">需先开启通知权限后方可使用实时更新通知。</string>
+    <string name="perm_install_packages_title">安装应用更新</string>
+    <string name="perm_install_packages_desc">允许直接安装应用内下载的 RePKG-GUI 新版本安装包。</string>
+    <string name="perm_open_system_settings">系统应用详情</string>
+    <string name="perm_open_system_settings_desc">前往 Android 应用信息页统一查看或撤销权限</string>
+    <string name="perm_open_settings_failed">无法打开系统权限设置页。</string>
+    <string name="perm_status_granted">已授权</string>
+    <string name="perm_status_partial">部分授权</string>
+    <string name="perm_status_not_granted">未授权</string>
+    <string name="perm_onboarding_title">欢迎使用 RePKG-GUI</string>
+    <string name="perm_onboarding_desc">为确保正常扫描本地壁纸、展示后台任务通知及安装更新，建议授予以下权限。您也可以随时在「设置 → 权限管理」中调整。</string>
+    <string name="perm_onboarding_next_notifications">授予通知权限</string>
+    <string name="perm_onboarding_next_media">授予照片和视频权限</string>
+    <string name="perm_onboarding_next_storage">授予所有文件访问权限</string>
+    <string name="perm_onboarding_start">开始使用</string>
+    <string name="perm_onboarding_later">稍后设置</string>
 </resources>

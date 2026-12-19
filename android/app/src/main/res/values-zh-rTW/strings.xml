@@ -339,4 +339,37 @@
     <string name="update_size_fmt">%1$.1f MB</string>
     <string name="update_progress_fmt">%1$s / %2$s</string>
     <string name="update_percent_fmt">%1$d%%</string>
+
+    <!-- Permissions & First-Run Onboarding -->
+    <string name="settings_sec_permissions">權限</string>
+    <string name="settings_permissions_title">權限管理</string>
+    <string name="settings_permissions_missing_storage">缺少所有檔案存取權限</string>
+    <string name="settings_permissions_summary_fmt">已授權 %1$d/%2$d 項</string>
+    <string name="perm_settings_intro">查看並管理 RePKG-GUI 所需的系統權限，點擊對應項目即可授權或前往系統設定調整。</string>
+    <string name="perm_section_core">核心權限</string>
+    <string name="perm_section_optional">選用與進階權限</string>
+    <string name="perm_section_optional_short">選用權限</string>
+    <string name="perm_section_system">系統設定</string>
+    <string name="perm_media_title">相片和影片權限</string>
+    <string name="perm_media_desc">讀取與管理本機桌布圖片、影片預覽及提取後的媒體檔案。</string>
+    <string name="perm_notifications_title">通知權限</string>
+    <string name="perm_notifications_desc">於背景提取或匯入桌布時顯示即時進度與完成提醒。</string>
+    <string name="perm_promoted_notifications_title">即時更新通知</string>
+    <string name="perm_promoted_notifications_desc">以系統即時更新形式顯示提取與匯入進度。</string>
+    <string name="perm_promoted_notifications_need_base">需先開啟通知權限後才可使用即時更新通知。</string>
+    <string name="perm_install_packages_title">安裝應用程式更新</string>
+    <string name="perm_install_packages_desc">允許直接安裝應用程式內下載的 RePKG-GUI 新版本安裝檔。</string>
+    <string name="perm_open_system_settings">系統應用程式資訊</string>
+    <string name="perm_open_system_settings_desc">前往 Android 應用程式資訊頁統一查看或撤銷權限</string>
+    <string name="perm_open_settings_failed">無法開啟系統權限設定頁。</string>
+    <string name="perm_status_granted">已授權</string>
+    <string name="perm_status_partial">部分授權</string>
+    <string name="perm_status_not_granted">未授權</string>
+    <string name="perm_onboarding_title">歡迎使用 RePKG-GUI</string>
+    <string name="perm_onboarding_desc">為確保正常掃描本機桌布、顯示背景任務通知及安裝更新，建議授予以下權限。您也可以隨時在「設定 → 權限管理」中調整。</string>
+    <string name="perm_onboarding_next_notifications">授予通知權限</string>
+    <string name="perm_onboarding_next_media">授予相片和影片權限</string>
+    <string name="perm_onboarding_next_storage">授予所有檔案存取權限</string>
+    <string name="perm_onboarding_start">開始使用</string>
+    <string name="perm_onboarding_later">稍後設定</string>
 </resources>
