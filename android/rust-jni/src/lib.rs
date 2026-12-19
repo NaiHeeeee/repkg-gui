@@ -93,6 +93,7 @@ pub struct MobileExtractRequest {
     pub output_dir: String,
     #[serde(default)]
     pub staging_dir: Option<PathBuf>,
+    pub selection: Option<repkg_core::browser::Selection>,
     pub filter_mode: String,
     #[serde(default)]
     pub filter_exts: Vec<String>,
@@ -344,7 +345,10 @@ pub fn execute_mobile_extract(
     let core_req = ExtractRequest {
         input: input_path.to_path_buf(),
         output: staging.path().to_path_buf(),
-        filter,
+        filter: match &req.selection {
+            Some(s) => FilterMode::Selected { version: s.version.clone(), indices: s.indices.clone() },
+            None => filter,
+        },
         no_tex_convert: req.no_tex_convert,
         keep_raw_tex: req.keep_raw_tex,
         write_tex_json: req.write_tex_json,
@@ -389,7 +393,7 @@ pub fn execute_mobile_extract(
         serde_json::from_slice(clean).ok()
     });
 
-    if req.copy_project_files {
+    if req.copy_project_files && req.selection.is_none() {
         if let Some((source, bytes)) = project {
             if let Err(err) =
                 copy_project_files_to_staging(source, staging.path(), &bytes, project_info.as_ref())
@@ -495,6 +499,50 @@ fn jni_failure(env: &mut JNIEnv<'_>, message: &str) -> jstring {
         let _ = env.throw_new("java/lang/IllegalStateException", message);
     }
     std::ptr::null_mut()
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_mediaRange(
+    mut env: JNIEnv, _class: JClass, fd: jint, version: JString, index: jint,
+) -> jni::sys::jlongArray {
+    use std::os::fd::BorrowedFd;
+    let result = (|| -> Result<_, Box<dyn std::error::Error>> {
+        let version = String::from(env.get_string(&version)?);
+        if fd < 0 { return Err("Invalid file descriptor".into()); }
+        // Kotlin retains the ParcelFileDescriptor throughout this synchronous call.
+        let file = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?;
+        let Some(media) = repkg_core::browser::media_from_file(file.into(), &version, index as usize)? else {
+            return Ok(std::ptr::null_mut());
+        };
+        let range = env.new_long_array(2)?;
+        env.set_long_array_region(&range, 0, &[media.start as jlong, media.length as jlong])?;
+        Ok(range.into_raw())
+    })();
+    result.unwrap_or_else(|error| {
+        let _ = env.throw_new("java/io/IOException", error.to_string());
+        std::ptr::null_mut()
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_resources(
+    mut env: JNIEnv, _class: JClass, path: JString, version: JString, index: jint,
+) -> jni::sys::jbyteArray {
+    let result = (|| -> Result<_, Box<dyn std::error::Error>> {
+        let path = PathBuf::from(String::from(env.get_string(&path)?));
+        let bytes = if index == -1 {
+            serde_json::to_vec(&repkg_core::browser::list(&path)?)?
+        } else {
+            let version = String::from(env.get_string(&version)?);
+            repkg_core::browser::preview(&path, &version, index as usize)?
+        };
+        Ok(env.byte_array_from_slice(&bytes)?.into_raw())
+    })();
+    result.unwrap_or_else(|error| {
+        let _ = env.throw_new("java/io/IOException", error.to_string());
+        std::ptr::null_mut()
+    })
 }
 
 #[no_mangle]
@@ -1005,6 +1053,7 @@ mod tests {
             input_path: pkg_path.to_string_lossy().into_owned(),
             output_dir: out_dir.to_string_lossy().into_owned(),
             staging_dir: None,
+            selection: None,
             filter_mode: "all".into(),
             filter_exts: vec![],
             no_tex_convert: false,
@@ -1036,6 +1085,20 @@ mod tests {
         assert!(dest.join("preview.png").is_file());
         assert!(dest.join("asset.txt").is_file());
         assert!(dest.join("asset_1.txt").is_file());
+
+        let selected = MobileExtractRequest {
+            selection: Some(repkg_core::browser::Selection {
+                version: repkg_core::browser::list(&pkg_path).unwrap().version,
+                indices: vec![3],
+            }),
+            output_dir: root.path().join("partial").to_string_lossy().into_owned(),
+            filter_mode: "media".into(),
+            ..req
+        };
+        let resp = execute_mobile_extract(&selected, None, &mut |_| {});
+        assert!(resp.ok, "{:?}", resp.error);
+        assert_eq!(resp.extracted_files.len(), 1);
+        assert_eq!(fs::read(PathBuf::from(resp.output_dir).join("asset.txt")).unwrap(), b"second");
     }
 
     #[test]
@@ -1057,6 +1120,7 @@ mod tests {
             input_path: pkg_path.to_string_lossy().into_owned(),
             output_dir: out_dir.to_string_lossy().into_owned(),
             staging_dir: None,
+            selection: None,
             filter_mode: "all".into(),
             filter_exts: vec![],
             no_tex_convert: false,

@@ -715,6 +715,12 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("workshop-preview", |context, request, responder| {
             let library = context.app_handle().state::<WorkshopLibrary>();
             if context.webview_label() == "main" {
+                if request.uri().path().starts_with("/resource-") {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        responder.respond(extract_preview::serve_media(request));
+                    });
+                    return;
+                }
                 if let Some(item) = library.backgrounds.video(&library, request.uri().path()) {
                     tauri::async_runtime::spawn_blocking(move || {
                         responder.respond(wallpaper_background::serve(item, request));
@@ -761,6 +767,10 @@ pub fn run() {
             retry_extract_recovery,
             collect_extract_files,
             extract_preview::render_extract_preview,
+            extract_preview::list_resources,
+            extract_preview::open_resource_media,
+            extract_preview::close_resource_media,
+            extract_preview::preview_resource,
             get_file_info,
             import_to_wallpaper_editor,
             find_wallpaper_engine_steamapps,

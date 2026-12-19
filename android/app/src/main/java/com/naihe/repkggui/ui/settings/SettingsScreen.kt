@@ -61,10 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -72,7 +69,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -97,10 +93,9 @@ import com.naihe.repkggui.ui.components.SettingsGroupCard
 import com.naihe.repkggui.ui.components.SettingsGroupDivider
 import com.naihe.repkggui.ui.components.SettingsNavRow
 import com.naihe.repkggui.ui.components.SettingsSwitchRow
-import com.naihe.repkggui.ui.components.computeDetachedCornerRadiusPx
+import com.naihe.repkggui.ui.components.slideRevealBackground
+import com.naihe.repkggui.ui.components.slideRevealForeground
 import com.naihe.repkggui.ui.components.computeSettingsSlideRevealProgress
-import com.naihe.repkggui.ui.components.predictiveBackEdgeOutlineAlpha
-import com.naihe.repkggui.ui.components.rememberDisplayCornerRadiusPx
 import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
 import com.naihe.repkggui.ui.theme.findThemeColorPreset
 import com.naihe.repkggui.ui.theme.formatHexRgb
@@ -232,12 +227,6 @@ fun SettingsScreen(
     }
     val title = stringResource(R.string.settings_title)
     val statusBarsTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val density = LocalDensity.current
-    val isDarkTheme = LocalIsDarkTheme.current
-    val outlineColor = MaterialTheme.colorScheme.outlineVariant
-    val displayCornerPx = rememberDisplayCornerRadiusPx(fallbackDp = 28.dp)
-    val backShadowPx = with(density) { 18.dp.toPx() }
-    val outlineStrokePx = with(density) { 1.dp.toPx() }
 
     val scope = rememberCoroutineScope()
     val latestPage by rememberUpdatedState(page)
@@ -354,12 +343,9 @@ fun SettingsScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    if (renderedPage != null) {
-                        val effective = computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
-                        translationX = -size.width * 0.22f * effective
-                        alpha = lerp(1f, 0.78f, effective)
-                    }
+                .slideRevealBackground {
+                    if (renderedPage == null) 0f
+                    else computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
                 }
         ) {
             LazyColumn(
@@ -629,33 +615,8 @@ fun SettingsScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val effective = computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
-                        val reveal = (1f - effective).coerceIn(0f, 1f)
-                        val cornerPx = computeDetachedCornerRadiusPx(reveal, displayCornerPx, displayCornerPx)
-                        translationX = size.width * reveal
-                        clip = cornerPx > 0.5f
-                        if (clip) {
-                            shape = RoundedCornerShape(cornerPx)
-                        }
-                        shadowElevation = backShadowPx * (reveal * effective * 4f).coerceIn(0f, 1f)
-                    }
-                    .drawWithContent {
-                        drawContent()
-                        val effective = computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
-                        val reveal = (1f - effective).coerceIn(0f, 1f)
-                        val edgeAlpha = predictiveBackEdgeOutlineAlpha(
-                            activityFraction = (reveal * effective * 4f).coerceIn(0f, 1f),
-                            isDarkTheme = isDarkTheme
-                        )
-                        if (edgeAlpha > 0.001f) {
-                            val cornerPx = computeDetachedCornerRadiusPx(reveal, displayCornerPx, displayCornerPx)
-                            drawRoundRect(
-                                color = outlineColor.copy(alpha = edgeAlpha),
-                                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                                style = Stroke(width = outlineStrokePx)
-                            )
-                        }
+                    .slideRevealForeground {
+                        computeSettingsSlideRevealProgress(subpageTransition.value, backProgress.value)
                     }
             ) {
                 key(destination) {

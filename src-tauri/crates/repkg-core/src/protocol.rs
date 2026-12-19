@@ -4,6 +4,7 @@ use std::path::PathBuf;
 #[derive(Debug, Deserialize, Serialize)]
 pub enum FilterMode {
     All,
+    Selected { version: String, indices: Vec<usize> },
     Media,
     OnlyExts(Vec<String>),
     IgnoreExts(Vec<String>),

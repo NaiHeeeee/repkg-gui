@@ -621,6 +621,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return settingsStore.settingsFlow.first().also { updateManagedLibraryStats(it) }
     }
 
+    val resourceJob = MutableStateFlow<ExtractionJobItem?>(null)
+
+    fun extractResources(job: ExtractionJobItem) {
+        ExtractionCoordinator.startExtraction(appContext, listOf(job), settings.value)
+    }
+
     fun extractWallpaper(item: WallpaperItem) {
         val job = ExtractionJobItem(
             path = item.filePath,

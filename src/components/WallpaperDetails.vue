@@ -56,6 +56,7 @@
               class="glass-control w-full py-3 text-[var(--text-primary)] rounded-lg font-semibold transition-colors"
               >{{ t('buttons.open_wallpaper_folder') }}</button>
           <button v-if="selected?.previewKey" type="button" class="w-full py-3 rounded-lg glass-effect" @click="openPicker(selected)">{{ t('background.set') }}</button>
+          <button v-if="selected" class="w-full py-3 rounded-lg glass-effect" @click="resourceSource = selected">{{ t('resources.browse') }}</button>
           <button id="extract-btn" :disabled="extractionBusy" @click="selected && extractWallpaper(selected)" class="w-full py-3 rounded-lg btn-blue"
               >{{ t(extracting ? 'messages.extracting' : 'buttons.extract_start') }}</button>
           <button id="open-extract-folder-btn" @click="openExtractPath(settings['extract-path'])" class="w-full py-3 rounded-lg btn-green"
@@ -72,7 +73,7 @@ import { openPicker } from '../lib/wallpaper-background';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import { drawerOpen, detailsAnchor, closeDetails, selected } from '../lib/details';
-import { chooseExtractPath, restoreExtractPaths, extractWallpaper, extracting, extractionBusy, importWallpaper, importing, openExtractPath, openFolder } from '../lib/extraction';
+import { resourceSource, chooseExtractPath, restoreExtractPaths, extractWallpaper, extracting, extractionBusy, importWallpaper, importing, openExtractPath, openFolder } from '../lib/extraction';
 import { saveSetting, settings } from '../lib/settings';
 import { loadWallpaperPreview } from '../lib/workshop';
 

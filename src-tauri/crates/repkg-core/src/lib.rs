@@ -1,4 +1,5 @@
 pub mod background;
+pub mod browser;
 mod binary;
 mod dxt;
 mod ffi;
@@ -49,7 +50,7 @@ fn allows(filter: &FilterMode, extension: &str, raw_tex_media: bool) -> bool {
             .any(|item| item.eq_ignore_ascii_case(extension))
     };
     match filter {
-        FilterMode::All => true,
+        FilterMode::All | FilterMode::Selected { .. } => true,
         FilterMode::Media => {
             MEDIA_EXTENSIONS.contains(&extension) || (raw_tex_media && extension == "tex")
         }
@@ -110,6 +111,7 @@ fn extract_with_hooks(
     let root = request.output.canonicalize()?;
     let mut summary = ExtractSummary::default();
     match extension(&request.input).as_str() {
+        "tex" if matches!(request.filter, FilterMode::Selected { .. }) => return Err(invalid("Expected package")),
         "tex" => {
             let name = request
                 .input
@@ -135,7 +137,17 @@ fn extract_with_hooks(
             Ok(summary)
         }
         "pkg" | "mpkg" => {
-            let package = read_package(&mut input, false)?;
+            let mut package = read_package(&mut input, false)?;
+            if let FilterMode::Selected { version, indices } = &request.filter {
+                browser::verify(input.get_ref(), &package, version)?;
+                let selected: std::collections::HashSet<_> = indices.iter().copied().collect();
+                if selected.is_empty() || selected.len() != indices.len()
+                    || selected.iter().any(|&i| i >= package.entries.len()) {
+                    return Err(invalid("Invalid selection"));
+                }
+                package.entries = package.entries.into_iter().enumerate()
+                    .filter_map(|(i, entry)| selected.contains(&i).then_some(entry)).collect();
+            }
             let paths = package
                 .entries
                 .iter()
@@ -165,7 +177,7 @@ fn extract_with_hooks(
                 if raw {
                     input.seek(SeekFrom::Start(start))?;
                     let mut bytes = input.by_ref().take(u64::from(entry.length));
-                    if let Some(written) = write_output(&root, path, request.overwrite, |file| {
+                    if let Some(written) = write_output(&root, path, request, |file| {
                         let mut buffer = [0; 64 * 1024];
                         while bytes.limit() > 0 {
                             check_cancelled(cancel)?;
@@ -194,6 +206,7 @@ fn extract_with_hooks(
                             false,
                             &mut summary.extracted_files,
                         )?,
+                        Err(e) if matches!(request.filter, FilterMode::Selected { .. }) => return Err(e),
                         Err(_) => continue,
                     }
                 }
@@ -229,14 +242,14 @@ fn write_texture(
     })();
     let (converted, metadata) = match products {
         Ok(products) => products,
-        Err(_) if !standalone => return Ok(()),
+        Err(_) if !standalone && !matches!(request.filter, FilterMode::Selected { .. }) => return Ok(()),
         Err(error) => return Err(error),
     };
     if let Some(converted) = converted {
         if let Some(written) = write_output(
             root,
             &path.with_extension(converted.extension),
-            request.overwrite,
+            request,
             |file| file.write_all(&converted.bytes),
         )? {
             extracted_files.push(written);
@@ -246,7 +259,7 @@ fn write_texture(
         if let Some(written) = write_output(
             root,
             &path.with_extension("tex-json"),
-            request.overwrite,
+            request,
             |file| file.write_all(&metadata),
         )? {
             extracted_files.push(written);
@@ -276,7 +289,7 @@ fn safe_archive_path(path: &str) -> io::Result<PathBuf> {
 fn write_output(
     root: &Path,
     path: &Path,
-    overwrite: bool,
+    request: &ExtractRequest,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<Option<PathBuf>> {
     let mut directory = root.to_owned();
@@ -296,13 +309,25 @@ fn write_output(
             return Err(invalid("Output directory escapes extraction root"));
         }
     }
-    let target = directory.join(
+    let mut target = directory.join(
         path.file_name()
             .ok_or_else(|| invalid("Missing output name"))?,
     );
+    // A selection may contain duplicate names or a converted texture and its original PNG.
+    let selected = matches!(request.filter, FilterMode::Selected { .. });
+    if selected && target.try_exists()? {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let suffix = path.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+        for n in 1.. {
+            target = directory.join(format!("{stem}_{n}{suffix}"));
+            if !target.try_exists()? {
+                break;
+            }
+        }
+    }
     match fs::symlink_metadata(&target) {
         Ok(metadata) if !metadata.is_file() => return Err(invalid("Invalid extraction target")),
-        Ok(_) | Err(_) if !overwrite => {
+        Ok(_) | Err(_) if selected || !request.overwrite => {
             return match OpenOptions::new()
                 .write(true)
                 .create_new(true)

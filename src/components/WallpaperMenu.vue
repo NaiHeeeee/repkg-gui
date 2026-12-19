@@ -22,7 +22,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import type { CardSelection } from '../lib/details';
-import { extractWallpaper, importWallpaper, openExtractPath, openFolder, openWorkshop } from '../lib/extraction';
+import { resourceSource, extractWallpaper, importWallpaper, openExtractPath, openFolder, openWorkshop } from '../lib/extraction';
 import { openPicker } from '../lib/wallpaper-background';
 import { settings } from '../lib/settings';
 
@@ -31,10 +31,11 @@ const emit = defineEmits<{ close: [] }>();
 const menu = ref<HTMLElement>();
 const position = ref({ left: '0px', top: '0px' });
 const folderIcon = 'M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2ZM2 10h20';
-const actions: { key: TranslationKey; icon?: string; action: () => Promise<void> }[] = [
+const actions: { key: TranslationKey; icon?: string; action: () => void }[] = [
   { key: 'buttons.open_in_workshop', action: () => openWorkshop(props.selection.wallpaper) },
   { key: 'buttons.open_wallpaper_folder', icon: folderIcon, action: () => openFolder(props.selection.wallpaper.path) },
   { key: 'background.set', icon: 'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h1', action: () => openPicker(props.selection.wallpaper) },
+  { key: 'resources.browse', icon: 'M3 5h12M3 10h7M3 15h4M19 15a5 5 0 1 1-10 0 5 5 0 0 1 10 0Zm-1.5 3.5L21 22', action: () => { resourceSource.value = props.selection.wallpaper; } },
   { key: 'buttons.extract_start', icon: 'M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2zM14 2v6h6m-8 4v6m3-3-3-3-3 3', action: () => extractWallpaper(props.selection.wallpaper) },
   { key: 'buttons.open_extract_folder', icon: folderIcon, action: () => openExtractPath(settings['extract-path']) },
   { key: 'buttons.import_wallpaper_editor', icon: 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5ZM15 5l4 4', action: () => importWallpaper(props.selection.wallpaper) }
@@ -52,7 +53,7 @@ function place() {
   menu.value.querySelector('button')?.focus({ preventScroll: true });
 }
 
-function run(action: () => Promise<void>) {
+function run(action: () => void) {
   props.selection.anchor.focus({ preventScroll: true });
   emit('close');
   void action();

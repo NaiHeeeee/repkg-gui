@@ -173,6 +173,7 @@ fun WallpaperDetailOverlay(
     onDismissFinished: () -> Unit,
     onPathCopied: () -> Unit,
     onOpenExtractedFolder: (String) -> Unit,
+    onBrowse: (WallpaperItem) -> Unit,
     onExtract: (WallpaperItem) -> Unit,
     onDeleteManaged: (WallpaperItem) -> Unit,
     isImportBusy: Boolean = false,
@@ -814,6 +815,9 @@ fun WallpaperDetailOverlay(
                                     stringResource(R.string.detail_entries),
                                     stringResource(R.string.detail_entries_fmt, item.entryCount, item.texCount)
                                 )
+                                androidx.compose.material3.TextButton(onClick = { onBrowse(item) }, enabled = isOpen) {
+                                    Text(stringResource(R.string.resources_browse))
+                                }
                             }
                             SettingsGroupDivider(hasIcon = false)
                             DetailSpecRow(stringResource(R.string.detail_type), item.type ?: stringResource(R.string.detail_unknown))

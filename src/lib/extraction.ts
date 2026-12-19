@@ -10,6 +10,15 @@ import { defaultExtractPath, saveSetting, settings } from './settings';
 import type { Wallpaper } from './workshop';
 import { joinPath, normalizePath, steamappsFromPath } from './workshop';
 
+export interface ResourceSelection { version: string; indices: number[]; mediaOnly?: boolean }
+export const resourceSource = shallowRef<Wallpaper | PackageFile>();
+
+function recordResourceExport(selection: ResourceSelection | undefined, result: ExtractionResult) {
+  if (!selection || !result.publishedFiles) return;
+  try { localStorage.setItem('resource-export:' + selection.version, result.output); }
+  catch { /* A storage quota must not change the extraction result. */ }
+}
+
 export interface PackageFile {
   path: string;
   name: string;
@@ -137,15 +146,15 @@ async function retryRecovery(path: string) {
     await result(t('messages.recovery_retry_failed', { error: String(error) }), [], path);
   }
 }
-const extractOptions = () => ({
+const extractOptions = (mediaOnly = false) => ({
   only_images: settings['only-images'],
   filter_mode: settings['extract-filter-mode'],
   filter_exts: settings['extract-filter-exts'],
-  keep_raw_tex: settings['keep-raw-tex'],
-  write_tex_json: settings['write-tex-json'],
+  keep_raw_tex: !mediaOnly && settings['keep-raw-tex'],
+  write_tex_json: !mediaOnly && settings['write-tex-json'],
   copy_project: settings['copy-project-files'],
   use_project_name: settings['use-project-name'],
-  no_tex_convert: settings['no-tex-convert'],
+  no_tex_convert: !mediaOnly && settings['no-tex-convert'],
   single_dir: settings['ignore-dir-structure'],
   overwrite: settings['overwrite-files']
 });
@@ -188,7 +197,7 @@ async function openAfterExtraction(path: string | undefined) {
   if (path && settings['auto-open-extract-folder']) await openFolder(path, 3000);
 }
 
-export async function extractWallpaper(wallpaper: Wallpaper) {
+export async function extractWallpaper(wallpaper: Wallpaper, selection?: ResourceSelection) {
   if (extractionBusy.value) return;
   if (!isDesktop()) return notify(t('messages.desktop_only'));
   if (!wallpaper.path) return notify(t('messages.no_wallpaper_selected'));
@@ -232,11 +241,12 @@ export async function extractWallpaper(wallpaper: Wallpaper) {
     const extraction = await call('extract_pkg', {
       input: joinPath(wallpaper.path, 'scene.pkg'),
       options: {
-        ...extractOptions(), output: normalizePath(path),
+        ...extractOptions(selection?.mediaOnly), selection, output: normalizePath(path),
         folder_name: settings['create-folder-per-wallpaper'] ? wallpaper.id : null
       },
       jobId,
     });
+    recordResourceExport(selection, extraction);
     const blocked = blockedByRecovery(extraction);
     const warnings = extractionWarnings(extraction, extraction.skippedPaths);
     const retryPath = needsRecovery(extraction) ? path : undefined;
@@ -275,7 +285,7 @@ export async function extractWallpaper(wallpaper: Wallpaper) {
   }
 }
 
-export async function extractPackages(files: readonly PackageFile[]) {
+export async function extractPackages(files: readonly PackageFile[], selection?: ResourceSelection) {
   if (extractionBusy.value) return;
   if (!files.length) return notify(t('messages.select_pkg_files'));
   const path = settings['extract-path-manual'].trim();
@@ -302,7 +312,7 @@ export async function extractPackages(files: readonly PackageFile[]) {
     if (percent !== null) syncTaskbar('normal', percent);
   });
   try {
-    const options = extractOptions();
+    const options = extractOptions(selection?.mediaOnly);
     const separate = settings['create-folder-per-wallpaper'];
     const usedNames = new Set<string>();
     const outputs = new Set<string>();
@@ -346,9 +356,10 @@ export async function extractPackages(files: readonly PackageFile[]) {
       try {
         const extraction = await call('extract_pkg', {
           input: file.path,
-          options: { ...options, output: normalizePath(path), folder_name: folderName },
+          options: { ...options, selection, output: normalizePath(path), folder_name: folderName },
           jobId,
         });
+        recordResourceExport(selection, extraction);
         latestRecovery = extraction;
         extraction.skippedPaths.forEach(skipped => skippedPaths.add(skipped));
         if (blockedByRecovery(extraction)) {

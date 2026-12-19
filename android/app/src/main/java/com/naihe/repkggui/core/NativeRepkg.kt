@@ -24,6 +24,12 @@ object NativeRepkg {
     }
 
     @JvmStatic
+    external fun mediaRange(fd: Int, version: String, index: Int): LongArray?
+
+    @JvmStatic
+    external fun resources(path: String, version: String, index: Int): ByteArray
+
+    @JvmStatic
     external fun inspectPackage(path: String): String
 
     @JvmStatic
@@ -101,7 +107,11 @@ object NativeRepkg {
 }
 
 @Serializable
+data class ResourceSelection(val version: String, val indices: List<Int>, val mediaOnly: Boolean = false)
+
+@Serializable
 data class MobileExtractRequest(
+    val selection: ResourceSelection? = null,
     val inputPath: String,
     val outputDir: String,
     val stagingDir: String? = null,

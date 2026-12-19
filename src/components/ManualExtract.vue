@@ -24,6 +24,7 @@
                       <ExtractFilePreview v-if="desktop" :path="file.path" />
                       <span class="truncate" :title="file.path">{{ file.name }}</span>
                   </div>
+                  <button v-if="desktop && /\.m?pkg$/i.test(file.name)" class="shrink-0 rounded-lg px-3 py-2 glass-effect" @click.stop="resourceSource = file">{{ t('resources.browse') }}</button>
                   <span class="shrink-0 text-[var(--text-secondary)]">{{ (file.size / (1024 * 1024)).toFixed(2) }} MB</span>
               </div>
           </div>
@@ -59,7 +60,7 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { t } from '../i18n';
 import { call, isDesktop, selectFiles } from '../lib/desktop';
-import { chooseExtractPath, extractionBusy, extractPackages, manualExtracting, openExtractPath, restoreExtractPaths } from '../lib/extraction';
+import { resourceSource, chooseExtractPath, extractionBusy, extractPackages, manualExtracting, openExtractPath, restoreExtractPaths } from '../lib/extraction';
 import type { PackageFile } from '../lib/extraction';
 import { notify } from '../lib/notifications';
 import { saveSetting, settings } from '../lib/settings';

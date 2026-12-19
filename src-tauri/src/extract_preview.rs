@@ -7,6 +7,39 @@ use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::Path;
+use std::sync::Mutex;
+use tauri::http::{Request, Response};
+
+static PLAYBACK: Mutex<Option<(String, repkg_core::browser::Media)>> = Mutex::new(None);
+
+#[tauri::command]
+pub(crate) async fn open_resource_media(path: String, version: String, index: usize, token: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(media) = repkg_core::browser::open_media(Path::new(&path), &version, index)
+            .map_err(|e| e.to_string())? else { return Ok(false) };
+        *PLAYBACK.lock().map_err(|e| e.to_string())? = Some((token, media));
+        Ok(true)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) fn close_resource_media(token: String) {
+    if let Ok(mut session) = PLAYBACK.lock() {
+        if session.as_ref().is_some_and(|(key, _)| key == &token) {
+            *session = None;
+        }
+    }
+}
+
+pub(crate) fn serve_media(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let missing = || Response::builder().status(404).body(Vec::new()).unwrap();
+    let Ok(mut session) = PLAYBACK.lock() else { return missing() };
+    let Some((token, media)) = session.as_mut() else { return missing() };
+    if request.uri().path().strip_prefix("/resource-") != Some(token.as_str()) { return missing() }
+    let (length, mime) = (media.length, media.mime);
+    media.read(|file| crate::workshop_preview::serve_media(request, file, length, mime))
+        .unwrap_or_else(|_| missing())
+}
 
 const PREVIEW_EDGE: u32 = 720;
 const MAX_PREVIEW_BYTES: usize = 64 * 1024 * 1024;
@@ -20,6 +53,18 @@ pub(crate) async fn render_extract_preview(path: String) -> Result<tauri::ipc::R
     })
     .await
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn list_resources(path: String) -> Result<repkg_core::browser::Directory, String> {
+    tauri::async_runtime::spawn_blocking(move || repkg_core::browser::list(Path::new(&path)))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn preview_resource(path: String, version: String, index: usize) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || repkg_core::browser::preview(Path::new(&path), &version, index))
+        .await.map_err(|e| e.to_string())?.map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
 
 fn preview(path: &Path) -> Option<PreviewImage> {

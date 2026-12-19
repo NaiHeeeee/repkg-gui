@@ -130,6 +130,13 @@ class RootRepkgService : RootService() {
             }
         }
 
+        override fun resources(filePath: String, version: String, index: Int): ParcelFileDescriptor {
+            verifyCaller()
+            val file = requireAbsolutePath(filePath)
+            require(file.canonicalFile == file && file.extension.lowercase() in setOf("pkg", "mpkg"))
+            return bytePipe(NativeRepkg.resources(file.path, version, index))
+        }
+
         override fun openPackage(filePath: String): ParcelFileDescriptor? {
             verifyCaller()
             val file = requireAbsolutePath(filePath)
@@ -370,13 +377,15 @@ class RootRepkgService : RootService() {
         }
     }
 
-    private fun jsonPipe(json: String): ParcelFileDescriptor {
+    private fun jsonPipe(json: String): ParcelFileDescriptor = bytePipe(json.toByteArray())
+
+    private fun bytePipe(bytes: ByteArray): ParcelFileDescriptor {
         val (reader, writer) = ParcelFileDescriptor.createReliablePipe()
         try {
             pipeWriters.execute {
                 try {
-                    val output = FileOutputStream(writer.fileDescriptor).writer(Charsets.UTF_8)
-                    output.write(json)
+                    val output = FileOutputStream(writer.fileDescriptor)
+                    output.write(bytes)
                     output.flush()
                     writer.close()
                 } catch (error: IOException) {

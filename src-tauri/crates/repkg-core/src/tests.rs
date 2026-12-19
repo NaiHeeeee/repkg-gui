@@ -70,6 +70,79 @@ fn request(input: &Path, output: &Path) -> ExtractRequest {
 }
 
 #[test]
+fn browser_media_ranges_and_texture_export_are_exact() {
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("scene.pkg");
+    let video = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00".to_vec();
+    let tex = video_bytes_to_tex(video.clone(), Some(1), Some(1)).unwrap();
+    package(&input, vec![
+        PackageEntry::new("audio/song.OGG".into(), b"OggS".to_vec()),
+        PackageEntry::new("clip.webm".into(), b"webm".to_vec()),
+        PackageEntry::new("movie.tex".into(), serialized(&tex)),
+        PackageEntry::new("frame.tex".into(), serialized(&texture(TexImageContainerVersion::V2, TexFormat::R8, &[17; 16]))),
+    ]);
+    let listing = browser::list(&input).unwrap();
+    let v = &listing.version;
+    assert_eq!(listing.entries[0].kind, "audio");
+    assert_eq!(listing.entries[1].kind, "video");
+    for (i, expected) in [b"OggS".as_slice(), b"webm", video.as_slice()].iter().enumerate() {
+        let mut media = browser::open_media(&input, v, i).unwrap().unwrap();
+        let mut bytes = Vec::new();
+        media.read(|reader| reader.read_to_end(&mut bytes).unwrap()).unwrap();
+        assert_eq!(bytes, *expected);
+        let via_fd = browser::media_from_file(File::open(&input).unwrap(), v, i).unwrap().unwrap();
+        assert_eq!((via_fd.start, via_fd.length), (media.start, media.length));
+    }
+    assert!(browser::open_media(&input, v, 3).unwrap().is_none());
+    assert!(browser::open_media(&input, "stale", 0).is_err());
+    let mut req = request(&input, &root.path().join("out"));
+    req.filter = FilterMode::Selected { version: v.clone(), indices: vec![2, 3] };
+    extract_file(&req).unwrap();
+    assert_eq!(fs::read(req.output.join("movie.mp4")).unwrap(), video);
+    assert!(image::open(req.output.join("frame.png")).is_ok());
+    assert_eq!(fs::read_dir(req.output).unwrap().count(), 2);
+}
+
+#[test]
+fn resource_browser_selects_exact_index_and_rejects_stale_or_invalid_selection() {
+    let temp = tempfile::tempdir().unwrap();
+    for name in ["test.pkg", "test.mpkg"] {
+        let input = temp.path().join(name);
+        let output = temp.path().join(format!("out-{name}"));
+        package(&input, vec![
+            PackageEntry::new("dir/a.txt".into(), b"one".to_vec()),
+            PackageEntry::new("dir/a.txt".into(), b"two".to_vec()),
+            PackageEntry::new("dir/b.json".into(), vec![b'x'; 150_000]),
+        ]);
+        let listing = browser::list(&input).unwrap();
+        assert_eq!(listing.entries.len(), 3);
+        let version = listing.version;
+        assert_eq!(browser::preview(&input, &version, 1).unwrap(), b"two");
+        assert_eq!(browser::preview(&input, &version, 2).unwrap().len(), 128 * 1024);
+        assert!(browser::preview(&input, &version, 3).is_err());
+        let mut req = request(&input, &output);
+        for indices in [vec![], vec![1, 1], vec![3]] {
+            req.filter = FilterMode::Selected { version: version.clone(), indices };
+            assert!(extract_file(&req).is_err());
+        }
+        req.filter = FilterMode::Selected { version: version.clone(), indices: vec![1] };
+        let cancel = AtomicBool::new(true);
+        assert!(extract_file_with_hooks(&req, Some(&cancel), &mut |_| {}).is_err());
+        let result = extract_file_with_hooks(&req, None, &mut |p| assert_eq!(p.total, 1)).unwrap();
+        assert_eq!(result.extracted_files.len(), 1);
+        assert_eq!(fs::read(output.join("dir/a.txt")).unwrap(), b"two");
+        req.output = temp.path().join(format!("both-{name}"));
+        req.filter = FilterMode::Selected { version: version.clone(), indices: vec![0, 1] };
+        extract_file(&req).unwrap();
+        assert_eq!(fs::read(req.output.join("dir/a.txt")).unwrap(), b"one");
+        assert_eq!(fs::read(req.output.join("dir/a_1.txt")).unwrap(), b"two");
+        package(&input, vec![PackageEntry::new("new.txt".into(), vec![1])]);
+        assert!(browser::preview(&input, &version, 0).is_err());
+        assert!(extract_file(&req).is_err());
+    }
+}
+
+#[test]
 fn package_round_trip_supports_metadata_only_and_rejects_invalid_offsets() {
     let mut package = Package {
         magic: "PKGV0001".into(),

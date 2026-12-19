@@ -98,6 +98,7 @@ import com.naihe.repkggui.core.ExtractedRecordAvailability
 import com.naihe.repkggui.core.RuntimePermissionAction
 import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.ui.MainViewModel
+import com.naihe.repkggui.ui.components.slideRevealBackground
 import com.naihe.repkggui.ui.components.FloatingExtractionPill
 import com.naihe.repkggui.ui.components.FloatingImportPill
 import com.naihe.repkggui.ui.components.SELECTION_BACK_MAX_DOCK_PEEK
@@ -519,7 +520,9 @@ private fun RePkgAppScaffold(
         )
     }
 
-    val canPredictiveBackToLibrary = selectedTab != 0 &&
+    val resourceJob by viewModel.resourceJob.collectAsStateWithLifecycle()
+    val resourcePresence = remember(resourceJob) { Animatable(0f, visibilityThreshold = 0.001f) }
+    val canPredictiveBackToLibrary = resourceJob == null && selectedTab != 0 &&
         !hasOpenDetail &&
         !showFirstRunPermissions &&
         !(selectedTab == 2 && settingsPage != null)
@@ -609,7 +612,7 @@ private fun RePkgAppScaffold(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background
     ) { _ ->
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().slideRevealBackground { resourcePresence.value }) {
             // Content layer captured by Kyant0/AndroidLiquidGlass for real-time refraction behind the Dock
             Box(
                 modifier = Modifier
@@ -980,6 +983,11 @@ private fun RePkgAppScaffold(
                                 },
                                 onPathCopied = { postTopNotice(pathCopiedMessage) },
                                 onOpenExtractedFolder = ::openExtractedFolder,
+                                onBrowse = { item ->
+                                    viewModel.resourceJob.value = com.naihe.repkggui.service.ExtractionJobItem(
+                                        item.filePath, item.title, java.io.File(item.filePath).nameWithoutExtension, item.contentFingerprint
+                                    )
+                                },
                                 onExtract = { item ->
                                     onEnsureNotificationPermission()
                                     viewModel.extractWallpaper(item)
@@ -1007,6 +1015,21 @@ private fun RePkgAppScaffold(
                         }
                     }
                 }
+            }
+
+        }
+        Box(Modifier.fillMaxSize()) {
+            resourceJob?.let { job ->
+                com.naihe.repkggui.ui.ResourceBrowser(
+                    job, settings.rootModeEnabled, extractionState.isRunning, resourcePresence,
+                    onOpenOutput = ::openExtractedFolder,
+                    onClose = { viewModel.resourceJob.value = null },
+                    onExtract = { selection ->
+                        onEnsureNotificationPermission()
+                        viewModel.extractResources(job.copy(selection = selection))
+                        viewModel.resourceJob.value = null
+                    }
+                )
             }
 
             // Top floating Liquid Glass in-app notification capsule (never obstructs bottom Dock/actions)

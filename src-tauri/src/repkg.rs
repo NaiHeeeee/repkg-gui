@@ -127,6 +127,7 @@ pub struct ExtractOptions {
     #[serde(default)]
     pub only_images: bool,
     #[serde(default)]
+    pub selection: Option<repkg_core::browser::Selection>,
     pub filter_mode: Option<String>,
     #[serde(default)]
     pub filter_exts: Option<String>,
@@ -891,6 +892,9 @@ fn publication_is_blocked(target: &Path, is_directory: bool, blocked: &[PathBuf]
 }
 
 fn filter_mode(options: &ExtractOptions) -> Result<FilterMode, String> {
+    if let Some(s) = &options.selection {
+        return Ok(FilterMode::Selected { version: s.version.clone(), indices: s.indices.clone() });
+    }
     let extensions = || {
         options.filter_exts.as_deref().unwrap_or_default().split(',')
             .map(|ext| ext.trim().trim_start_matches('.').to_ascii_lowercase())
@@ -1154,7 +1158,7 @@ fn extract_package_with_hooks(
     let is_mpkg = input_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mpkg"));
     let is_package = is_mpkg || input_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pkg"));
     let use_project_name = options.use_project_name && options.folder_name.is_some() && is_package;
-    let project = if options.copy_project || use_project_name {
+    let project = if (options.copy_project && options.selection.is_none()) || use_project_name {
         let embedded = || {
             if !is_package {
                 return Ok(None);
@@ -1166,7 +1170,7 @@ fn extract_package_with_hooks(
             let path = source.join("project.json");
             match fs::read(&path) {
                 Ok(bytes) => Ok(Some((ProjectSource::Disk(source), bytes))),
-                Err(error) if options.copy_project && error.kind() != io::ErrorKind::NotFound => {
+                Err(error) if options.copy_project && options.selection.is_none() && error.kind() != io::ErrorKind::NotFound => {
                     Err(output_error(&path, error))
                 }
                 Err(_) => Ok(None),
@@ -1192,7 +1196,7 @@ fn extract_package_with_hooks(
     } else {
         options.folder_name.clone()
     };
-    let project_files = if let Some((source, project)) = project.filter(|_| options.copy_project) {
+    let project_files = if let Some((source, project)) = project.filter(|_| options.copy_project && options.selection.is_none()) {
         copy_project_files(
             source,
             staging.path(),
@@ -1640,6 +1644,7 @@ mod tests {
             output: output.to_string_lossy().into_owned(),
             folder_name: None,
             only_images: true,
+            selection: None,
             filter_mode: None,
             filter_exts: None,
             keep_raw_tex: false,
@@ -1780,6 +1785,26 @@ mod tests {
         assert_eq!(result.published_files, 2);
         assert!(output.join("surface/surface.png").is_file());
         assert!(output.join("surface/surface.tex-json").is_file());
+    }
+
+    #[test]
+    fn selected_entry_bypasses_media_filter_without_copying_siblings() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("scene.pkg");
+        write_package(&input);
+        fs::write(root.path().join("project.json"), b"{}").unwrap();
+        let output = root.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let mut opts = options(&output);
+        opts.copy_project = true;
+        opts.selection = Some(repkg_core::browser::Selection {
+            version: repkg_core::browser::list(&input).unwrap().version,
+            indices: vec![3],
+        });
+        let result = extract_fixture(input.to_str().unwrap(), &opts).unwrap();
+        assert_eq!(result.published_files, 1);
+        assert_eq!(fs::read(output.join("b/scene.json")).unwrap(), b"package metadata");
+        assert!(!output.join("project.json").exists());
     }
 
     #[test]
@@ -2577,6 +2602,7 @@ mod tests {
             output: output.to_string_lossy().into_owned(),
             folder_name: None,
             only_images: false,
+            selection: None,
             filter_mode: None,
             filter_exts: None,
             keep_raw_tex: true,
@@ -2620,6 +2646,7 @@ mod tests {
             output: output.to_string_lossy().into_owned(),
             folder_name: None,
             only_images: false,
+            selection: None,
             filter_mode: None,
             filter_exts: None,
             keep_raw_tex: true,

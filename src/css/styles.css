@@ -130,7 +130,7 @@ html.dark {
 
 .app-layout > main {
   min-height: 0;
-  margin-top: var(--titlebar-height);
+  margin-block: var(--titlebar-height);
 }
 
 /* 自定义滚动条 */
@@ -194,7 +194,7 @@ html.dark {
 }
 
 .app-layout .page {
-  padding: 1rem clamp(1.25rem, 2.5vw, 2rem) 3rem;
+  padding: 1rem clamp(1.25rem, 2.5vw, 2rem);
   scrollbar-gutter: stable both-edges;
 }
 
@@ -574,7 +574,8 @@ html:not(.glass-disabled) #titlebar > :first-child {
 }
 
 html:not(.glass-disabled) .app-layout > aside {
-  margin: calc(var(--titlebar-height) + 0.25rem) 0 var(--rail-gap) var(--rail-gap);
+  margin-block: calc(var(--titlebar-height) + 0.25rem);
+  margin-left: var(--rail-gap);
   padding: 0.75rem;
   border: 1px solid var(--glass-border);
   border-radius: 1rem;
@@ -882,6 +883,22 @@ button, a, [role="button"], [role="link"], select, .cursor-pointer {
 input[type="text"], input[type="number"], input[type="email"], input[type="password"], 
 input[type="url"], input[type="search"], textarea {
     cursor: text;
+}
+
+html.wallpaper-mode,
+html.wallpaper-mode body {
+  cursor: none;
+}
+
+html.wallpaper-mode body > :not(#custom-background),
+html.wallpaper-mode body > :not(#custom-background) * {
+  visibility: hidden !important;
+}
+
+html.wallpaper-mode #custom-background {
+  opacity: 1 !important;
+  z-index: 1;
+  background: black;
 }
 
 body:has(> #custom-background) {

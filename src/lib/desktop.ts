@@ -109,6 +109,10 @@ interface CommandResults {
   resolve_workshop_preview: boolean | null;
   get_file_info: FileInfo;
   collect_extract_files: ExtractFileEntry[];
+  list_resources: { version: string; entries: { path: string; size: number; kind: string }[] };
+  open_resource_media: boolean;
+  close_resource_media: void;
+  preview_resource: ArrayBuffer | number[];
   render_extract_preview: ArrayBuffer | number[];
   open_folder: void;
   open_shell: void;

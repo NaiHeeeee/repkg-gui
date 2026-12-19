@@ -1,0 +1,563 @@
+package com.naihe.repkggui.ui
+
+import android.content.Context
+import android.media.MediaPlayer
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleEventEffect
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.ParcelFileDescriptor
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.*
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.naihe.repkggui.ui.components.computeSettingsSlideRevealProgress
+import com.naihe.repkggui.ui.components.slideRevealForeground
+import com.naihe.repkggui.ui.components.slideRevealBackground
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.naihe.repkggui.R
+import com.naihe.repkggui.ui.dock.LiquidGlassAction
+import com.naihe.repkggui.ui.dock.LiquidGlassActionGroup
+import com.naihe.repkggui.ui.dock.LiquidGlassCircleIconButton
+import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
+import com.naihe.repkggui.core.NativeRepkg
+import com.naihe.repkggui.core.ResourceSelection
+import com.naihe.repkggui.core.StorageAccess
+import com.naihe.repkggui.root.RootRepkgClient
+import com.naihe.repkggui.service.ExtractionJobItem
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+private data class Directory(val version: String, val entries: List<Resource>)
+
+@Serializable
+private data class Resource(val path: String, val kind: String, val size: Long)
+
+private val previewLock = Mutex()
+
+private suspend fun readResource(context: Context, path: String, root: Boolean, version: String, index: Int): ByteArray {
+    if (StorageAccess.isRootProtectedPath(path, context.dataDir.absolutePath) || !File(path).canRead()) {
+        check(root) { "Root access required" }
+        val remote = checkNotNull(RootRepkgClient.ensureConnected(context.applicationContext))
+        return ParcelFileDescriptor.AutoCloseInputStream(remote.resources(path, version, index)).use { it.readBytes() }
+    }
+    return NativeRepkg.resources(path, version, index)
+}
+
+private class ResourcePage(
+    val folder: String,
+    val current: Int = -1,
+    val presence: Animatable<Float, AnimationVector1D> = Animatable(0f, visibilityThreshold = 0.001f)
+) {
+    val listState = LazyListState()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ResourceBrowser(
+    job: ExtractionJobItem, root: Boolean, busy: Boolean,
+    rootPresence: Animatable<Float, AnimationVector1D>,
+    onOpenOutput: (String) -> Unit, onClose: () -> Unit, onExtract: (ResourceSelection) -> Unit
+) {
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    val pages = remember(job) { mutableStateListOf(ResourcePage("", presence = rootPresence)) }
+    val top = pages.last()
+    var closing by remember { mutableStateOf(false) }
+    var closingAll by remember { mutableStateOf(false) }
+    var directory by remember(job) { mutableStateOf<Directory?>(null) }
+    var error by remember(job) { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var onlySelected by remember { mutableStateOf(false) }
+    var kind by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf(setOf<Int>()) }
+    val unavailable = stringResource(R.string.resources_unavailable)
+    LaunchedEffect(job, root) {
+        try {
+            directory = withContext(Dispatchers.IO) {
+                Json.decodeFromString<Directory>(readResource(context, job.path, root, "", -1).decodeToString())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: unavailable
+        }
+    }
+    LaunchedEffect(kind, query, onlySelected) { top.listState.scrollToItem(0) }
+    LaunchedEffect(top) {
+        top.presence.animateTo(1f, spring(0.94f, 460f))
+    }
+    fun open(page: ResourcePage) {
+        if (closing || pages.last() !== top) return
+        focus.clearFocus()
+        pages.add(page)
+    }
+    fun goBack(all: Boolean = false) {
+        if (closing || pages.last() !== top) return
+        closing = true
+        closingAll = all
+        focus.clearFocus()
+        scope.launch {
+            val presence = if (all) rootPresence else top.presence
+            presence.animateTo(0f, spring(0.95f, 480f))
+            if (all || pages.size == 1) onClose() else {
+                pages.removeAt(pages.lastIndex)
+                closing = false
+            }
+        }
+    }
+    PredictiveBackHandler { events ->
+        val start = top.presence.value
+        try {
+            events.collect {
+                if (!closing) top.presence.snapTo(computeSettingsSlideRevealProgress(start, it.progress))
+            }
+            goBack()
+        } catch (e: CancellationException) {
+            if (!closing && pages.last() === top) {
+                scope.launch { top.presence.animateTo(1f, spring(0.88f, 460f)) }
+            }
+            throw e
+        }
+    }
+
+    @Composable
+    fun Page(page: ResourcePage, modifier: Modifier) {
+        val folder = page.folder
+        val current = page.current
+        val listState = page.listState
+        Surface(modifier.fillMaxSize()) {
+            val background by rememberUpdatedState(MaterialTheme.colorScheme.surface)
+            val backdrop = rememberLayerBackdrop {
+                drawRect(background)
+                drawContent()
+            }
+            Box(Modifier.fillMaxSize().layerBackdrop(backdrop))
+            Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (current >= 0 || folder.isNotEmpty()) {
+                        LiquidGlassActionGroup(
+                            backdrop = backdrop,
+                            action = LiquidGlassAction(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.resources_back), { goBack() })
+                        )
+                    }
+                    Text(job.displayName, Modifier.weight(1f).padding(start = 4.dp),
+                        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    LiquidGlassActionGroup(
+                        backdrop = backdrop,
+                        action = LiquidGlassAction(Icons.Rounded.Close, stringResource(R.string.resources_close), { goBack(all = true) })
+                    )
+                }
+                val data = directory
+                if (data == null) {
+                    Text(error ?: stringResource(R.string.resources_loading))
+                    return@Column
+                }
+                val lastOutput = remember(data) {
+                    context.getSharedPreferences("resource_exports", Context.MODE_PRIVATE).getString(data.version, null)
+                }
+                val entries = data.entries
+                if (current >= 0) {
+                    val entry = entries[current]
+                    Text(entry.path.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("#" + (current + 1) + " · /" + entry.path.substringBeforeLast('/', ""),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    key(current) {
+                        ResourcePreview(job.path, root, data.version, current, entry, Modifier.weight(1f).fillMaxWidth())
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(current in selected, { selected = if (it) selected + current else selected - current })
+                        Text(android.text.format.Formatter.formatFileSize(context, entry.size), Modifier.weight(1f))
+                        if (entry.kind == "tex") {
+                            ConvertButton(stringResource(R.string.resources_convert), backdrop, !busy) {
+                                onExtract(ResourceSelection(data.version, listOf(current), mediaOnly = true))
+                            }
+                        }
+                    }
+                } else {
+                    val filtered = remember(data, query, folder, onlySelected, if (onlySelected) selected else null) {
+                        val term = query.trim()
+                        entries.indices.filter { i ->
+                            val e = entries[i]
+                            e.path.startsWith(folder) && e.path.contains(term, true) && (!onlySelected || i in selected)
+                        }
+                    }
+                    val counts = remember(filtered, data) { filtered.groupingBy { entries[it].kind }.eachCount() }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
+                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                            trailingIcon = if (query.isBlank()) null else ({
+                                IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, stringResource(R.string.extract_clear_queue)) }
+                            }),
+                            shape = MaterialTheme.shapes.large,
+                            placeholder = { Text(stringResource(R.string.resources_search), maxLines = 1) })
+                        TextButton(enabled = query.isNotEmpty() || kind.isNotEmpty() || onlySelected, onClick = {
+                            focus.clearFocus()
+                            query = ""
+                            kind = ""
+                            onlySelected = false
+                        }) { Text(stringResource(R.string.resources_reset)) }
+                    }
+                    val density = LocalDensity.current
+                    val compact = LocalWindowInfo.current.containerSize.height < with(density) { 580.dp.roundToPx() } ||
+                        WindowInsets.ime.getBottom(density) > 0
+                    FlowRow(
+                        modifier = if (compact) Modifier.horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+                        maxItemsInEachRow = if (compact) Int.MAX_VALUE else 4,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        val chip = if (compact) Modifier else Modifier.weight(1f)
+                        ResourceFilter(chip, R.string.resources_selected, selected.size, onlySelected, true) {
+                            focus.clearFocus()
+                            onlySelected = !onlySelected
+                        }
+                        listOf("" to R.string.resources_all, "image" to R.string.resources_image,
+                            "tex" to R.string.resources_tex, "audio" to R.string.resources_audio,
+                            "video" to R.string.resources_video, "text" to R.string.resources_text,
+                            "other" to R.string.resources_other).forEach { (value, label) ->
+                            val count = if (value.isEmpty()) filtered.size else counts[value] ?: 0
+                            ResourceFilter(chip, label, count, kind == value, count > 0 || kind == value || value.isEmpty()) {
+                                focus.clearFocus()
+                                kind = if (kind == value) "" else value
+                            }
+                        }
+                    }
+                    val matches = remember(filtered, kind, data) {
+                        if (kind.isEmpty()) filtered else filtered.filter { entries[it].kind == kind }
+                    }
+                    val flat = query.isNotBlank() || kind.isNotEmpty() || onlySelected
+                    val children = remember(matches, folder, flat) {
+                        if (flat) return@remember emptyList<String>()
+                        matches.mapNotNull { i ->
+                            val path = entries[i].path
+                            val slash = path.indexOf('/', folder.length)
+                            if (slash < 0) null else path.substring(0, slash + 1)
+                        }.distinct().sorted()
+                    }
+                    val files = remember(matches, folder, flat) {
+                        if (flat) matches else matches.filter { entries[it].path.indexOf('/', folder.length) < 0 }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text(if (folder.isEmpty()) stringResource(R.string.resources_root) else "/$folder",
+                            Modifier.weight(1f).padding(horizontal = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge)
+                        Text(matches.size.toString(), style = MaterialTheme.typography.labelLarge)
+                        if (lastOutput != null) {
+                            LiquidGlassCircleIconButton(
+                                icon = Icons.Rounded.FolderOpen,
+                                contentDescription = stringResource(R.string.extract_open_folder),
+                                backdrop = backdrop,
+                                tintColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.tertiary,
+                                size = 40.dp,
+                                onClick = { onOpenOutput(lastOutput) }
+                            )
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(top = 4.dp))
+                    LazyColumn(Modifier.weight(1f), state = listState) {
+                        if (matches.isEmpty()) item { Text(stringResource(R.string.resources_empty)) }
+                        items(children) { child ->
+                            Text("▸  " + child.removePrefix(folder), Modifier.fillMaxWidth().clickable { open(ResourcePage(child)) }.padding(14.dp))
+                        }
+                        items(files) { i ->
+                            val entry = entries[i]
+                            Row(Modifier.fillMaxWidth().clickable { open(ResourcePage(folder, i)) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(i in selected, { selected = if (it) selected + i else selected - i })
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.path.substringAfterLast('/'), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyLarge)
+                                    val parent = entry.path.removePrefix(folder).substringBeforeLast('/', "")
+                                    Text("#" + (i+1) + if (parent.isBlank()) "" else " · $parent",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(android.text.format.Formatter.formatFileSize(context, entry.size),
+                                    Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(enabled = matches.isNotEmpty() && !matches.all { it in selected },
+                            onClick = { selected = selected + matches }) {
+                            Text(stringResource(R.string.resources_select) + " (" + matches.size + ")")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(enabled = selected.isNotEmpty(), onClick = { selected = emptySet(); onlySelected = false }) {
+                            Text(stringResource(R.string.resources_clear))
+                        }
+                    }
+                }
+                val textures = remember(selected, data) { selected.filter { entries[it].kind == "tex" } }
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (textures.isNotEmpty() && current < 0) {
+                        ConvertButton(
+                            stringResource(R.string.resources_convert_short) + " (" + textures.size + ")",
+                            backdrop, !busy, Modifier.weight(0.9f)
+                        ) {
+                            onExtract(ResourceSelection(data.version, textures, mediaOnly = true))
+                        }
+                    }
+                    LiquidGlassFloatingButton(
+                        text = stringResource(R.string.resources_export) + " (" + selected.size + ")",
+                        icon = Icons.Rounded.Download,
+                        backdrop = backdrop,
+                        enabled = !busy && selected.isNotEmpty(),
+                        onClick = { onExtract(ResourceSelection(data.version, selected.toList())) },
+                        modifier = Modifier.weight(1.1f)
+                    )
+                }
+            }
+        }
+    }
+
+    val foreground = if (closingAll) rootPresence else top.presence
+    val nested = !closingAll && pages.size > 1
+    val base = if (nested) MaterialTheme.colorScheme.surface else Color.Transparent
+    Box(Modifier.fillMaxSize().background(base)) {
+        pages.takeLast(if (nested) 2 else 1).forEach { page ->
+            key(page) {
+                if (page === top) {
+                    Box(
+                        Modifier.fillMaxSize()
+                            .graphicsLayer { alpha = 0.14f * foreground.value }
+                            .background(Color.Black)
+                            .clickable(remember { MutableInteractionSource() }, indication = null) {}
+                            .clearAndSetSemantics {}
+                    )
+                }
+                val layer = if (page === top) {
+                    Modifier.slideRevealForeground { foreground.value }
+                } else {
+                    Modifier.slideRevealBackground { foreground.value }.clearAndSetSemantics {}
+                }
+                Page(page, layer)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConvertButton(
+    label: String, backdrop: Backdrop, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit
+) {
+    LiquidGlassCircleIconButton(
+        icon = Icons.Rounded.Image,
+        contentDescription = label,
+        label = label,
+        backdrop = backdrop,
+        tintColor = MaterialTheme.colorScheme.secondaryContainer,
+        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+        enabled = enabled,
+        modifier = modifier,
+        onClick = onClick
+    )
+}
+
+@Composable
+private fun ResourceFilter(
+    modifier: Modifier, label: Int, count: Int, active: Boolean, enabled: Boolean, onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        selected = active, onClick = onClick, enabled = enabled,
+        modifier = modifier.padding(vertical = 3.dp),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = if (active) colors.primaryContainer else colors.surfaceContainer,
+        contentColor = when {
+            active -> colors.onPrimaryContainer
+            enabled -> colors.onSurfaceVariant
+            else -> colors.onSurface.copy(alpha = 0.38f)
+        }
+    ) {
+        Text(stringResource(label) + " " + count, Modifier.padding(horizontal = 5.dp, vertical = 9.dp),
+            textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+private suspend fun openPackage(context: Context, path: String, root: Boolean): ParcelFileDescriptor {
+    if (StorageAccess.isRootProtectedPath(path, context.dataDir.absolutePath) || !File(path).canRead()) {
+        check(root)
+        return checkNotNull(RootRepkgClient.ensureConnected(context.applicationContext)?.openPackage(path))
+    }
+    return ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+}
+
+@Composable
+private fun ResourcePreview(path: String, root: Boolean, version: String, index: Int, entry: Resource, modifier: Modifier) {
+    val context = LocalContext.current
+    val unavailable = stringResource(R.string.resources_unavailable)
+    val unsupported = stringResource(R.string.resources_unsupported)
+    val truncated = stringResource(R.string.resources_truncated)
+    var text by remember { mutableStateOf<String?>(null) }
+    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var ready by remember { mutableStateOf(false) }
+    var ratio by remember { mutableFloatStateOf(16f / 9f) }
+
+    fun prepare(fd: java.io.FileDescriptor, start: Long, length: Long) {
+        val media = MediaPlayer()
+        player = media
+        media.setOnErrorListener { _, _, _ ->
+            ready = false
+            text = unsupported
+            true
+        }
+        media.setOnPreparedListener {
+            if (it.videoWidth > 0 && it.videoHeight > 0) ratio = it.videoWidth.toFloat() / it.videoHeight
+            ready = true
+        }
+        media.setDataSource(fd, start, length)
+        media.prepareAsync()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { player?.release() }
+    }
+    LaunchedEffect(index) {
+        try {
+            withContext(Dispatchers.IO) {
+                previewLock.withLock {
+                    if (entry.kind in listOf("audio", "video", "tex")) {
+                        openPackage(context, path, root).use { pkg ->
+                            val span = NativeRepkg.mediaRange(pkg.fd, version, index)
+                            if (span != null) {
+                                withContext(Dispatchers.Main) { prepare(pkg.fileDescriptor, span[0], span[1]) }
+                                return@withLock
+                            }
+                        }
+                    }
+                    val bytes = readResource(context, path, root, version, index)
+                    when {
+                        entry.kind == "text" -> text = bytes.decodeToString() + if (entry.size > bytes.size) "\n… $truncated" else ""
+                        entry.kind == "tex" && bytes.size >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" -> {
+                            val file = File.createTempFile("resource-", ".mp4", context.cacheDir)
+                            try {
+                                file.writeBytes(bytes)
+                                file.inputStream().use { stream ->
+                                    withContext(Dispatchers.Main) { prepare(stream.fd, 0, bytes.size.toLong()) }
+                                }
+                            } finally {
+                                file.delete()
+                            }
+                        }
+                        else -> bitmap = checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            text = if (player != null) unsupported else unavailable
+        }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        val image = bitmap
+        val media = player
+        when {
+            media != null && ready -> Playback(media, entry.kind != "audio", ratio)
+            image != null -> Image(image.asImageBitmap(), entry.path, Modifier.fillMaxSize())
+            else -> Text(text ?: stringResource(R.string.resources_loading), Modifier.verticalScroll(rememberScrollState()))
+        }
+    }
+}
+
+private fun elapsed(ms: Int): String = (ms / 60000).toString() + ":" + (ms / 1000 % 60).toString().padStart(2, '0')
+
+@Composable
+private fun Playback(media: MediaPlayer, video: Boolean, ratio: Float) {
+    var position by remember { mutableIntStateOf(0) }
+    var seeking by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(false) }
+    val duration = remember { media.duration.coerceAtLeast(1) }
+    LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+        if (playing) media.pause()
+        playing = false
+    }
+    LaunchedEffect(playing) {
+        while (playing) {
+            kotlinx.coroutines.delay(200)
+            if (!seeking) position = media.currentPosition.coerceIn(0, duration)
+            playing = media.isPlaying
+        }
+    }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (video) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                AndroidView(
+                    modifier = Modifier.aspectRatio(ratio),
+                    factory = { context ->
+                        SurfaceView(context).apply {
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) { media.setDisplay(holder) }
+                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+                                override fun surfaceDestroyed(holder: SurfaceHolder) { runCatching { media.setDisplay(null) } }
+                            })
+                        }
+                    }
+                )
+            }
+        }
+        Slider(value = position.toFloat(), valueRange = 0f..duration.toFloat(),
+            onValueChange = { seeking = true; position = it.toInt() },
+            onValueChangeFinished = {
+                media.seekTo(position.toLong(), MediaPlayer.SEEK_CLOSEST)
+                seeking = false
+            })
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(onClick = {
+                if (playing) media.pause() else media.start()
+                playing = !playing
+            }) { Text(stringResource(if (playing) R.string.resources_pause else R.string.resources_play)) }
+            Spacer(Modifier.width(12.dp))
+            Text(elapsed(position) + " / " + elapsed(duration))
+        }
+    }
+}

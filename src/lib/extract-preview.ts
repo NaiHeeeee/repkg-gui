@@ -18,7 +18,7 @@ export function loadExtractPreview(path: string, signal: AbortSignal): Promise<B
   return preview;
 }
 
-function previewMime(bytes: Uint8Array): string | null {
+export function previewMime(bytes: Uint8Array): string | null {
   if (bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return 'image/png';
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
   const header = String.fromCharCode(...bytes.subarray(0, 12));
@@ -28,7 +28,7 @@ function previewMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-async function videoThumbnail(source: Blob, signal: AbortSignal): Promise<Blob | null> {
+export async function videoThumbnail(source: Blob, signal: AbortSignal): Promise<Blob | null> {
   const url = URL.createObjectURL(source);
   const video = document.createElement('video');
   video.preload = 'auto';

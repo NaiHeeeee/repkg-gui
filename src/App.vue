@@ -45,6 +45,7 @@
         <WallpaperDetails />
     </div>
     <WallpaperBackgroundPicker />
+    <ResourceBrowser v-if="resourceSource" :source="resourceSource" />
     <div class="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2.5 pointer-events-none">
         <p v-if="backgroundSuccess" role="status" class="settings-glass rounded-xl px-4 py-3 text-sm shadow-lg">{{ t('background.success') }}</p>
         <ExtractionProgressCard />
@@ -116,6 +117,8 @@ import TitleBar from './components/TitleBar.vue';
 import ManualExtract from './components/ManualExtract.vue';
 import SettingsPage from './components/SettingsPage.vue';
 import WallpaperLibrary from './components/WallpaperLibrary.vue';
+import ResourceBrowser from './components/ResourceBrowser.vue';
+import { resourceSource } from './lib/extraction';
 import WallpaperBackgroundPicker from './components/WallpaperBackgroundPicker.vue';
 import { success as backgroundSuccess } from './lib/wallpaper-background';
 import WallpaperDetails from './components/WallpaperDetails.vue';

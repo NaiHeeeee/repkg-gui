@@ -1,5 +1,6 @@
 package com.naihe.repkggui.service
 
+import androidx.core.content.edit
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -43,7 +44,8 @@ data class ExtractionJobItem(
     val path: String,
     val displayName: String,
     val fallbackFolderName: String? = null,
-    val sourceFingerprint: String? = null
+    val sourceFingerprint: String? = null,
+    val selection: com.naihe.repkggui.core.ResourceSelection? = null
 ) {
     internal fun computeSourceFingerprint(needsRoot: Boolean): String? =
         StorageAccess.computeQuickContentFingerprint(File(path))
@@ -289,7 +291,12 @@ class ExtractionForegroundService : Service() {
                         // Indexing is best effort. Extraction results have already been published.
                         withContext(Dispatchers.IO) {
                             val store = ExtractedWallpaperStore.getInstance(applicationContext)
-                            if (!response.ok || response.outputDir.isBlank()) {
+                            if (item.selection != null && response.ok && response.extractedFiles.isNotEmpty()) {
+                                getSharedPreferences("resource_exports", MODE_PRIVATE).edit {
+                                    putString(item.selection.version, response.outputDir)
+                                }
+                            }
+                            if (item.selection != null || !response.ok || response.outputDir.isBlank()) {
                                 store.invalidateOverwrittenSamples(item.path, response.extractedFiles)
                                 return@withContext
                             }
@@ -347,15 +354,17 @@ class ExtractionForegroundService : Service() {
         if (batch.cancelled || active !== run) return MobileExtractResponse(ok = false, cancelled = true)
 
         val tokenId = NativeRepkg.nextTokenId()
+        val mediaOnly = item.selection?.mediaOnly == true
         val request = MobileExtractRequest(
+            selection = item.selection,
             inputPath = item.path,
             outputDir = batch.settings.outputDir,
             stagingDir = cacheDir.absolutePath,
             filterMode = batch.settings.filterMode.wireValue,
             filterExts = batch.settings.parsedFilterExts(),
-            noTexConvert = batch.settings.noTexConvert,
-            keepRawTex = batch.settings.keepRawTex,
-            writeTexJson = batch.settings.writeTexJson,
+            noTexConvert = !mediaOnly && batch.settings.noTexConvert,
+            keepRawTex = !mediaOnly && batch.settings.keepRawTex,
+            writeTexJson = !mediaOnly && batch.settings.writeTexJson,
             copyProjectFiles = batch.settings.copyProjectFiles,
             createFolderPerWallpaper = batch.settings.createFolderPerWallpaper,
             useProjectName = batch.settings.useProjectName,

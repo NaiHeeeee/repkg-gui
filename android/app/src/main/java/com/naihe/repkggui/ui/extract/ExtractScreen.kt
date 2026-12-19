@@ -221,6 +221,11 @@ fun ExtractScreen(
                             QueueItemRow(
                                 item = item,
                                 canRemove = !extractionState.isRunning,
+                                onBrowse = {
+                                    viewModel.resourceJob.value = com.naihe.repkggui.service.ExtractionJobItem(
+                                        item.path, item.name, java.io.File(item.name).nameWithoutExtension
+                                    )
+                                },
                                 onRemove = { viewModel.removeQueueItem(item.path) }
                             )
                         }
@@ -312,6 +317,7 @@ fun ExtractScreen(
 private fun QueueItemRow(
     item: QueueFileItem,
     canRemove: Boolean,
+    onBrowse: () -> Unit,
     onRemove: () -> Unit
 ) {
     val ext = item.name.substringAfterLast('.', "PKG").uppercase(Locale.ROOT).take(4)
@@ -393,6 +399,11 @@ private fun QueueItemRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+        if (ext == "PKG" || ext == "MPKG") {
+            androidx.compose.material3.TextButton(onClick = onBrowse) {
+                Text(stringResource(R.string.resources_browse))
+            }
         }
         if (canRemove) {
             IconButton(onClick = onRemove) {

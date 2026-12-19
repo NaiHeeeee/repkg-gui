@@ -5,6 +5,7 @@ import com.naihe.repkggui.root.IRootProgressCallback;
 
 interface IRootRepkgService {
     ParcelFileDescriptor scanDirectory(String rootPath, String extensionsCsv, int maxDepth);
+    ParcelFileDescriptor resources(String filePath, String version, int index);
     ParcelFileDescriptor inspectWallpaper(String filePath);
     @nullable ParcelFileDescriptor openPreview(String filePath, String entry, boolean embedded);
     @nullable ParcelFileDescriptor openPackage(String filePath);

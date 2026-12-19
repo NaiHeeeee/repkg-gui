@@ -1,5 +1,13 @@
 package com.naihe.repkggui.ui.components
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import com.naihe.repkggui.ui.theme.LocalIsDarkTheme
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import android.view.RoundedCorner
 import androidx.activity.BackEventCompat
 import androidx.compose.animation.core.CubicBezierEasing
@@ -257,4 +265,49 @@ internal fun computeDialogBackTransform(
         translationY = maxTranslationYPx.coerceAtLeast(0f) * eased,
         alpha = lerp(1f, minAlpha.coerceIn(0.3f, 1f), eased)
     )
+}
+
+internal fun Modifier.slideRevealBackground(progress: () -> Float) = graphicsLayer {
+    val effective = progress()
+    translationX = -size.width * 0.22f * effective
+    alpha = lerp(1f, 0.78f, effective)
+}
+
+@Composable
+internal fun Modifier.slideRevealForeground(progress: () -> Float): Modifier {
+    val density = LocalDensity.current
+    val isDarkTheme = LocalIsDarkTheme.current
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val displayCornerPx = rememberDisplayCornerRadiusPx(fallbackDp = 28.dp)
+    val backShadowPx = with(density) { 18.dp.toPx() }
+    val outlineStrokePx = with(density) { 1.dp.toPx() }
+    return this
+        .graphicsLayer {
+            val effective = progress()
+            val reveal = (1f - effective).coerceIn(0f, 1f)
+            val cornerPx = computeDetachedCornerRadiusPx(reveal, displayCornerPx, displayCornerPx)
+            translationX = size.width * reveal
+            clip = cornerPx > 0.5f
+            if (clip) {
+                shape = RoundedCornerShape(cornerPx)
+            }
+            shadowElevation = backShadowPx * (reveal * effective * 4f).coerceIn(0f, 1f)
+        }
+        .drawWithContent {
+            drawContent()
+            val effective = progress()
+            val reveal = (1f - effective).coerceIn(0f, 1f)
+            val edgeAlpha = predictiveBackEdgeOutlineAlpha(
+                activityFraction = (reveal * effective * 4f).coerceIn(0f, 1f),
+                isDarkTheme = isDarkTheme
+            )
+            if (edgeAlpha > 0.001f) {
+                val cornerPx = computeDetachedCornerRadiusPx(reveal, displayCornerPx, displayCornerPx)
+                drawRoundRect(
+                    color = outlineColor.copy(alpha = edgeAlpha),
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    style = Stroke(width = outlineStrokePx)
+                )
+            }
+        }
 }
