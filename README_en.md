@@ -15,7 +15,7 @@
 
 <p align="center"><a href="./README.md">简体中文</a> · <strong>English</strong></p>
 
-<p align="center">Browse Wallpaper Engine wallpapers and batch-extract <code>.pkg</code>, <code>.mpkg</code>, and <code>.tex</code> assets on Windows and Android. Powered by one shared pure-Rust core with zero external <code>RePKG.exe</code> dependency; Windows also supports media and project packing, wallpaper backgrounds, and direct scene import into the Wallpaper Engine editor.</p>
+<p align="center">Browse Wallpaper Engine wallpapers, batch-extract and pack <code>.pkg</code>, <code>.mpkg</code>, and <code>.tex</code> assets, and inspect project resources on Windows and Android. Powered by one shared pure-Rust core with zero external <code>RePKG.exe</code> dependency; Windows also supports dynamic wallpaper backgrounds and one-click scene import into the Wallpaper Engine editor.</p>
 
 <p align="center"><strong><a href="https://github.com/NaiHeeeee/repkg-gui/releases/latest">Download Installer / Portable / APK</a></strong> · <a href="./CHANGELOG_en.md">Changelog</a></p>
 
@@ -24,20 +24,20 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/library-dark-en.webp">
-    <img src="./assets/readme/library-light-en.webp" width="600" alt="RePKG-GUI Windows desktop library showing Steam Workshop thumbnails, search input, content-rating filter, and sort controls">
+    <img src="./assets/readme/library-light-en.webp" width="600" alt="RePKG-GUI Windows desktop library showing the floating icon sidebar, 5x3 Steam Workshop thumbnail grid, and aligned two-row search, collections, tags, content-rating, and sort toolbar">
   </picture>&nbsp;&nbsp;<picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/android-dark-en.webp">
-    <img src="./assets/readme/android-light-en.webp" width="195" alt="RePKG-GUI Android wallpaper library showing the 1:1 scene cover grid, extracted badges, search bar, and floating Liquid Glass dock">
+    <img src="./assets/readme/android-light-en.webp" width="201" alt="RePKG-GUI Android wallpaper library showing the 1:1 scene cover grid, extracted badges, search bar, and floating Liquid Glass dock">
   </picture>
 </p>
 
 ## Highlights
 
-- **Built-in pure-Rust engine, zero external tools**: Statically links `repkg-core` for `.pkg` / `.mpkg` unpacking, LZ4 decompression, and `.tex` conversion to PNG, GIF, or MP4—no external `RePKG.exe` or extra runtime required.
-- **Live progress and safe cancellation**. Windows shows a floating progress card and taskbar progress, and rolls back staged output on cancellation. One foreground service handles imports from all Android entry points. Extraction and import both offer a cancellable floating progress pill and **native Live Updates on Android 16** while the app is open or in the background.
-- **Built for real wallpaper libraries**: Multi-library Steam Workshop and local `myprojects` scanning, Android cross-folder SHA-256 deduplication, extracted-status badges and output folder access on both platforms, and one-click desktop import into the Wallpaper Engine editor.
-- **Windows packing workbench**: Batch-wrap images, GIFs and MP4s as TEX, pack project directories as PKG / MPKG, or replace assets in an existing package and save a new copy.
-- **Crafted UI & verified delivery**: Warm Paper light / Warm Charcoal dark themes with custom image, video, `.tex`, web, and dynamic scene backgrounds (with layered frosted glass and fullscreen wallpaper mode) on desktop; Liquid Glass navigation, Material 3 HCT colors, eight curated presets, and **AMOLED pure-black dark mode** on Android; plus **SHA-256 verified** in-app updates on both platforms.
+- **Built-in pure-Rust engine, zero external tools**: Statically links `repkg-core` for `.pkg` / `.mpkg` unpacking, packing and integrity verification, LZ4 decompression, and `.tex` conversion to PNG, GIF, or MP4—no external `RePKG.exe` or extra runtime required.
+- **Live progress, Task Center & safe cancellation**: Both platforms include a **Task Center** tracking extraction, packing, and import history with retry support. Windows adds a floating progress card, taskbar progress, and staged rollback on cancel; Android runs extraction and import through a foreground service with a cancellable floating progress pill and **native Live Updates on Android 16**.
+- **Built for real wallpaper libraries**: Multi-library Steam Workshop and local `myprojects` scanning, Android cross-folder SHA-256 deduplication, **favorites, custom groups, tag filtering, and recently used views**, persistent metadata and high-res thumbnail caching, extracted-status badges and output folder access on both platforms, plus one-click desktop import into the Wallpaper Engine editor.
+- **Cross-platform packing & asset analysis**: Both Windows (two-column packing workbench with directory inspection cards) and Android support batch media-to-TEX packing with presets and conflict policies, directory-to-PKG/MPKG packing, package integrity verification, in-package asset replacement and repacking, plus **project resource analysis** (texture resolutions, VRAM estimates, dependency graph, type/folder size breakdown, and unused asset detection).
+- **Crafted UI & verified delivery**: Warm Paper light / Warm Charcoal dark themes, Windows 11 native backdrop materials (Mica / Acrylic / Mica Alt), layered frosted glass, and custom image, video, `.tex`, web, and dynamic scene backgrounds (with volume control, three scene performance tiers, and fullscreen wallpaper mode) on desktop; Liquid Glass navigation, Material 3 HCT colors, eight curated presets, and **AMOLED pure-black dark mode** on Android; plus **SHA-256 verified** in-app updates on both platforms.
 
 ## Quick start
 
@@ -67,10 +67,10 @@
 | Capability | Windows Desktop | Android App |
 | --- | --- | --- |
 | **Wallpaper sources** | Multi-library Steam Workshop and `projects/myprojects` scanning, automatic Asset-type filtering, local file & folder drag-and-drop | SAF custom scan folders, managed import library, optional zero-copy Root read |
-| **Browse & filter** | Search by title / ID, rating and scene / video / web type filters, sort by name / date / size, size and detail metadata, extraction status and output access | 1:1 cover grid, extracted badges & folder jump, search by title / tags / filename, sort by date / name / size, cross-folder SHA-256 deduplication, direct `.tex` scanning with resolution and format details (excludes `.tex` files in the extraction output folder) |
-| **Extraction** | Batch extraction with multi-select, in-package asset previews and selective export, manual queue thumbnails including large video TEX files, floating and taskbar progress, cancellation with rollback | Batch extraction with multi-select, in-package asset previews, selective export and sharing, manual queue thumbnails, cancellable background extraction, MediaScanner refresh, ZIP sharing |
-| **Exclusive workflows** | Batch TEX packing, PKG / MPKG directory packing, asset replacement and repacking, one-click Wallpaper Engine editor import, context menu | External share Intent support, Predictive Back gesture transitions, interruptible spring animations throughout the app (including overlapping wallpaper detail transitions), managed storage stats and safe migration |
-| **Appearance & themes** | Warm Paper light / Warm Charcoal dark / live system theme, custom image, video, TEX, web, and PKG / MPKG scene backgrounds, sound toggle (off by default), opacity & frosted glass | Dedicated Appearance settings, Material 3 HCT, wallpaper-based dynamic color (Material You), eight curated presets, inline 2D saturation / brightness picker with live preview and HEX entry, **AMOLED pure-black dark mode** |
+| **Browse & filter** | Search by title / ID, favorites, custom groups, recently used & tag filters, rating and scene / video / web type filters, sort by name / date / size, compressed high-res cover thumbnails & persistent metadata cache, extraction status and output access | 1:1 cover grid, extracted badges & folder jump, favorites, custom groups, recently used & tag filters, search by title / tags / filename, sort by date / name / size, cross-folder SHA-256 deduplication, persistent metadata & large-cover thumbnail cache, direct `.tex` scanning with resolution and format details (excludes `.tex` files in the extraction output folder) |
+| **Extraction & analysis** | Batch extraction with multi-select, in-package asset previews and selective export, **project resource analysis** (texture resolutions, VRAM estimates, dependency graph, size breakdown, unused assets), **Task Center** history & retry, manual queue thumbnails including large video TEX files, floating and taskbar progress, cancellation with rollback | Batch extraction with multi-select, in-package asset previews, selective export and sharing, **project resource analysis**, **Task Center** history & retry, manual queue thumbnails, cancellable background extraction, MediaScanner refresh, ZIP sharing |
+| **Packing & exclusives** | Two-column packing workbench (batch TEX presets & conflict policies, directory inspection card & PKG / MPKG packing, integrity verification, asset replacement and repacking), one-click Wallpaper Engine editor import, context menu | Full packing tools (media-to-TEX, PKG / MPKG directory packing, integrity verification, asset replacement and repacking), external share Intent support, Predictive Back gesture transitions, interruptible spring animations throughout the app (including overlapping wallpaper detail transitions), managed storage stats and safe migration |
+| **Appearance & themes** | Warm Paper light / Warm Charcoal dark / live system theme, Windows 11 native window backdrops (Mica / Acrylic / Mica Alt) & glass strength, custom image, video, TEX, web, and PKG / MPKG scene backgrounds, sound toggle & volume slider (muted by default), scene performance tiers & live telemetry | Dedicated Appearance settings, Material 3 HCT, wallpaper-based dynamic color (Material You), eight curated presets, inline 2D saturation / brightness picker with live preview and HEX entry, **AMOLED pure-black dark mode** |
 | **Distribution & updates** | Standalone installer (`.exe`) and portable ZIP (`.zip`), verified in-app updater | Signed APK (`API 31+` / `arm64-v8a`), verified in-app updater |
 
 ### Shared extraction & localization options
@@ -81,19 +81,19 @@
 
 ### Windows wallpaper backgrounds
 
-Choose **Set as background** from wallpaper details or its context menu, or select a local image, video, TEX, PKG / MPKG file in Settings. Scene, video, and web wallpapers support previews for both pending and active backgrounds. Background sound is off by default and can be enabled in Settings.
+Choose **Set as background** from wallpaper details or its context menu, or select a local image, video, TEX, PKG / MPKG file in Settings. Scene, video, and web wallpapers support previews for both pending and active backgrounds. Background sound is off by default and can be enabled in Settings with a dedicated volume slider.
 
-- **Pure subject mode & performance**: Text overlays, clocks, author prompts, cursor effects, and audio visualizers are pruned automatically, with SceneScript and audio disabled. Choose a **30 or 60 FPS** cap; the built-in [WebWallGL](https://github.com/oneincase/webwallgl) renderer caps effect FBOs to the viewport's pixel density and streams embedded MP4 video textures on demand.
-- **Web wallpapers**: WebView2 loads local web projects and their assets, selecting a supported model texture resolution based on screen pixels to reduce loading pressure from high-resolution Spine wallpapers while retaining the project's configured frame rate.
-- **Large covers and video textures**: The library reads the preview declared in `project.json` and generates thumbnails for oversized images. Video TEX files support streamed previews and direct background selection.
+- **Pure subject mode & performance**: Text overlays, clocks, author prompts, cursor effects, and audio visualizers are pruned automatically, with SceneScript disabled. Choose a **30 or 60 FPS** cap, **Eco / Balanced / High** performance presets, pause-on-blur, and live render telemetry; the built-in [WebWallGL](https://github.com/oneincase/webwallgl) renderer keeps native sharpness across all tiers, streams embedded MP4 video textures on demand, and degrades gracefully on complex scenes.
+- **Web wallpapers**: WebView2 loads local web projects and their assets, selecting a supported model texture resolution based on screen pixels to reduce loading pressure from high-resolution Spine wallpapers while retaining the project's configured frame rate and volume control.
+- **Large covers and video textures**: The library reads the preview declared in `project.json` and automatically scales, compresses, and caches thumbnails for high-resolution covers without modifying originals. Video TEX files support streamed previews and direct background selection.
 - **Source retention & static fallback**: Dynamic scenes read assets directly from the original `.pkg` / `.mpkg`, so keep the source file on disk. If a scene relies on scripts or renders unexpectedly, switch to its layered static composite (`scene.png`) or another asset in the candidate picker.
 
-### Windows packing workbench
+### Packing workbench & asset analysis (both platforms)
 
-1. Open **Packing tools** from the sidebar and choose **Media to TEX** or **Package directory**.
-2. Media packing accepts PNG, JPG, WebP, BMP, GIF, and MP4 files and folders, with texture format, LZ4 compression, GIF first-frame mode, and overwrite options. Static images use raw pixel encoding; DXT / BCn encoding is currently unavailable.
-3. Directory packing supports PKG (`PKGV0005`) and MPKG (`PKGM0019`). Choose a project directory to inspect file count, total size, and project JSON before selecting the output file. Project directories must be smaller than 2 GiB.
-4. To modify an existing package, open its resource browser, choose replacement assets, and save a new package. Packing tasks report progress and support cancellation.
+1. Open **Packing tools** from the sidebar on Windows (two-column workbench) or switch to the **Pack** tab on Android, and choose **Media to TEX** or **Package directory**.
+2. Media packing accepts PNG, JPG, WebP, BMP, GIF, and MP4 files and folders, with presets (RGBA lossless, RGBA raw, RGB without alpha, Custom), LZ4 compression, GIF first-frame mode, output conflict policies (overwrite / skip / auto-rename), and size reporting. Static images use raw pixel encoding; DXT / BCn encoding is currently unavailable.
+3. Directory packing supports PKG (`PKGV0005`) and MPKG (`PKGM0019`). Choose a project directory to inspect file count, total size, and `project.json` before selecting the output file (directories must be smaller than 2 GiB), and run **Verify package** to check archive integrity.
+4. Inside any package's **Resource browser**, switch to **Analyze** to inspect texture resolutions, estimated VRAM, asset dependency graphs, size breakdowns by type or top-level folder, and unused assets—or replace entries and repack as a new archive. All packing jobs appear in **Task Center** with live progress and cancellation.
 
 ## Updates & security
 
