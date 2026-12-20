@@ -459,6 +459,8 @@
     <string name="pack_save_as">Save new package</string>
     <string name="analyze_title">Analyze</string>
     <string name="analyze_sizes">Sizes</string>
+    <string name="analyze_folder_distribution">Size by folder</string>
+    <string name="analyze_root_folder">Root</string>
     <string name="analyze_textures">Textures</string>
     <string name="analyze_dependencies">Dependencies</string>
     <string name="analyze_unused">Unused</string>
@@ -468,4 +470,18 @@
     <string name="analyze_no_scene_root">Package has no scene.json; unused detection requires a scene entry.</string>
     <string name="analyze_no_unused">All assets are referenced by the scene.</string>
     <string name="analyze_unused_summary">%1$d unreferenced assets totaling %2$s</string>
+    <string name="analyze_est_vram">Est. VRAM %1$s</string>
+    <string name="analyze_status_all">All</string>
+    <string name="analyze_status_resolved">In pkg</string>
+    <string name="analyze_status_builtin">Built-in</string>
+    <string name="analyze_status_missing">Missing</string>
+    <string name="analyze_search_textures">Search texture path or format…</string>
+    <string name="analyze_search_deps">Search source or target…</string>
+    <string name="analyze_sort_pixels">Resolution</string>
+    <string name="analyze_sort_vram">VRAM</string>
+    <string name="analyze_sort_size">Size</string>
+    <string name="analyze_select_unused">Select all unused</string>
+    <string name="analyze_no_matches">No matching results</string>
+    <string name="analyze_padding_waste">Pad +%1$d%%</string>
+    <string name="analyze_dep_counts">%1$d local · %2$d built-in · %3$d missing</string>
 </resources>

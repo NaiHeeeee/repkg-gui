@@ -24,6 +24,14 @@ pub struct KindSizeBucket {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FolderSizeBucket {
+    pub folder: String,
+    pub count: usize,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AnalysisEntryRef {
     pub index: usize,
     pub path: String,
@@ -44,15 +52,21 @@ pub struct TextureResolutionInfo {
     pub format: String,
     pub is_gif: bool,
     pub is_video: bool,
+    pub lz4: bool,
     pub mipmap_count: usize,
+    pub image_count: usize,
+    pub frame_count: usize,
+    pub estimated_vram_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetDependency {
     pub source: String,
+    pub source_index: Option<usize>,
     pub target: String,
     pub resolved: bool,
+    pub status: &'static str,
     pub target_index: Option<usize>,
 }
 
@@ -62,11 +76,16 @@ pub struct PackageAnalysis {
     pub magic: String,
     pub total_entries: usize,
     pub total_bytes: u64,
+    pub total_vram_bytes: u64,
     pub has_scene_json: bool,
     pub size_by_kind: Vec<KindSizeBucket>,
+    pub size_by_folder: Vec<FolderSizeBucket>,
     pub largest_entries: Vec<AnalysisEntryRef>,
     pub textures: Vec<TextureResolutionInfo>,
     pub dependencies: Vec<AssetDependency>,
+    pub resolved_deps: usize,
+    pub builtin_deps: usize,
+    pub missing_deps: usize,
     pub unused_entries: Vec<AnalysisEntryRef>,
     pub unused_bytes: u64,
 }
@@ -106,6 +125,95 @@ fn format_label(format: TexFormat, embedded: FreeImageFormat, is_video: bool) ->
         }
         .to_owned(),
     }
+}
+
+fn top_level_folder(path: &str) -> String {
+    match path.split_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir.to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn mipmap_gpu_bytes(width: u32, height: u32, format: TexFormat, embedded: FreeImageFormat) -> u64 {
+    let w = u64::from(width);
+    let h = u64::from(height);
+    if w == 0 || h == 0 {
+        return 0;
+    }
+    if embedded != FreeImageFormat::Unknown {
+        return w.saturating_mul(h).saturating_mul(4);
+    }
+    match format {
+        TexFormat::Dxt1 | TexFormat::Dxt1a | TexFormat::Etc2Rgb8 => {
+            w.div_ceil(4).saturating_mul(h.div_ceil(4)).saturating_mul(8)
+        }
+        TexFormat::Dxt3 | TexFormat::Dxt5 | TexFormat::Etc2Rgba8 => {
+            w.div_ceil(4).saturating_mul(h.div_ceil(4)).saturating_mul(16)
+        }
+        TexFormat::R8 => w.saturating_mul(h),
+        TexFormat::Rg88 => w.saturating_mul(h).saturating_mul(2),
+        TexFormat::Rgb888 => w.saturating_mul(h).saturating_mul(3),
+        TexFormat::Rgba8888 => w.saturating_mul(h).saturating_mul(4),
+    }
+}
+
+fn estimate_tex_vram(tex: &crate::tex_types::Tex, is_video: bool) -> u64 {
+    let fallback_w = tex.header.texture_width.max(tex.header.image_width);
+    let fallback_h = tex.header.texture_height.max(tex.header.image_height);
+    if is_video {
+        let w = if tex.header.image_width > 0 {
+            tex.header.image_width
+        } else {
+            fallback_w
+        };
+        let h = if tex.header.image_height > 0 {
+            tex.header.image_height
+        } else {
+            fallback_h
+        };
+        return u64::from(w).saturating_mul(u64::from(h)).saturating_mul(4);
+    }
+    let mut total = 0u64;
+    for image in &tex.images {
+        for mip in &image.mipmaps {
+            let w = if mip.width > 0 { mip.width } else { fallback_w };
+            let h = if mip.height > 0 { mip.height } else { fallback_h };
+            total = total.saturating_add(mipmap_gpu_bytes(
+                w,
+                h,
+                tex.header.format,
+                tex.image_format,
+            ));
+        }
+    }
+    if total > 0 {
+        total
+    } else {
+        mipmap_gpu_bytes(fallback_w, fallback_h, tex.header.format, tex.image_format)
+    }
+}
+
+fn is_builtin_engine_asset(raw: &str) -> bool {
+    let norm = normalize_path(raw);
+    if norm.is_empty() {
+        return false;
+    }
+    const BUILTIN_PREFIXES: &[&str] = &[
+        "models/util/",
+        "materials/util/",
+        "materials/effects/",
+        "materials/particle/",
+        "materials/particles/",
+        "materials/default",
+        "util/",
+        "particles/presets/",
+        "shaders/",
+        "engine/",
+        "fonts/systemfont",
+        "systemfont",
+    ];
+    BUILTIN_PREFIXES.iter().any(|prefix| norm.starts_with(prefix))
+        || matches!(norm.as_str(), "default" | "white" | "black")
 }
 
 fn normalize_path(raw: &str) -> String {
@@ -270,8 +378,7 @@ fn collect_passes(
     };
     for pass in passes {
         if let Some(mat) = pass.get("material").and_then(extract_string_val) {
-            let resolved = resolve_target(mat, "materials/", &[".json"], index_by_path);
-            out.push((mat.replace('\\', "/"), resolved));
+            record_ref(mat, "materials/", &[".json"], index_by_path, out);
         }
         if let Some(shader) = pass.get("shader").and_then(extract_string_val) {
             for ext in [".vert", ".frag"] {
@@ -283,16 +390,13 @@ fn collect_passes(
         if let Some(textures) = pass.get("textures").and_then(Value::as_array) {
             for tex in textures {
                 if let Some(name) = extract_string_val(tex) {
-                    if name.starts_with("_rt_") {
-                        continue;
-                    }
-                    let resolved = resolve_target(
+                    record_ref(
                         name,
                         "materials/",
                         &[".tex", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4"],
                         index_by_path,
+                        out,
                     );
-                    out.push((name.replace('\\', "/"), resolved));
                 }
             }
         }
@@ -304,7 +408,9 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
     let package = read_package(&mut reader, false)?;
 
     let mut total_bytes = 0u64;
+    let mut total_vram_bytes = 0u64;
     let mut buckets: HashMap<&'static str, (usize, u64)> = HashMap::new();
+    let mut folder_buckets: HashMap<String, (usize, u64)> = HashMap::new();
     let mut entries_ref = Vec::with_capacity(package.entries.len());
     let mut index_by_path: HashMap<String, usize> = HashMap::with_capacity(package.entries.len());
     let mut textures = Vec::new();
@@ -317,6 +423,10 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
         let bucket = buckets.entry(kind).or_insert((0, 0));
         bucket.0 += 1;
         bucket.1 += size_u64;
+        let folder = top_level_folder(&clean_path);
+        let folder_bucket = folder_buckets.entry(folder).or_insert((0, 0));
+        folder_bucket.0 += 1;
+        folder_bucket.1 += size_u64;
         index_by_path
             .entry(clean_path.to_lowercase())
             .or_insert(index);
@@ -338,6 +448,14 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
                     let is_video = tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
                         || tex.image_format == FreeImageFormat::Mp4;
                     let mipmap_count = tex.images.first().map_or(0, |img| img.mipmaps.len());
+                    let lz4 = tex
+                        .images
+                        .iter()
+                        .any(|img| img.mipmaps.iter().any(|mip| mip.lz4));
+                    let image_count = tex.images.len();
+                    let frame_count = tex.animation.as_ref().map_or(0, |a| a.frames.len());
+                    let estimated_vram_bytes = estimate_tex_vram(&tex, is_video);
+                    total_vram_bytes = total_vram_bytes.saturating_add(estimated_vram_bytes);
                     textures.push(TextureResolutionInfo {
                         index,
                         path: clean_path,
@@ -349,7 +467,11 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
                         format: format_label(tex.header.format, tex.image_format, is_video),
                         is_gif,
                         is_video,
+                        lz4,
                         mipmap_count,
+                        image_count,
+                        frame_count,
+                        estimated_vram_bytes,
                     });
                 }
             }
@@ -361,6 +483,16 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
         .map(|(kind, (count, bytes))| KindSizeBucket { kind, count, bytes })
         .collect();
     size_by_kind.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.kind.cmp(b.kind)));
+
+    let mut size_by_folder: Vec<FolderSizeBucket> = folder_buckets
+        .into_iter()
+        .map(|(folder, (count, bytes))| FolderSizeBucket {
+            folder,
+            count,
+            bytes,
+        })
+        .collect();
+    size_by_folder.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.folder.cmp(&b.folder)));
 
     let mut largest_entries = entries_ref.clone();
     largest_entries.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
@@ -379,6 +511,9 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
     let has_scene_json = scene_idx.is_some();
 
     let mut dependencies = Vec::new();
+    let mut resolved_deps = 0usize;
+    let mut builtin_deps = 0usize;
+    let mut missing_deps = 0usize;
     let mut seen_edges: HashSet<(String, String)> = HashSet::new();
     let mut reachable: HashSet<usize> = HashSet::new();
     let mut queue: VecDeque<usize> = VecDeque::new();
@@ -412,10 +547,22 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
             if dependencies.len() < MAX_DEPENDENCY_EDGES
                 && seen_edges.insert((source_path.clone(), target_path.clone()))
             {
+                let status = if resolved_idx.is_some() {
+                    resolved_deps += 1;
+                    "resolved"
+                } else if is_builtin_engine_asset(&target_path) {
+                    builtin_deps += 1;
+                    "builtin"
+                } else {
+                    missing_deps += 1;
+                    "missing"
+                };
                 dependencies.push(AssetDependency {
                     source: source_path.clone(),
+                    source_index: Some(current_idx),
                     target: target_path,
                     resolved: resolved_idx.is_some(),
+                    status,
                     target_index: resolved_idx,
                 });
             }
@@ -438,11 +585,16 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
         magic: package.magic,
         total_entries: package.entries.len(),
         total_bytes,
+        total_vram_bytes,
         has_scene_json,
         size_by_kind,
+        size_by_folder,
         largest_entries,
         textures,
         dependencies,
+        resolved_deps,
+        builtin_deps,
+        missing_deps,
         unused_entries,
         unused_bytes,
     })
@@ -479,6 +631,10 @@ mod tests {
                     "id": 1,
                     "image": "models/bg.json",
                     "effects": [{"file": "effects/glow.json"}]
+                },
+                {
+                    "id": 2,
+                    "image": "models/util/composelayer.json"
                 }
             ]
         }))
@@ -489,7 +645,7 @@ mod tests {
         }))
         .unwrap();
         let effect_json = serde_json::to_vec(&json!({
-            "passes": [{ "textures": ["missing_lut"] }]
+            "passes": [{ "textures": ["missing_lut", "util/white"] }]
         }))
         .unwrap();
 
@@ -516,17 +672,56 @@ mod tests {
         assert_eq!(report.textures[0].path, "materials/bg.tex");
         assert_eq!((report.textures[0].width, report.textures[0].height), (16, 8));
         assert_eq!(report.textures[0].format, "RGBA8888");
+        assert!(report.textures[0].lz4);
+        assert_eq!(report.textures[0].image_count, 1);
+        assert_eq!(report.textures[0].estimated_vram_bytes, 16 * 8 * 4);
         assert_eq!(report.textures[1].path, "materials/orphan.tex");
         assert_eq!(report.textures[1].format, "R8");
+        assert_eq!(report.textures[1].estimated_vram_bytes, 4 * 4);
+        assert_eq!(report.total_vram_bytes, 16 * 8 * 4 + 4 * 4);
 
-        assert!(report.dependencies.iter().any(|d| d.source == "materials/bg.json" && d.target == "materials/bg.tex" && d.resolved));
-        assert!(report.dependencies.iter().any(|d| d.source == "materials/bg.json" && d.target == "shaders/custom.frag" && d.resolved));
-        assert!(report.dependencies.iter().any(|d| d.source == "effects/glow.json" && d.target == "missing_lut" && !d.resolved));
+        assert!(report.dependencies.iter().any(|d| d.source == "materials/bg.json"
+            && d.source_index == Some(2)
+            && d.target == "materials/bg.tex"
+            && d.resolved
+            && d.status == "resolved"));
+        assert!(report.dependencies.iter().any(|d| d.source == "materials/bg.json"
+            && d.target == "shaders/custom.frag"
+            && d.resolved
+            && d.status == "resolved"));
+        assert!(report.dependencies.iter().any(|d| d.source == "scene.json"
+            && d.source_index == Some(0)
+            && d.target == "models/util/composelayer.json"
+            && !d.resolved
+            && d.status == "builtin"));
+        assert!(report.dependencies.iter().any(|d| d.source == "effects/glow.json"
+            && d.target == "util/white"
+            && !d.resolved
+            && d.status == "builtin"));
+        assert!(report.dependencies.iter().any(|d| d.source == "effects/glow.json"
+            && d.target == "missing_lut"
+            && !d.resolved
+            && d.status == "missing"));
+        assert_eq!(report.resolved_deps, 5);
+        assert_eq!(report.builtin_deps, 2);
+        assert_eq!(report.missing_deps, 1);
 
         assert_eq!(report.unused_entries.len(), 1);
         assert_eq!(report.unused_entries[0].path, "materials/orphan.tex");
         assert_eq!(report.unused_bytes, unused_tex.len() as u64);
         assert!(report.size_by_kind.iter().any(|b| b.kind == "tex" && b.count == 2));
+        assert!(report.size_by_folder.iter().any(|b| b.folder == "materials" && b.count == 3));
+        assert!(report.size_by_folder.iter().any(|b| b.folder.is_empty() && b.count == 1));
+    }
+
+    #[test]
+    fn gpu_vram_estimate_handles_block_compressed_and_embedded_formats() {
+        assert_eq!(mipmap_gpu_bytes(1024, 1024, TexFormat::Dxt1, FreeImageFormat::Unknown), 512 * 1024);
+        assert_eq!(mipmap_gpu_bytes(1024, 1024, TexFormat::Dxt5, FreeImageFormat::Unknown), 1024 * 1024);
+        assert_eq!(mipmap_gpu_bytes(5, 5, TexFormat::Dxt5, FreeImageFormat::Unknown), 2 * 2 * 16);
+        assert_eq!(mipmap_gpu_bytes(100, 50, TexFormat::Rg88, FreeImageFormat::Unknown), 10_000);
+        assert_eq!(mipmap_gpu_bytes(100, 50, TexFormat::Rgb888, FreeImageFormat::Unknown), 15_000);
+        assert_eq!(mipmap_gpu_bytes(100, 50, TexFormat::Dxt5, FreeImageFormat::Png), 20_000);
     }
 
     #[test]

@@ -69,13 +69,20 @@ class PackCoordinatorTest {
 
     @Test
     fun packageAnalysisDtoDeserializesRustCamelCaseReport() {
-        val json = """{"ok":true,"data":{"magic":"PKGV0005","totalEntries":2,"totalBytes":1024,"hasSceneJson":true,"sizeByKind":[{"kind":"tex","count":1,"bytes":900}],"largestEntries":[{"index":0,"path":"materials/bg.tex","kind":"tex","size":900}],"textures":[{"index":0,"path":"materials/bg.tex","size":900,"width":1920,"height":1080,"textureWidth":2048,"textureHeight":2048,"format":"DXT5","isGif":false,"isVideo":false,"mipmapCount":1}],"dependencies":[{"source":"scene.json","target":"materials/bg.tex","resolved":true,"targetIndex":0}],"unusedEntries":[{"index":1,"path":"materials/orphan.tex","kind":"tex","size":124}],"unusedBytes":124},"error":null}"""
+        val json = """{"ok":true,"data":{"magic":"PKGV0005","totalEntries":2,"totalBytes":1024,"totalVramBytes":4194304,"hasSceneJson":true,"sizeByKind":[{"kind":"tex","count":1,"bytes":900}],"sizeByFolder":[{"folder":"materials","count":2,"bytes":1024}],"largestEntries":[{"index":0,"path":"materials/bg.tex","kind":"tex","size":900}],"textures":[{"index":0,"path":"materials/bg.tex","size":900,"width":1920,"height":1080,"textureWidth":2048,"textureHeight":2048,"format":"DXT5","isGif":false,"isVideo":false,"lz4":true,"mipmapCount":1,"imageCount":1,"frameCount":0,"estimatedVramBytes":4194304}],"dependencies":[{"source":"scene.json","sourceIndex":0,"target":"materials/bg.tex","resolved":true,"status":"resolved","targetIndex":0},{"source":"scene.json","sourceIndex":0,"target":"models/util/composelayer.json","resolved":false,"status":"builtin","targetIndex":null}],"resolvedDeps":1,"builtinDeps":1,"missingDeps":0,"unusedEntries":[{"index":1,"path":"materials/orphan.tex","kind":"tex","size":124}],"unusedBytes":124},"error":null}"""
         val codec = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
         val parsed = codec.decodeFromString<MobileApiResponse<PackageAnalysisDto>>(json)
         assertTrue(parsed.ok)
         val report = requireNotNull(parsed.data)
         assertEquals(1920, report.textures.first().width)
         assertEquals("DXT5", report.textures.first().format)
+        assertEquals(true, report.textures.first().lz4)
+        assertEquals(4194304L, report.totalVramBytes)
+        assertEquals("materials", report.sizeByFolder.first().folder)
+        assertEquals("resolved", report.dependencies[0].effectiveStatus())
+        assertEquals("builtin", report.dependencies[1].effectiveStatus())
+        assertEquals(0, report.dependencies[0].sourceIndex)
+        assertEquals(1, report.builtinDeps)
         assertEquals(1, report.unusedEntries.size)
         assertEquals(124L, report.unusedBytes)
     }

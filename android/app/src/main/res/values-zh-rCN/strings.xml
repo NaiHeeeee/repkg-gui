@@ -458,6 +458,8 @@
     <string name="pack_save_as">另存为新包</string>
     <string name="analyze_title">资源分析</string>
     <string name="analyze_sizes">体积分布</string>
+    <string name="analyze_folder_distribution">按目录体积分布</string>
+    <string name="analyze_root_folder">根目录</string>
     <string name="analyze_textures">纹理分辨率</string>
     <string name="analyze_dependencies">资源依赖</string>
     <string name="analyze_unused">未使用素材</string>
@@ -467,4 +469,18 @@
     <string name="analyze_no_scene_root">该包不含 scene.json，无法判定未使用素材。</string>
     <string name="analyze_no_unused">所有素材均被场景引用，未发现未使用素材。</string>
     <string name="analyze_unused_summary">共发现 %1$d 个未引用素材，占 %2$s</string>
+    <string name="analyze_est_vram">预估显存 %1$s</string>
+    <string name="analyze_status_all">全部</string>
+    <string name="analyze_status_resolved">包内</string>
+    <string name="analyze_status_builtin">引擎内置</string>
+    <string name="analyze_status_missing">缺失</string>
+    <string name="analyze_search_textures">搜索纹理路径或格式…</string>
+    <string name="analyze_search_deps">搜索来源或目标路径…</string>
+    <string name="analyze_sort_pixels">分辨率</string>
+    <string name="analyze_sort_vram">显存</string>
+    <string name="analyze_sort_size">体积</string>
+    <string name="analyze_select_unused">勾选全部未使用</string>
+    <string name="analyze_no_matches">没有匹配的结果</string>
+    <string name="analyze_padding_waste">填充 +%1$d%%</string>
+    <string name="analyze_dep_counts">包内 %1$d · 内置 %2$d · 缺失 %3$d</string>
 </resources>

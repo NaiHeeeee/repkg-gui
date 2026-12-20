@@ -69,7 +69,6 @@ import com.naihe.repkggui.ui.dock.LiquidGlassCircleIconButton
 import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
 import com.naihe.repkggui.core.NativeRepkg
 import com.naihe.repkggui.core.PackageAnalysisDto
-import com.naihe.repkggui.core.PackFormatting
 import com.naihe.repkggui.core.ResourceSelection
 import com.naihe.repkggui.core.StagedReplacement
 import com.naihe.repkggui.core.StorageAccess
@@ -329,42 +328,44 @@ fun ResourceBrowser(
                         }
                     }
                     val counts = remember(filtered, data) { filtered.groupingBy { entries[it].kind }.eachCount() }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
-                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                            trailingIcon = if (query.isBlank()) null else ({
-                                IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, stringResource(R.string.extract_clear_queue)) }
-                            }),
-                            shape = MaterialTheme.shapes.large,
-                            placeholder = { Text(stringResource(R.string.resources_search), maxLines = 1) })
-                        TextButton(enabled = query.isNotEmpty() || kind.isNotEmpty() || onlySelected, onClick = {
-                            focus.clearFocus()
-                            query = ""
-                            kind = ""
-                            onlySelected = false
-                        }) { Text(stringResource(R.string.resources_reset)) }
-                    }
-                    val density = LocalDensity.current
-                    val compact = LocalWindowInfo.current.containerSize.height < with(density) { 580.dp.roundToPx() } ||
-                        WindowInsets.ime.getBottom(density) > 0
-                    FlowRow(
-                        modifier = if (compact) Modifier.horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
-                        maxItemsInEachRow = if (compact) Int.MAX_VALUE else 4,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        val chip = if (compact) Modifier else Modifier.weight(1f)
-                        ResourceFilter(chip, R.string.resources_selected, selected.size, onlySelected, true) {
-                            focus.clearFocus()
-                            onlySelected = !onlySelected
-                        }
-                        listOf("" to R.string.resources_all, "image" to R.string.resources_image,
-                            "tex" to R.string.resources_tex, "audio" to R.string.resources_audio,
-                            "video" to R.string.resources_video, "text" to R.string.resources_text,
-                            "other" to R.string.resources_other).forEach { (value, label) ->
-                            val count = if (value.isEmpty()) filtered.size else counts[value] ?: 0
-                            ResourceFilter(chip, label, count, kind == value, count > 0 || kind == value || value.isEmpty()) {
+                    if (!(showAnalysis && analysis != null)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
+                                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                trailingIcon = if (query.isBlank()) null else ({
+                                    IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, stringResource(R.string.extract_clear_queue)) }
+                                }),
+                                shape = MaterialTheme.shapes.large,
+                                placeholder = { Text(stringResource(R.string.resources_search), maxLines = 1) })
+                            TextButton(enabled = query.isNotEmpty() || kind.isNotEmpty() || onlySelected, onClick = {
                                 focus.clearFocus()
-                                kind = if (kind == value) "" else value
+                                query = ""
+                                kind = ""
+                                onlySelected = false
+                            }) { Text(stringResource(R.string.resources_reset)) }
+                        }
+                        val density = LocalDensity.current
+                        val compact = LocalWindowInfo.current.containerSize.height < with(density) { 580.dp.roundToPx() } ||
+                            WindowInsets.ime.getBottom(density) > 0
+                        FlowRow(
+                            modifier = if (compact) Modifier.horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+                            maxItemsInEachRow = if (compact) Int.MAX_VALUE else 4,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            val chip = if (compact) Modifier else Modifier.weight(1f)
+                            ResourceFilter(chip, R.string.resources_selected, selected.size, onlySelected, true) {
+                                focus.clearFocus()
+                                onlySelected = !onlySelected
+                            }
+                            listOf("" to R.string.resources_all, "image" to R.string.resources_image,
+                                "tex" to R.string.resources_tex, "audio" to R.string.resources_audio,
+                                "video" to R.string.resources_video, "text" to R.string.resources_text,
+                                "other" to R.string.resources_other).forEach { (value, label) ->
+                                val count = if (value.isEmpty()) filtered.size else counts[value] ?: 0
+                                ResourceFilter(chip, label, count, kind == value, count > 0 || kind == value || value.isEmpty()) {
+                                    focus.clearFocus()
+                                    kind = if (kind == value) "" else value
+                                }
                             }
                         }
                     }
@@ -434,121 +435,23 @@ fun ResourceBrowser(
                     HorizontalDivider(Modifier.padding(top = 4.dp))
                     val activeAnalysis = analysis
                     if (showAnalysis && activeAnalysis != null) {
-                        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(
-                                    0 to stringResource(R.string.analyze_sizes),
-                                    1 to "${stringResource(R.string.analyze_textures)} (${activeAnalysis.textures.size})",
-                                    2 to "${stringResource(R.string.analyze_dependencies)} (${activeAnalysis.dependencies.size})",
-                                    3 to "${stringResource(R.string.analyze_unused)} (${activeAnalysis.unusedEntries.size})"
-                                ).forEach { (idx, label) ->
-                                    FilterChip(
-                                        selected = analysisSection == idx,
-                                        onClick = { analysisSection = idx },
-                                        label = { Text(label) }
-                                    )
-                                }
-                            }
-                            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                when (analysisSection) {
-                                    0 -> {
-                                        items(activeAnalysis.sizeByKind) { bucket ->
-                                            val frac = if (activeAnalysis.totalBytes > 0L) {
-                                                (bucket.bytes.toFloat() / activeAnalysis.totalBytes.toFloat()).coerceIn(0.02f, 1f)
-                                            } else 0f
-                                            Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                    Text("${bucket.kind.uppercase()} · ${bucket.count}", style = MaterialTheme.typography.labelMedium)
-                                                    Text(PackFormatting.formatSize(bucket.bytes), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                                            }
-                                        }
-                                        item {
-                                            Text(stringResource(R.string.analyze_largest_files), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
-                                        }
-                                        items(activeAnalysis.largestEntries) { ref ->
-                                            Row(
-                                                Modifier.fillMaxWidth().clickable {
-                                                    showAnalysis = false
-                                                    open(ResourcePage(folder, ref.index))
-                                                }.padding(vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(ref.path, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                                                Text(PackFormatting.formatSize(ref.size), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall)
-                                            }
-                                        }
-                                    }
-                                    1 -> {
-                                        if (activeAnalysis.textures.isEmpty()) item { Text(stringResource(R.string.resources_empty)) }
-                                        items(activeAnalysis.textures) { tex ->
-                                            Column(
-                                                Modifier.fillMaxWidth().clickable {
-                                                    showAnalysis = false
-                                                    open(ResourcePage(folder, tex.index))
-                                                }.padding(vertical = 6.dp)
-                                            ) {
-                                                Text(tex.path, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                                                Text(
-                                                    "${tex.width}×${tex.height} · ${tex.format}${if (tex.isGif) " · GIF" else ""} · ${PackFormatting.formatSize(tex.size)}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                    2 -> {
-                                        if (activeAnalysis.dependencies.isEmpty()) item { Text(stringResource(R.string.analyze_no_dependencies)) }
-                                        items(activeAnalysis.dependencies) { edge ->
-                                            val clickableMod = if (edge.targetIndex != null) {
-                                                Modifier.clickable {
-                                                    showAnalysis = false
-                                                    open(ResourcePage(folder, edge.targetIndex))
-                                                }
-                                            } else Modifier
-                                            Column(Modifier.fillMaxWidth().then(clickableMod).padding(vertical = 4.dp)) {
-                                                Text(edge.source, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(
-                                                    "→ ${edge.target}" + if (!edge.resolved) " (${stringResource(R.string.analyze_unresolved)})" else "",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = if (edge.resolved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                    else -> {
-                                        if (!activeAnalysis.hasSceneJson) {
-                                            item { Text(stringResource(R.string.analyze_no_scene_root)) }
-                                        } else if (activeAnalysis.unusedEntries.isEmpty()) {
-                                            item { Text(stringResource(R.string.analyze_no_unused)) }
-                                        } else {
-                                            item {
-                                                Text(
-                                                    stringResource(R.string.analyze_unused_summary, activeAnalysis.unusedEntries.size, PackFormatting.formatSize(activeAnalysis.unusedBytes)),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            items(activeAnalysis.unusedEntries) { ref ->
-                                                Row(
-                                                    Modifier.fillMaxWidth().clickable {
-                                                        showAnalysis = false
-                                                        open(ResourcePage(folder, ref.index))
-                                                    }.padding(vertical = 6.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Text(ref.path, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                                                    Text(PackFormatting.formatSize(ref.size), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        ResourceAnalyzerPanel(
+                            analysis = activeAnalysis,
+                            section = analysisSection,
+                            onSectionChange = { analysisSection = it },
+                            onSelectEntry = { idx ->
+                                showAnalysis = false
+                                open(ResourcePage(folder, idx))
+                            },
+                            onSelectUnused = { indices ->
+                                selected = indices.toSet()
+                                onlySelected = true
+                                kind = ""
+                                query = ""
+                                showAnalysis = false
+                            },
+                            modifier = Modifier.weight(1f).padding(top = 6.dp)
+                        )
                     } else {
                     LazyColumn(Modifier.weight(1f), state = listState) {
                         if (matches.isEmpty()) item { Text(stringResource(R.string.resources_empty)) }

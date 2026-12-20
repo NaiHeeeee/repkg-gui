@@ -9,7 +9,7 @@
       </button>
     </div>
     <p v-if="error || !version" class="py-8">{{ error || t('resources.loading') }}</p>
-    <ResourceAnalyzer v-else-if="showAnalysis && analysis" class="my-3" :analysis="analysis" @select="jumpToEntry" />
+    <ResourceAnalyzer v-else-if="showAnalysis && analysis" class="my-3" :analysis="analysis" :source-name="source.name" @select="jumpToEntry" @select-unused="selectUnusedEntries" />
     <template v-else>
       <div class="filters my-3 text-sm">
         <div class="flex items-center gap-2">
@@ -164,6 +164,18 @@ async function jumpToEntry(index: number) {
   await nextTick();
   list.value?.querySelector<HTMLButtonElement>('[data-entry-index="' + index + '"]')?.scrollIntoView({ block: 'nearest' });
 }
+async function selectUnusedEntries(indices: number[]) {
+  if (!indices.length) return;
+  showAnalysis.value = false;
+  query.value = '';
+  kind.value = 'all';
+  folder.value = '';
+  checked.value = new Set(indices);
+  onlyChecked.value = true;
+  current.value = indices[0];
+  await nextTick();
+  list.value?.querySelector<HTMLButtonElement>('[data-entry-index="' + indices[0] + '"]')?.scrollIntoView({ block: 'nearest' });
+}
 async function verifyCurrentPackage() {
   verifying.value = true;
   try {
@@ -254,7 +266,7 @@ watch(results, () => {
   if (position < 0) current.value = -1;
 });
 async function onKeydown(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (showAnalysis.value || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target;
   if (target instanceof Element && target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"], video, audio')) return;
   if (event.key === ' ' && active.value &&

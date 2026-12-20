@@ -6,9 +6,19 @@ import { canUseResourceBackground, copyResourceImage } from '../src/lib/resource
 
 test('all four desktop locales define matching analyze keys', () => {
   const keys = [
-    'title', 'sizes', 'size_distribution', 'largest_files', 'textures',
-    'dependencies', 'unused', 'unresolved', 'no_dependencies',
-    'no_scene_root', 'no_unused', 'unused_summary',
+    'title', 'sizes', 'size_distribution', 'folder_distribution', 'root_folder',
+    'largest_files', 'textures', 'dependencies', 'unused', 'unresolved',
+    'no_dependencies', 'no_scene_root', 'no_unused', 'unused_summary',
+    'est_vram', 'vram_short', 'file_size', 'resolution', 'format', 'path',
+    'source', 'target', 'status', 'status_all', 'status_resolved',
+    'status_builtin', 'status_missing', 'view_grouped', 'view_flat',
+    'expand_all', 'collapse_all', 'search_textures', 'search_deps',
+    'search_unused', 'sort_pixels', 'sort_vram', 'sort_size', 'sort_path',
+    'padding_waste', 'uncompressed_hint', 'frames_count', 'copy_report',
+    'report_copied', 'report_copy_failed', 'select_unused', 'no_matches',
+    'kpi_package', 'kpi_textures', 'kpi_deps', 'kpi_unused', 'reclaimable',
+    'all_used', 'dep_summary_counts', 'missing_count', 'textures_count',
+    'unused_count',
   ];
   for (const locale of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP']) {
     const data = JSON.parse(readFileSync(new URL(`../src/i18n/locales/${locale}.json`, import.meta.url), 'utf8'));
@@ -17,6 +27,92 @@ test('all four desktop locales define matching analyze keys', () => {
       assert.ok(data.analyze[key].length > 0, `empty analyze.${key} in ${locale}`);
     }
   }
+});
+
+test('resource analysis helpers group dependencies, filter/sort textures, detect waste and export markdown', async t => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  t.after(() => server.close());
+  const {
+    countDependencyStatuses,
+    countTextureFormatGroups,
+    filterAndSortTextures,
+    filterDependencies,
+    formatAnalysisReportMarkdown,
+    groupDependenciesBySource,
+    sharePercent,
+    textureBadges,
+  } = await server.ssrLoadModule('/lib/resource-analysis.ts');
+  const textures = [
+    {
+      index: 0, path: 'materials/hero_4k.tex', size: 2_000_000, width: 3840, height: 2160,
+      textureWidth: 4096, textureHeight: 4096, format: 'DXT5', isGif: false, isVideo: false,
+      lz4: true, mipmapCount: 1, estimatedVramBytes: 16_777_216,
+    },
+    {
+      index: 1, path: 'materials/raw_big.tex', size: 12_000_000, width: 2048, height: 2048,
+      textureWidth: 2048, textureHeight: 2048, format: 'RGBA8888', isGif: false, isVideo: false,
+      lz4: false, mipmapCount: 1, estimatedVramBytes: 16_777_216,
+    },
+    {
+      index: 2, path: 'materials/mask.tex', size: 100_000, width: 512, height: 512,
+      textureWidth: 512, textureHeight: 512, format: 'R8', isGif: false, isVideo: false,
+      lz4: true, mipmapCount: 1, estimatedVramBytes: 262_144,
+    },
+  ];
+  const heroBadges = textureBadges(textures[0]);
+  assert.equal(heroBadges.resolutionTier, '4K');
+  assert.equal(heroBadges.hasPadding, true);
+  assert.equal(heroBadges.paddingWarning, true);
+  assert.equal(heroBadges.paddingWastePct, 51);
+  assert.equal(textureBadges(textures[1]).uncompressedHeavy, true);
+  assert.equal(textureBadges(textures[1]).resolutionTier, '2K');
+
+  const formatCounts = countTextureFormatGroups(textures);
+  assert.equal(formatCounts.all, 3);
+  assert.equal(formatCounts.dxt, 1);
+  assert.equal(formatCounts.rgba, 1);
+  assert.equal(formatCounts.single, 1);
+
+  assert.deepEqual(
+    filterAndSortTextures(textures, { sortBy: 'size' }).map(t => t.index),
+    [1, 0, 2],
+  );
+  assert.deepEqual(
+    filterAndSortTextures(textures, { query: 'mask', formatGroup: 'single' }).map(t => t.index),
+    [2],
+  );
+
+  const deps = [
+    { source: 'scene.json', sourceIndex: 0, target: 'models/a.json', resolved: true, status: 'resolved', targetIndex: 1 },
+    { source: 'scene.json', sourceIndex: 0, target: 'models/util/composelayer.json', resolved: false, status: 'builtin', targetIndex: null },
+    { source: 'models/a.json', sourceIndex: 1, target: 'materials/missing.tex', resolved: false, status: 'missing', targetIndex: null },
+  ];
+  assert.deepEqual(countDependencyStatuses(deps), { all: 3, resolved: 1, builtin: 1, missing: 1 });
+  assert.equal(filterDependencies(deps, { status: 'builtin' }).length, 1);
+  assert.equal(filterDependencies(deps, { query: 'missing' }).length, 1);
+
+  const groups = groupDependenciesBySource(deps);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].source, 'scene.json');
+  assert.equal(groups[0].sourceIndex, 0);
+  assert.equal(groups[0].resolvedCount, 1);
+  assert.equal(groups[0].builtinCount, 1);
+  assert.equal(groups[1].missingCount, 1);
+
+  assert.equal(sharePercent(1, 10000), '<0.1%');
+  assert.equal(sharePercent(25, 100), '25.0%');
+
+  const md = formatAnalysisReportMarkdown('Yuuka 4K', {
+    magic: 'PKGV0024', totalEntries: 10, totalBytes: 20_000_000, totalVramBytes: 33_816_576,
+    hasSceneJson: true,
+    sizeByKind: [{ kind: 'tex', count: 3, bytes: 14_100_000 }],
+    sizeByFolder: [{ folder: 'materials', count: 3, bytes: 14_100_000 }],
+    largestEntries: [], textures, dependencies: deps, unusedEntries: [], unusedBytes: 0,
+  });
+  assert.match(md, /# Yuuka 4K — Package Analysis/);
+  assert.match(md, /Built-in: 1, Missing: 1/);
+  assert.match(md, /## Missing References/);
+  assert.match(md, /materials\/missing\.tex/);
 });
 
 test('resource background eligibility respects supported extensions, package limits and media kinds', () => {

@@ -371,6 +371,13 @@ data class KindSizeBucketDto(
 )
 
 @Serializable
+data class FolderSizeBucketDto(
+    val folder: String = "",
+    val count: Int = 0,
+    val bytes: Long = 0L
+)
+
+@Serializable
 data class AnalysisEntryRefDto(
     val index: Int = 0,
     val path: String = "",
@@ -390,27 +397,43 @@ data class TextureResolutionInfoDto(
     val format: String = "",
     val isGif: Boolean = false,
     val isVideo: Boolean = false,
-    val mipmapCount: Int = 0
+    val lz4: Boolean = false,
+    val mipmapCount: Int = 0,
+    val imageCount: Int = 0,
+    val frameCount: Int = 0,
+    val estimatedVramBytes: Long = 0L
 )
 
 @Serializable
 data class AssetDependencyDto(
     val source: String = "",
+    val sourceIndex: Int? = null,
     val target: String = "",
     val resolved: Boolean = false,
+    val status: String = "",
     val targetIndex: Int? = null
-)
+) {
+    fun effectiveStatus(): String = when (status) {
+        "resolved", "builtin", "missing" -> status
+        else -> if (resolved) "resolved" else "missing"
+    }
+}
 
 @Serializable
 data class PackageAnalysisDto(
     val magic: String = "",
     val totalEntries: Int = 0,
     val totalBytes: Long = 0L,
+    val totalVramBytes: Long = 0L,
     val hasSceneJson: Boolean = false,
     val sizeByKind: List<KindSizeBucketDto> = emptyList(),
+    val sizeByFolder: List<FolderSizeBucketDto> = emptyList(),
     val largestEntries: List<AnalysisEntryRefDto> = emptyList(),
     val textures: List<TextureResolutionInfoDto> = emptyList(),
     val dependencies: List<AssetDependencyDto> = emptyList(),
+    val resolvedDeps: Int = 0,
+    val builtinDeps: Int = 0,
+    val missingDeps: Int = 0,
     val unusedEntries: List<AnalysisEntryRefDto> = emptyList(),
     val unusedBytes: Long = 0L
 )

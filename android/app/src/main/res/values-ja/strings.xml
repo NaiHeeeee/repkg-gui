@@ -458,6 +458,8 @@
     <string name="pack_save_as">新しいパッケージとして保存</string>
     <string name="analyze_title">リソース分析</string>
     <string name="analyze_sizes">サイズ分布</string>
+    <string name="analyze_folder_distribution">フォルダー別のサイズ分布</string>
+    <string name="analyze_root_folder">ルート</string>
     <string name="analyze_textures">テクスチャ解像度</string>
     <string name="analyze_dependencies">依存関係</string>
     <string name="analyze_unused">未使用素材</string>
@@ -467,4 +469,18 @@
     <string name="analyze_no_scene_root">scene.json が含まれていないため未使用素材を判定できません。</string>
     <string name="analyze_no_unused">すべての素材がシーンから参照されています。</string>
     <string name="analyze_unused_summary">未参照素材 %1$d 件（合計 %2$s）</string>
+    <string name="analyze_est_vram">推定 VRAM %1$s</string>
+    <string name="analyze_status_all">すべて</string>
+    <string name="analyze_status_resolved">内包</string>
+    <string name="analyze_status_builtin">内蔵</string>
+    <string name="analyze_status_missing">欠損</string>
+    <string name="analyze_search_textures">テクスチャのパスや形式を検索…</string>
+    <string name="analyze_search_deps">参照元または参照先を検索…</string>
+    <string name="analyze_sort_pixels">解像度</string>
+    <string name="analyze_sort_vram">VRAM</string>
+    <string name="analyze_sort_size">サイズ</string>
+    <string name="analyze_select_unused">未使用を一括選択</string>
+    <string name="analyze_no_matches">一致する結果がありません</string>
+    <string name="analyze_padding_waste">余白 +%1$d%%</string>
+    <string name="analyze_dep_counts">内包 %1$d · 内蔵 %2$d · 欠損 %3$d</string>
 </resources>
