@@ -116,7 +116,15 @@
     "replace": "Replace resource…",
     "undo": "Undo replacement",
     "replacements": "{count} staged replacements",
-    "discard_replacements": "Discard unsaved replacements?"
+    "discard_replacements": "Discard unsaved replacements?",
+    "add_files": "Add files",
+    "add_folder": "Add folder",
+    "queue_summary": "{count} files · {size}",
+    "drop_more_hint": "Drop more files or folders here to append",
+    "detected": "Detected",
+    "not_found": "Not found",
+    "packing_progress": "Packing {current} / {total}",
+    "preparing": "Preparing pack…"
   },
   "library": {
     "batch_shared_folder": "Selected wallpapers share an output folder. Existing files are skipped.",

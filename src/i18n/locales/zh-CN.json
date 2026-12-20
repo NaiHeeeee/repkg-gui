@@ -116,7 +116,15 @@
     "replace": "替换此资源…",
     "undo": "撤销替换",
     "replacements": "已暂存 {count} 处替换",
-    "discard_replacements": "放弃未保存的替换？"
+    "discard_replacements": "放弃未保存的替换？",
+    "add_files": "添加文件",
+    "add_folder": "添加目录",
+    "queue_summary": "{count} 个文件 · {size}",
+    "drop_more_hint": "支持继续拖入文件或文件夹追加到队列",
+    "detected": "已检测到",
+    "not_found": "未找到",
+    "packing_progress": "正在打包 {current} / {total}",
+    "preparing": "正在准备打包…"
   },
   "library": {
     "batch_shared_folder": "多张壁纸将共享输出目录，同名文件会按当前设置跳过。",

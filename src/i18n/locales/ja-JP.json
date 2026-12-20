@@ -116,7 +116,15 @@
     "replace": "リソースを置換…",
     "undo": "置換を元に戻す",
     "replacements": "{count} 件の置換を準備済み",
-    "discard_replacements": "未保存の置換を破棄しますか？"
+    "discard_replacements": "未保存の置換を破棄しますか？",
+    "add_files": "ファイルを追加",
+    "add_folder": "フォルダーを追加",
+    "queue_summary": "{count} 件 · {size}",
+    "drop_more_hint": "ファイルやフォルダーをドロップして追加",
+    "detected": "検出済み",
+    "not_found": "なし",
+    "packing_progress": "パック中 {current} / {total}",
+    "preparing": "パックを準備中…"
   },
   "library": {
     "batch_shared_folder": "選択した壁紙は出力先を共有し、同名ファイルはスキップされます。",

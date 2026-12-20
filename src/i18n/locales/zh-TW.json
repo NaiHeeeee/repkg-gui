@@ -116,7 +116,15 @@
     "replace": "替換此資源…",
     "undo": "復原替換",
     "replacements": "已暫存 {count} 處替換",
-    "discard_replacements": "放棄未儲存的替換？"
+    "discard_replacements": "放棄未儲存的替換？",
+    "add_files": "新增檔案",
+    "add_folder": "新增資料夾",
+    "queue_summary": "{count} 個檔案 · {size}",
+    "drop_more_hint": "支援繼續拖入檔案或資料夾加入佇列",
+    "detected": "已偵測到",
+    "not_found": "未找到",
+    "packing_progress": "正在打包 {current} / {total}",
+    "preparing": "正在準備打包…"
   },
   "library": {
     "batch_shared_folder": "多張桌布將共用輸出目錄，同名檔案會依目前設定略過。",

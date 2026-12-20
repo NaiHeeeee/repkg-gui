@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createServer } from 'vite';
 
@@ -72,4 +73,36 @@ test('formatPackBatchResult omits zero-byte size report when nothing completed a
     ),
     '成功 1 · 跳过 0 · 失败 1 · 取消\n2.0 KiB → 1.0 KiB (50.0%)\ncorrupt.png: fail',
   );
+});
+
+test('all four desktop locales define matching pack workbench keys', () => {
+  const keys = [
+    'add_files',
+    'add_folder',
+    'queue_summary',
+    'drop_more_hint',
+    'detected',
+    'not_found',
+    'packing_progress',
+    'preparing',
+  ];
+  for (const locale of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP']) {
+    const json = JSON.parse(readFileSync(`src/i18n/locales/${locale}.json`, 'utf8'));
+    for (const key of keys) {
+      assert.equal(typeof json.pack?.[key], 'string', `${locale} missing pack.${key}`);
+      assert.ok(json.pack[key].trim().length > 0, `${locale} empty pack.${key}`);
+    }
+  }
+});
+
+test('PackWorkbench uses two-column workbench, custom progress bar, inspection tiles, and default output prefill', () => {
+  const source = readFileSync('src/components/PackWorkbench.vue', 'utf8');
+  assert.match(source, /pack-workbench-grid/);
+  assert.match(source, /pack-verify-banner/);
+  assert.match(source, /extract-progress-track/);
+  assert.equal(/<progress\b/.test(source), false, 'native <progress> should be replaced by custom track');
+  assert.match(source, /pack-stat-tile/);
+  assert.match(source, /extract-path-manual/);
+  assert.match(source, /data-sidebar-flip="items"/);
+  assert.equal(/clipboard\.writeText/.test(source), false, 'unrequested copy SHA-256 button should be omitted');
 });
