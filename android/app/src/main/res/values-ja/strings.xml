@@ -398,4 +398,8 @@
     <string name="resources_back">戻る</string>
     <string name="resources_root">すべてのファイル</string>
     <string name="resources_convert_short">TEX 変換</string>
+    <string name="library_batch_extract_fmt">一括抽出（%1$d）</string>
+    <string name="resources_album_save">アルバムに保存</string>
+    <string name="resources_album_saved">アルバムに保存しました</string>
+    <string name="resources_wallpaper_share">壁紙設定 / 共有</string>
 </resources>

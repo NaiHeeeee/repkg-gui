@@ -398,4 +398,8 @@
     <string name="resources_back">返回</string>
     <string name="resources_root">全部檔案</string>
     <string name="resources_convert_short">TEX 轉媒體</string>
+    <string name="library_batch_extract_fmt">批次提取（%1$d）</string>
+    <string name="resources_album_save">儲存至相簿</string>
+    <string name="resources_album_saved">已儲存至相簿</string>
+    <string name="resources_wallpaper_share">設為桌布 / 分享</string>
 </resources>

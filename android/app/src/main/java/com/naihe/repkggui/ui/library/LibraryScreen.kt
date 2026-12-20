@@ -177,6 +177,7 @@ fun LibraryScreen(
 
     var showFilterSheet by remember { mutableStateOf(false) }
     var pendingExtractItem by remember { mutableStateOf<WallpaperItem?>(null) }
+    var pendingBatchExtractItems by remember { mutableStateOf<List<WallpaperItem>?>(null) }
     var pendingBatchImportItems by remember { mutableStateOf<List<WallpaperItem>?>(null) }
 
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -184,9 +185,8 @@ fun LibraryScreen(
     val latestOnSelectionModeChange by rememberUpdatedState(onSelectionModeChange)
     val latestOnSelectionBackProgressChange by rememberUpdatedState(onSelectionBackProgressChange)
     val latestIsSelectionMode by rememberUpdatedState(isSelectionMode)
-    val allAlreadyManagedMsg = stringResource(R.string.library_all_already_managed)
     val visibleUnmanagedIds = remember(wallpapers) {
-        wallpapers.asSequence().filterNot { it.isManaged }.map { it.id }.toCollection(LinkedHashSet())
+        wallpapers.asSequence().map { it.id }.toCollection(LinkedHashSet())
     }
     val allVisibleUnmanagedSelected = visibleUnmanagedIds.isNotEmpty() &&
         visibleUnmanagedIds.all { it in selectedIds }
@@ -220,7 +220,7 @@ fun LibraryScreen(
     }
     LaunchedEffect(allWallpapers) {
         if (selectedIds.isNotEmpty() || isSelectionMode) {
-            val validIds = allWallpapers.asSequence().filterNot { it.isManaged }.map { it.id }.toHashSet()
+            val validIds = allWallpapers.asSequence().map { it.id }.toHashSet()
             val pruned = selectedIds.filterTo(LinkedHashSet()) { it in validIds }
             if (pruned.size != selectedIds.size) {
                 selectedIds = pruned
@@ -457,7 +457,7 @@ fun LibraryScreen(
                 } else {
                     items(wallpapers, key = { it.id }) { item ->
                         val isExtracted = viewModel.extractedRecordFor(item, extractedRecords) != null
-                        val isSelected = isSelectionMode && !item.isManaged && item.id in selectedIds
+                        val isSelected = isSelectionMode && item.id in selectedIds
                         ImmersiveWallpaperCard(
                             item = item,
                             isLifted = item.id in hiddenWallpaperIds,
@@ -471,25 +471,12 @@ fun LibraryScreen(
                             onCardClick = { bounds, liveBounds -> onOpenWallpaperDetail(item, bounds, liveBounds) },
                             onQuickExtract = { pendingExtractItem = item },
                             onToggleSelect = {
-                                if (!item.isManaged) {
-                                    selectedIds = if (item.id in selectedIds) {
-                                        selectedIds - item.id
-                                    } else {
-                                        selectedIds + item.id
-                                    }
-                                }
+                                selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
                             },
                             onLongPress = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                if (!item.isManaged) {
-                                    latestOnSelectionModeChange(true)
-                                    selectedIds = setOf(item.id)
-                                } else if (visibleUnmanagedIds.isNotEmpty()) {
-                                    latestOnSelectionModeChange(true)
-                                    selectedIds = emptySet()
-                                } else {
-                                    viewModel.showMessage(allAlreadyManagedMsg)
-                                }
+                                latestOnSelectionModeChange(true)
+                                selectedIds = setOf(item.id)
                             }
                         )
                     }
@@ -584,11 +571,20 @@ fun LibraryScreen(
                 contentAlignment = Alignment.Center
             ) {
                 val selectedCount = selectedIds.size
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiquidGlassFloatingButton(
+                    text = stringResource(R.string.library_batch_extract_fmt, selectedCount),
+                    icon = Icons.Rounded.Download,
+                    backdrop = screenBackdrop,
+                    enabled = selectedCount > 0 && !extractionState.isRunning,
+                    onClick = { pendingBatchExtractItems = allWallpapers.filter { it.id in selectedIds } },
+                    modifier = Modifier.weight(1f)
+                )
                 LiquidGlassFloatingButton(
                     text = stringResource(R.string.library_batch_import_fmt, selectedCount),
                     icon = Icons.Rounded.Inventory2,
                     backdrop = screenBackdrop,
-                    enabled = selectedCount > 0 && !managedBusy,
+                    enabled = allWallpapers.any { it.id in selectedIds && !it.isManaged } && !managedBusy,
                     onClick = {
                         val targets = allWallpapers.filter { it.id in selectedIds && !it.isManaged }
                         if (targets.isEmpty()) {
@@ -602,10 +598,27 @@ fun LibraryScreen(
                             viewModel.importLibraryWallpapers(targets, deleteSourceAfterImport = false)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.weight(1f)
                 )
+                }
             }
         }
+    }
+
+    pendingBatchExtractItems?.let { targets ->
+        IosConfirmation(
+            title = stringResource(R.string.library_batch_extract_fmt, targets.size),
+            message = settings.outputDir,
+            confirm = stringResource(R.string.library_extract_confirm_action),
+            cancel = stringResource(R.string.action_cancel),
+            onConfirm = {
+                pendingBatchExtractItems = null
+                exitSelectionMode()
+                onBeforeExtract()
+                viewModel.extractWallpapers(targets)
+            },
+            onDismiss = { pendingBatchExtractItems = null }
+        )
     }
 
     pendingBatchImportItems?.let { targets ->
@@ -819,10 +832,9 @@ private fun ImmersiveWallpaperCard(
     val coverShape = com.kyant.shapes.RoundedRectangle(20.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val isManagedDimmed = isSelectionMode && item.isManaged
     val pressScale by animateFloatAsState(
         targetValue = when {
-            isPressed && !isLifted && !isManagedDimmed -> 0.965f
+            isPressed && !isLifted -> 0.965f
             isSelected -> 0.97f
             else -> 1f
         },
@@ -830,7 +842,7 @@ private fun ImmersiveWallpaperCard(
         label = "card-press-scale"
     )
     val dimAlpha by animateFloatAsState(
-        targetValue = if (isManagedDimmed) 0.52f else 1f,
+        targetValue = 1f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
         label = "card-dim-alpha"
     )
@@ -850,7 +862,7 @@ private fun ImmersiveWallpaperCard(
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = null,
-                    enabled = !isOpenInDetail && !isManagedDimmed,
+                    enabled = !isOpenInDetail,
                     onClick = {
                         if (isSelectionMode) {
                             onToggleSelect()
@@ -864,7 +876,7 @@ private fun ImmersiveWallpaperCard(
                     onLongClick = {
                         if (!isSelectionMode) {
                             onLongPress()
-                        } else if (!item.isManaged) {
+                        } else {
                             onToggleSelect()
                         }
                     }
@@ -894,26 +906,6 @@ private fun ImmersiveWallpaperCard(
                     )
                 }
                 if (isSelectionMode) {
-                    if (item.isManaged) {
-                        val badgeColors = MaterialTheme.colorScheme
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                                .background(badgeColors.secondaryContainer.copy(alpha = 0.94f), CircleShape)
-                                .border(0.5.dp, badgeColors.secondary.copy(alpha = 0.35f), CircleShape)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.library_managed_badge),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = badgeColors.onSecondaryContainer,
-                                maxLines = 1
-                            )
-                        }
-                    } else {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
@@ -940,7 +932,6 @@ private fun ImmersiveWallpaperCard(
                                 )
                             }
                         }
-                    }
                 }
                 if (isExtracted) {
                     val badgeColors = MaterialTheme.colorScheme

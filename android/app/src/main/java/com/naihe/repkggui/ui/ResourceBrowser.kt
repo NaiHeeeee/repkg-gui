@@ -1,6 +1,12 @@
 package com.naihe.repkggui.ui
 
 import android.content.Context
+import android.content.Intent
+import android.content.ContentValues
+import android.provider.MediaStore
+import android.app.WallpaperManager
+import androidx.core.content.FileProvider
+import android.widget.Toast
 import android.media.MediaPlayer
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -38,6 +44,7 @@ import com.naihe.repkggui.ui.components.computeSettingsSlideRevealProgress
 import com.naihe.repkggui.ui.components.slideRevealForeground
 import com.naihe.repkggui.ui.components.slideRevealBackground
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -498,7 +505,34 @@ private fun ResourcePreview(path: String, root: Boolean, version: String, index:
             text = if (player != null) unsupported else unavailable
         }
     }
-    Box(modifier, contentAlignment = Alignment.Center) {
+    val exportScope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf(false) }
+    fun export(save: Boolean) {
+        if (exporting) return
+        exporting = true
+        exportScope.launch {
+            try {
+                val (file, mime) = exportResourceFile(context, path, root, version, index, entry)
+                if (save) {
+                    try { saveResourceAlbum(context, file, mime, entry.path.substringAfterLast('/')) }
+                    finally { file.delete() }
+                    Toast.makeText(context, R.string.resources_album_saved, Toast.LENGTH_SHORT).show()
+                } else {
+                    val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                    val intent = if (mime.startsWith("image/")) {
+                        runCatching { WallpaperManager.getInstance(context).getCropAndSetWallpaperIntent(uri) }.getOrNull()
+                    } else null
+                    val share = intent ?: Intent(Intent.ACTION_SEND).apply { type = mime; putExtra(Intent.EXTRA_STREAM, uri) }
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    context.startActivity(Intent.createChooser(share, null))
+                }
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { Toast.makeText(context, R.string.resources_unavailable, Toast.LENGTH_SHORT).show() }
+            finally { exporting = false }
+        }
+    }
+    Column(modifier) {
+    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
         val image = bitmap
         val media = player
         when {
@@ -506,6 +540,82 @@ private fun ResourcePreview(path: String, root: Boolean, version: String, index:
             image != null -> Image(image.asImageBitmap(), entry.path, Modifier.fillMaxSize())
             else -> Text(text ?: stringResource(R.string.resources_loading), Modifier.verticalScroll(rememberScrollState()))
         }
+    }
+    if (bitmap != null || (ready && entry.kind != "audio")) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            TextButton(enabled = !exporting, onClick = { export(true) }) { Text(stringResource(R.string.resources_album_save)) }
+            TextButton(enabled = !exporting, onClick = { export(false) }) { Text(stringResource(R.string.resources_wallpaper_share)) }
+        }
+    }
+    }
+}
+
+private suspend fun exportResourceFile(context: Context, path: String, root: Boolean, version: String, index: Int, entry: Resource): Pair<File, String> = withContext(Dispatchers.IO) {
+    val directory = File(context.cacheDir, "shared_resources").apply { mkdirs() }
+    val temp = File.createTempFile("resource-", ".tmp", directory)
+    try {
+        var mime: String? = null
+        if (entry.kind == "video" || entry.kind == "tex") {
+            openPackage(context, path, root).use { pkg ->
+                val span = NativeRepkg.mediaRange(pkg.fd, version, index)
+                if (span != null) {
+                    mime = if (entry.path.endsWith(".webm", true)) "video/webm" else if (entry.path.endsWith(".mov", true)) "video/quicktime" else "video/mp4"
+                    ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(pkg.fileDescriptor)).use { input ->
+                        input.channel.position(span[0])
+                        temp.outputStream().use { output ->
+                            var remaining = span[1]
+                            val buffer = ByteArray(1024 * 1024)
+                            while (remaining > 0) {
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                check(count > 0) { "Incomplete resource" }
+                                output.write(buffer, 0, count)
+                                remaining -= count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (mime == null) {
+            val bytes = readResource(context, path, root, version, index)
+            if (bytes.size >= 8 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp") {
+                mime = "video/mp4"; temp.writeBytes(bytes)
+            } else {
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                check(options.outWidth > 0 && options.outHeight > 0)
+                mime = checkNotNull(options.outMimeType)
+                temp.writeBytes(bytes)
+            }
+        }
+        val extension = when (mime) { "video/mp4" -> "mp4"; "video/webm" -> "webm"; "video/quicktime" -> "mov"; "image/jpeg" -> "jpg"; "image/gif" -> "gif"; "image/webp" -> "webp"; "image/bmp" -> "bmp"; else -> "png" }
+        val named = File(directory, temp.nameWithoutExtension + "." + extension)
+        check(temp.renameTo(named))
+        named to checkNotNull(mime)
+    } catch (error: Throwable) {
+        temp.delete()
+        throw error
+    }
+}
+
+private suspend fun saveResourceAlbum(context: Context, file: File, mime: String, name: String) = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    val video = mime.startsWith("video/")
+    val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name.substringBeforeLast('.') + "." + file.extension)
+        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, if (video) "Movies/RePKG-GUI" else "Pictures/RePKG-GUI")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+    val uri = checkNotNull(resolver.insert(if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+    try {
+        checkNotNull(resolver.openOutputStream(uri)).use { output -> file.inputStream().use { it.copyTo(output) } }
+        values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+    } catch (error: Throwable) {
+        resolver.delete(uri, null, null)
+        throw error
     }
 }
 

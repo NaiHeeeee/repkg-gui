@@ -627,14 +627,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ExtractionCoordinator.startExtraction(appContext, listOf(job), settings.value)
     }
 
-    fun extractWallpaper(item: WallpaperItem) {
-        val job = ExtractionJobItem(
+    fun extractWallpaper(item: WallpaperItem) = extractWallpapers(listOf(item))
+
+    fun extractWallpapers(items: List<WallpaperItem>) {
+        if (items.isEmpty()) return
+        val jobs = items.map { item -> ExtractionJobItem(
             path = item.filePath,
             displayName = item.title,
             fallbackFolderName = File(item.filePath).nameWithoutExtension,
             sourceFingerprint = item.contentFingerprint
-        )
-        ExtractionCoordinator.startExtraction(appContext, listOf(job), settings.value)
+        ) }
+        ExtractionCoordinator.startExtraction(appContext, jobs, settings.value)
     }
 
     fun addUrisToQueue(uris: List<Uri>, switchToExtractTab: Boolean = false, fromPicker: Boolean = false) {

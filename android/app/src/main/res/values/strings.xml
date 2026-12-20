@@ -399,4 +399,8 @@
     <string name="resources_back">Back</string>
     <string name="resources_root">All files</string>
     <string name="resources_convert_short">Convert TEX</string>
+    <string name="library_batch_extract_fmt">Extract (%1$d)</string>
+    <string name="resources_album_save">Save to album</string>
+    <string name="resources_album_saved">Saved to album</string>
+    <string name="resources_wallpaper_share">Wallpaper / share</string>
 </resources>
