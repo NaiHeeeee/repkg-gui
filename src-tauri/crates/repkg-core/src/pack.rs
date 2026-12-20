@@ -29,6 +29,41 @@ pub struct PackPackageOptions {
 pub struct PackPackageReport {
     pub magic: String,
     pub entries: usize,
+    pub payload_bytes: u64,
+    pub output_bytes: u64,
+    pub verified: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageVerification {
+    pub magic: String,
+    pub entries: usize,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+pub fn verify_package(path: &Path) -> io::Result<PackageVerification> {
+    use sha2::{Digest, Sha256};
+    let mut file = File::open(path)?;
+    let before = file.metadata()?;
+    let package = crate::package::read_package(&mut BufReader::new(&file), false)?;
+    if !package.magic.starts_with("PKG") { return Err(invalid("Unknown package signature")); }
+    let mut paths = std::collections::HashSet::new();
+    for entry in &package.entries {
+        let normalized = entry.path.replace('\\', "/");
+        if !normalized.split('/').all(valid_file_name) || !paths.insert(normalized.to_lowercase()) {
+            return Err(invalid(format!("Unsafe or duplicate package entry: {}", entry.path)));
+        }
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut digest = Sha256::new();
+    let bytes = io::copy(&mut file, &mut digest)?;
+    let after = file.metadata()?;
+    if bytes != before.len() || before.len() != after.len() || before.modified()? != after.modified()? {
+        return Err(invalid("Package changed during verification"));
+    }
+    Ok(PackageVerification { magic: package.magic, entries: package.entries.len(), bytes, sha256: format!("{:x}", digest.finalize()) })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,12 +303,75 @@ pub fn image_file_to_tex(path: &Path, options: &PackTexOptions) -> io::Result<Te
 }
 
 pub fn pack_tex_file(input: &Path, output: &Path, options: &PackTexOptions) -> io::Result<()> {
+    pack_tex_file_with_overwrite(input, output, options, true)
+}
+
+pub fn pack_tex_file_with_overwrite(input: &Path, output: &Path, options: &PackTexOptions, overwrite: bool) -> io::Result<()> {
     let source = input.canonicalize()?;
     if canonical_existing_path(output)?.as_ref() == Some(&source) {
         return Err(invalid("Input and output refer to the same file"));
     }
     let tex = image_file_to_tex(input, options)?;
-    write_atomically(output, |writer| write_tex(writer, &tex))
+    write_atomically(output, overwrite, |writer| {
+        write_tex(writer, &tex)?;
+        writer.flush()?;
+        let file = writer.get_mut();
+        file.seek(SeekFrom::Start(0))?;
+        crate::tex_reader::read_tex_headers(file)?;
+        Ok(())
+    })
+}
+
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConflictPolicy { Skip, Overwrite, Rename }
+
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackMediaReport {
+    pub completed: usize,
+    pub skipped: usize,
+    pub errors: Vec<String>,
+    pub cancelled: bool,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+}
+
+pub fn pack_media_batch(inputs: &[PathBuf], output_dir: &Path, options: &PackTexOptions, conflict: ConflictPolicy,
+    cancel: Option<&AtomicBool>, on_progress: &mut dyn FnMut(PackProgress<'_>)) -> io::Result<PackMediaReport> {
+    fs::create_dir_all(output_dir)?;
+    let mut report = PackMediaReport::default();
+    for (index, path) in inputs.iter().enumerate() {
+        if check_cancel(cancel).is_err() { report.cancelled = true; break; }
+        on_progress(PackProgress { current: index, total: inputs.len(), entry_path: &path.to_string_lossy() });
+        let Some(stem) = path.file_stem() else { report.skipped += 1; continue; };
+        let mut suffix = 0usize;
+        loop {
+            if check_cancel(cancel).is_err() { report.cancelled = true; break; }
+            let name = if suffix == 0 { format!("{}.tex", stem.to_string_lossy()) } else { format!("{}_{suffix}.tex", stem.to_string_lossy()) };
+            let output = output_dir.join(name);
+            if output.exists() && !matches!(conflict, ConflictPolicy::Overwrite) {
+                if matches!(conflict, ConflictPolicy::Skip) { report.skipped += 1; break; }
+                suffix += 1;
+                continue;
+            }
+            let result = pack_tex_file_with_overwrite(path, &output, options, matches!(conflict, ConflictPolicy::Overwrite));
+            match result {
+                Ok(()) => {
+                    report.completed += 1;
+                    report.input_bytes += fs::metadata(path).map(|m| m.len()).unwrap_or_default();
+                    report.output_bytes += fs::metadata(&output).map(|m| m.len()).unwrap_or_default();
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && matches!(conflict, ConflictPolicy::Rename) => { suffix += 1; continue; }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && matches!(conflict, ConflictPolicy::Skip) => report.skipped += 1,
+                Err(e) => report.errors.push(format!("{}: {e}", path.display())),
+            }
+            break;
+        }
+        if report.cancelled { break; }
+    }
+    report.cancelled |= check_cancel(cancel).is_err();
+    Ok(report)
 }
 
 pub struct PackProgress<'a> {
@@ -362,7 +460,7 @@ pub fn pack_directory_with_hooks(
         entries,
         data_start: 0,
     };
-    write_atomically(output, |writer| {
+    write_atomically(output, true, |writer| {
         write_package_header(writer, &mut package)?;
         for (index, (entry, source)) in package.entries.iter().zip(sources).enumerate() {
             check_cancel(cancel)?;
@@ -377,11 +475,15 @@ pub fn pack_directory_with_hooks(
                 return Err(invalid(format!("Package source changed size: {}", entry.path)));
             }
         }
-        check_cancel(cancel)
+        check_cancel(cancel)?;
+        verify_written_package(writer, &package)
     })?;
     Ok(PackPackageReport {
         magic: package.magic,
         entries: package.entries.len(),
+        payload_bytes: package.entries.iter().map(|entry| u64::from(entry.length)).sum(),
+        output_bytes: fs::metadata(output)?.len(),
+        verified: true,
     })
 }
 
@@ -433,7 +535,7 @@ pub fn repack_with_replacements(request: &RepackRequest, cancel: Option<&AtomicB
         prepared.insert(*index, file);
     }
     let mut package = Package { magic: original.magic.clone(), entries, data_start: 0 };
-    write_atomically(&request.output_path, |writer| {
+    write_atomically(&request.output_path, true, |writer| {
         write_package_header(writer, &mut package)?;
         for (index, entry) in package.entries.iter().enumerate() {
             check_cancel(cancel)?;
@@ -447,9 +549,25 @@ pub fn repack_with_replacements(request: &RepackRequest, cancel: Option<&AtomicB
             }
         }
         crate::browser::verify(input.get_ref(), &original, &request.expected_version)?;
-        check_cancel(cancel)
+        check_cancel(cancel)?;
+        verify_written_package(writer, &package)
     })?;
-    Ok(PackPackageReport { magic: package.magic, entries: package.entries.len() })
+    Ok(PackPackageReport { magic: package.magic, entries: package.entries.len(),
+        payload_bytes: package.entries.iter().map(|entry| u64::from(entry.length)).sum(),
+        output_bytes: fs::metadata(&request.output_path)?.len(), verified: true })
+}
+
+fn verify_written_package(writer: &mut BufWriter<&mut File>, expected: &Package) -> io::Result<()> {
+    writer.flush()?;
+    let file = writer.get_mut();
+    file.seek(SeekFrom::Start(0))?;
+    let package = crate::package::read_package(&mut **file, false)?;
+    let valid = package.magic == expected.magic && package.data_start == expected.data_start &&
+        package.entries.len() == expected.entries.len() && package.entries.iter().zip(&expected.entries)
+        .all(|(actual, expected)| actual.path == expected.path && actual.length == expected.length && actual.offset == expected.offset);
+    let size = package.data_start + package.entries.iter().map(|entry| u64::from(entry.length)).sum::<u64>();
+    if !valid || file.metadata()?.len() != size { return Err(invalid("Written package integrity verification failed")); }
+    Ok(())
 }
 
 fn resolve_package_magic(output: &Path, options: &PackPackageOptions) -> String {
@@ -530,6 +648,7 @@ fn canonical_existing_path(path: &Path) -> io::Result<Option<PathBuf>> {
 
 fn write_atomically(
     output: &Path,
+    overwrite: bool,
     write: impl FnOnce(&mut BufWriter<&mut File>) -> io::Result<()>,
 ) -> io::Result<()> {
     let parent = output.parent()
@@ -542,7 +661,7 @@ fn write_atomically(
         write(&mut writer)?;
         writer.flush()?;
     }
-    temporary.persist(output).map_err(|error| error.error)?;
+    if overwrite { temporary.persist(output) } else { temporary.persist_noclobber(output) }.map_err(|error| error.error)?;
     Ok(())
 }
 
@@ -583,6 +702,16 @@ fn encode_raw_pixels(
 ) -> io::Result<(MipmapFormat, Vec<u8>)> {
     match format {
         TexFormat::Rgba8888 => Ok((MipmapFormat::Rgba8888, rgba.to_vec())),
+        TexFormat::Rgb888 => {
+            let count = pixel_bytes(tex_width, tex_height, 3)?;
+            let mut data = Vec::with_capacity(count);
+            for px in rgba.chunks_exact(4) {
+                data.push(px[0]);
+                data.push(px[1]);
+                data.push(px[2]);
+            }
+            Ok((MipmapFormat::Rgb888, data))
+        }
         TexFormat::R8 => {
             let count = pixel_bytes(tex_width, tex_height, 1)?;
             let mut data = Vec::with_capacity(count);
@@ -603,7 +732,7 @@ fn encode_raw_pixels(
             Ok((MipmapFormat::Rg88, data))
         }
         other => Err(invalid(format!(
-            "Unsupported TEX packing format {other:?}; supported: RGBA8888, R8, RG88"
+            "Unsupported TEX packing format {other:?}; supported: RGBA8888, RGB888, R8, RG88"
         ))),
     }
 }

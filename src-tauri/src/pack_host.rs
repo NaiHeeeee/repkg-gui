@@ -79,6 +79,11 @@ pub(crate) async fn inspect_pack_directory(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+pub(crate) async fn verify_package(path: String) -> Result<pack::PackageVerification, String> {
+    tauri::async_runtime::spawn_blocking(move || pack::verify_package(Path::new(&path)).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+#[tauri::command]
 pub(crate) fn cancel_pack(tasks: State<'_, PackTasks>, job_id: String) {
     if let Ok(jobs) = tasks.0.lock() {
         if let Some(cancel) = jobs.get(&job_id) {
@@ -95,21 +100,14 @@ pub(crate) async fn pack_tex_files(
     output_dir: PathBuf,
     options: TexOptions,
     overwrite: bool,
+    conflict: Option<pack::ConflictPolicy>,
     job_id: String,
 ) -> Result<serde_json::Value, String> {
     let options = options.convert()?;
+    let conflict = conflict.unwrap_or(if overwrite { pack::ConflictPolicy::Overwrite } else { pack::ConflictPolicy::Skip });
     run(app, tasks, active, job_id, move |cancel, progress| {
-        let mut done = 0; let mut skipped = 0; let mut errors = Vec::new();
-        std::fs::create_dir_all(&output_dir).map_err(|e| e.to_string())?;
-        for (index, path) in inputs.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) { break; }
-            progress(pack::PackProgress { current: index, total: inputs.len(), entry_path: &path.to_string_lossy() });
-            let Some(stem) = path.file_stem() else { skipped += 1; continue; };
-            let mut output = output_dir.join(stem); output.set_extension("tex");
-            if output.exists() && !overwrite { skipped += 1; continue; }
-            match pack::pack_tex_file(path, &output, &options) { Ok(()) => done += 1, Err(e) => errors.push(format!("{}: {e}", path.display())) }
-        }
-        Ok(serde_json::json!({"completed":done,"skipped":skipped,"errors":errors,"cancelled":cancel.load(Ordering::Relaxed)}))
+        let report = pack::pack_media_batch(&inputs, &output_dir, &options, conflict, Some(cancel), progress).map_err(|e| e.to_string())?;
+        serde_json::to_value(report).map_err(|e| e.to_string())
     }).await
 }
 #[tauri::command]

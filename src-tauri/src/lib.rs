@@ -859,6 +859,7 @@ pub fn run() {
             wallpaper_background::cache_resource_background,
             select_background_file,
             pack_host::inspect_pack_directory,
+            pack_host::verify_package,
             pack_host::collect_pack_media,
             pack_host::pack_tex_files,
             pack_host::pack_package_directory,

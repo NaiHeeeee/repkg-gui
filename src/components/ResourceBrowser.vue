@@ -2,6 +2,7 @@
   <dialog ref="dialog" class="browser m-auto w-[94vw] max-w-7xl rounded-2xl shadow-2xl" :class="{ loaded: version }" aria-labelledby="resource-title" @close="resourceSource = undefined" @cancel.prevent="closeBrowser" @keydown="onKeydown">
     <div class="flex items-center gap-3">
       <h2 id="resource-title" class="truncate grow font-semibold" :title="source.name">{{ t('resources.browse') }} · {{ source.name }}</h2>
+      <button v-if="version" type="button" class="glass-effect rounded-md px-3 py-2 text-sm shrink-0" :disabled="verifying" @click="verifyCurrentPackage">{{ t('pack.verify') }}</button>
       <button type="button" class="btn-close grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]" :aria-label="t('resources.close')" :title="t('resources.close')" @click="closeBrowser">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
@@ -130,6 +131,15 @@ const entries = shallowRef<ResourceEntry[]>([]);
 const version = ref('');
 const lastOutput = ref('');
 const error = ref('');
+const verifying = ref(false);
+async function verifyCurrentPackage() {
+  verifying.value = true;
+  try {
+    const report = await call('verify_package', { path });
+    void notify(`${t('pack.verified')} · ${report.magic} · ${report.entries} ${t('resources.files')}\nSHA-256 ${report.sha256}`);
+  } catch (error) { void notify(String(error)); }
+  finally { verifying.value = false; }
+}
 const query = ref('');
 const folder = ref('');
 const kind = ref('all');

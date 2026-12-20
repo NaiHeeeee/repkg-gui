@@ -25,6 +25,16 @@
     "retry": "重试"
   },
   "pack": {
+    "verify": "校验包",
+    "verified": "完整性校验通过",
+    "preset": "参数预设",
+    "conflicts": "输出冲突",
+    "skip": "跳过同名文件",
+    "rename": "自动重命名",
+    "preset_lossless": "RGBA 无损压缩",
+    "preset_raw": "RGBA 原始像素",
+    "preset_rgb": "RGB 无 Alpha 压缩",
+    "preset_custom": "自定义",
     "drop_media": "将图片 / GIF / MP4 文件或文件夹拖到这里，或点击选择",
     "drop_directory": "将待打包的文件夹拖到这里，或点击选择",
     "no_media": "未找到可打包的图片、GIF 或 MP4 文件。",

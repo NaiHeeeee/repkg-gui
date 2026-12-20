@@ -25,6 +25,16 @@
     "retry": "再試行"
   },
   "pack": {
+    "verify": "パッケージを検証",
+    "verified": "整合性検証済み",
+    "preset": "プリセット",
+    "conflicts": "出力の競合",
+    "skip": "既存ファイルをスキップ",
+    "rename": "自動リネーム",
+    "preset_lossless": "RGBA 可逆圧縮",
+    "preset_raw": "RGBA 生ピクセル",
+    "preset_rgb": "RGB アルファなし圧縮",
+    "preset_custom": "カスタム",
     "drop_media": "画像 / GIF / MP4 ファイルやフォルダーをここにドロップ、またはクリックして選択",
     "drop_directory": "パッケージ化するフォルダーをここにドロップ、またはクリックして選択",
     "no_media": "パッケージ化できる画像、GIF、MP4 ファイルが見つかりません。",

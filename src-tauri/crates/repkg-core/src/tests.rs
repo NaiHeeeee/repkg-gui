@@ -392,6 +392,46 @@ fn pack_directory_skips_existing_output_inside_source() {
     assert_eq!(archive.entries[0].bytes.as_deref(), Some(b"payload".as_slice()));
 }
 
+#[test]
+fn media_batch_conflicts_preserve_outputs_and_report_sizes() {
+    use crate::pack::{pack_media_batch, ConflictPolicy};
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("image.png");
+    let output = root.path().join("output");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])).save(&source).unwrap();
+    let original = pack_media_batch(&[source.clone()], &output, &PackTexOptions::default(), ConflictPolicy::Skip, None, &mut |_| {}).unwrap();
+    assert_eq!(original.completed, 1);
+    assert_eq!(original.input_bytes, fs::metadata(&source).unwrap().len());
+    let target = output.join("image.tex");
+    assert_eq!(original.output_bytes, fs::metadata(&target).unwrap().len());
+    let bytes = fs::read(&target).unwrap();
+    let skipped = pack_media_batch(&[source.clone()], &output, &PackTexOptions::default(), ConflictPolicy::Skip, None, &mut |_| {}).unwrap();
+    assert_eq!(skipped.skipped, 1);
+    let renamed = pack_media_batch(&[source], &output, &PackTexOptions::default(), ConflictPolicy::Rename, None, &mut |_| {}).unwrap();
+    assert_eq!(renamed.completed, 1);
+    assert_eq!(fs::read(output.join("image_1.tex")).unwrap(), bytes);
+    assert_eq!(fs::read(target).unwrap(), bytes);
+}
+
+#[test]
+fn packed_archive_reports_verified_size_and_rejects_truncation() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("input");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.txt"), b"hello").unwrap();
+    let output = root.path().join("output.pkg");
+    let report = pack_directory(&dir, &output, &PackPackageOptions::default()).unwrap();
+    assert!(report.verified);
+    assert_eq!(report.payload_bytes, 5);
+    let checked = crate::pack::verify_package(&output).unwrap();
+    assert_eq!(checked.bytes, report.output_bytes);
+    assert_eq!(checked.entries, 1);
+    assert_eq!(checked.sha256.len(), 64);
+    let file = std::fs::OpenOptions::new().write(true).open(&output).unwrap();
+    file.set_len(checked.bytes - 1).unwrap();
+    assert!(crate::pack::verify_package(&output).is_err());
+}
+
 #[cfg(windows)]
 #[test]
 fn pack_directory_skips_junction_entries_and_rejects_junction_root() {
@@ -1368,6 +1408,8 @@ fn pack_tex_round_trips_png_jpeg_gif_and_video() {
     for (format, lz4) in [
         (TexFormat::Rgba8888, false),
         (TexFormat::Rgba8888, true),
+        (TexFormat::Rgb888, false),
+        (TexFormat::Rgb888, true),
         (TexFormat::R8, false),
         (TexFormat::Rg88, true),
     ] {
@@ -1394,7 +1436,7 @@ fn pack_tex_round_trips_png_jpeg_gif_and_video() {
             .unwrap()
             .into_rgba8();
         assert_eq!(round_tripped.dimensions(), (3, 2));
-        if format == TexFormat::Rgba8888 {
+        if matches!(format, TexFormat::Rgba8888 | TexFormat::Rgb888) {
             assert_eq!(round_tripped, sample);
         }
     }

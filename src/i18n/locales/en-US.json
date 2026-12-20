@@ -25,6 +25,16 @@
     "retry": "Retry"
   },
   "pack": {
+    "verify": "Verify package",
+    "verified": "Integrity verified",
+    "preset": "Preset",
+    "conflicts": "Output conflicts",
+    "skip": "Skip existing files",
+    "rename": "Auto-rename",
+    "preset_lossless": "RGBA lossless compression",
+    "preset_raw": "RGBA raw pixels",
+    "preset_rgb": "RGB compression without alpha",
+    "preset_custom": "Custom",
     "drop_media": "Drop images, GIFs, MP4 files or folders here, or click to select",
     "drop_directory": "Drop a folder to package here, or click to select",
     "no_media": "No supported images, GIFs or MP4 files were found.",

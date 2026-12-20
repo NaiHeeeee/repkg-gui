@@ -2,9 +2,24 @@ import { ref, shallowRef } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { call } from './desktop';
+import { formatSize } from './format-size';
 import { beginTask, finishTask, updateTask } from './tasks';
 
 export const mediaExtensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'mp4'];
+export function formatSizeReport(input: number, output: number): string {
+  return `${formatSize(input)} → ${formatSize(output)}${input ? ` (${(output / input * 100).toFixed(1)}%)` : ''}`;
+}
+export function formatPackBatchResult(
+  summary: string,
+  response: { completed: number; skipped: number; errors: string[]; cancelled: boolean; inputBytes: number; outputBytes: number },
+  cancelledLabel: string,
+): string {
+  return [
+    summary + (response.cancelled ? ' · ' + cancelledLabel : ''),
+    response.completed > 0 ? formatSizeReport(response.inputBytes, response.outputBytes) : '',
+    ...response.errors,
+  ].filter(Boolean).join('\n');
+}
 export const packJob = ref('');
 export const packProgress = shallowRef<{ current: number; total: number; entryPath: string }>();
 export async function runPack<T>(action: (id: string) => Promise<T>, name = 'PKG / TEX', output?: string): Promise<T> {

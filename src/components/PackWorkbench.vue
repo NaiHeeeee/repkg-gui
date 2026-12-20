@@ -1,7 +1,10 @@
 <template>
   <section class="page" id="packing-workbench">
     <div class="max-w-2xl xl:max-w-3xl mx-auto space-y-4">
-      <h2 class="page-heading h-9 flex items-center text-2xl font-bold leading-none mb-6"><span>{{ t('pack.title') }}</span></h2>
+      <div class="flex items-center justify-between gap-2 mb-6">
+        <h2 class="page-heading h-9 flex items-center text-2xl font-bold leading-none"><span>{{ t('pack.title') }}</span></h2>
+        <button type="button" class="glass-effect rounded-md px-3 py-2 text-sm" :disabled="!!packJob || verifying" @click="verifyPackage">{{ t('pack.verify') }}</button>
+      </div>
       <div class="glass-effect grid grid-cols-2 gap-1 rounded-lg p-1" role="group" :aria-label="t('pack.title')">
         <button v-for="mode in ['tex','package'] as const" :key="mode" type="button" class="theme-btn pack-tab rounded-md py-2.5 flex items-center justify-center gap-2" :aria-pressed="tab === mode" :disabled="!!packJob" @click="tab=mode">
           <svg v-if="mode === 'tex'" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 17 5-5 4 4 4-4 5 5"/></svg>
@@ -29,13 +32,14 @@
             </li>
           </ul>
           <div class="settings-glass rounded-xl px-4 py-3 space-y-3" :inert="!!packJob">
+          <div class="flex flex-wrap items-center justify-between gap-3 text-sm font-medium"><span>{{ t('pack.preset') }}</span><GlassDropdown v-model="preset" :label="t('pack.preset')" :options="presets" /></div>
           <div class="flex flex-wrap items-center justify-between gap-3 text-sm font-medium">
             <span>{{ t('pack.pixel_format') }}</span>
             <GlassDropdown v-model="format" :label="t('pack.pixel_format')" :options="formats" />
           </div>
           <div class="pack-setting-row"><span>{{ t('pack.lz4') }}</span><label class="toggle-switch"><input type="checkbox" v-model="lz4" :disabled="!!packJob" :aria-label="t('pack.lz4')"><span class="toggle-slider"></span></label></div>
           <div v-if="inputs.some(path=>/\.gif$/i.test(path))" class="pack-setting-row"><span>{{ t('pack.first_frame') }}</span><label class="toggle-switch"><input type="checkbox" v-model="noGif" :disabled="!!packJob" :aria-label="t('pack.first_frame')"><span class="toggle-slider"></span></label></div>
-          <div class="pack-setting-row"><span>{{ t('pack.overwrite') }}</span><label class="toggle-switch"><input type="checkbox" v-model="overwrite" :disabled="!!packJob" :aria-label="t('pack.overwrite')"><span class="toggle-slider"></span></label></div>
+          <div class="pack-setting-row"><span>{{ t('pack.conflicts') }}</span><GlassDropdown v-model="conflict" :label="t('pack.conflicts')" :options="conflicts" /></div>
           <p class="text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('pack.limitations') }}</p>
           </div>
           <div class="settings-glass rounded-xl p-4 space-y-2">
@@ -84,7 +88,7 @@ import { call, selectFiles, isDesktop } from '../lib/desktop';
 import { notify } from '../lib/notifications';
 import { openFolder } from '../lib/extraction';
 import { formatSize } from '../lib/format-size';
-import { cancelPack, mediaExtensions, packJob, packProgress, runPack, selectPackOutput } from '../lib/packing';
+import { cancelPack, formatPackBatchResult, formatSizeReport, mediaExtensions, packJob, packProgress, runPack, selectPackOutput } from '../lib/packing';
 import GlassDropdown from './GlassDropdown.vue';
 const tab = ref<'tex'|'package'>('tex');
 const inputs = ref<string[]>([]);
@@ -99,9 +103,27 @@ const inputDir = ref('');
 const outputPath = ref('');
 const lastOutput = ref('');
 const result = ref('');
+const verifying = ref(false);
 const format = ref('0');
 const formats = ['RGBA8888','RGB888','RG88','R8'].map((label,i)=>({label,value:['0','1','8','9'][i]}));
-const lz4 = ref(true), noGif = ref(false), overwrite = ref(false);
+const lz4 = ref(true), noGif = ref(false);
+const conflict = ref<'skip'|'overwrite'|'rename'>('skip');
+const conflicts = computed(() => [
+  { value: 'skip' as const, label: t('pack.skip') }, { value: 'overwrite' as const, label: t('pack.overwrite') }, { value: 'rename' as const, label: t('pack.rename') }
+]);
+const preset = computed({
+  get: () => noGif.value ? 'custom' : format.value === '0' ? lz4.value ? 'lossless' : 'raw' : format.value === '1' && lz4.value ? 'rgb' : 'custom',
+  set: value => {
+    if (value === 'custom') return;
+    format.value = value === 'rgb' ? '1' : '0';
+    lz4.value = value !== 'raw';
+    noGif.value = false;
+  }
+});
+const presets = computed(() => [
+  { value: 'lossless', label: t('pack.preset_lossless') }, { value: 'raw', label: t('pack.preset_raw') },
+  { value: 'rgb', label: t('pack.preset_rgb') }, { value: 'custom', label: t('pack.preset_custom') }
+]);
 const packageFormat = ref<'pkg'|'mpkg'>('pkg');
 const packageFormats = [{value:'pkg' as const,label:'PKG · PKGV0005'}, {value:'mpkg' as const,label:'MPKG · PKGM0019'}];
 const info = ref<Awaited<ReturnType<typeof inspect>>>();
@@ -209,21 +231,36 @@ onMounted(async () => {
 onUnmounted(()=>{ disposed=true; stopDrag?.(); });
 watch([inputDir,packageFormat],()=>{ outputPath.value=inputDir.value ? inputDir.value.replace(/[\\/]$/,'')+'.'+packageFormat.value : ''; });
 async function choosePackageOutput() { outputPath.value=await selectPackOutput(packageFormat.value,outputPath.value) || outputPath.value; }
+async function verifyPackage() {
+  if (verifying.value) return;
+  verifying.value = true;
+  try {
+    const path = await selectFiles(['pkg', 'mpkg'], false);
+    if (typeof path !== 'string') return;
+    const report = await call('verify_package', { path });
+    result.value = `${t('pack.verified')} · ${report.magic} · ${report.entries} ${t('resources.files')} · ${formatSize(report.bytes)}\nSHA-256 ${report.sha256}`;
+  } catch (error) { result.value = String(error); }
+  finally { verifying.value = false; }
+}
 async function start() {
   result.value='';lastOutput.value='';
   try {
     if (tab.value==='tex') {
-      const options = { inputs: [...inputs.value], outputDir: outputDir.value, options: { format: Number(format.value), lz4: lz4.value, noGif: noGif.value }, overwrite: overwrite.value };
+      const options = { inputs: [...inputs.value], outputDir: outputDir.value, options: { format: Number(format.value), lz4: lz4.value, noGif: noGif.value }, overwrite: conflict.value === 'overwrite', conflict: conflict.value };
       const response=await runPack(jobId=>call('pack_tex_files',{...options,jobId}), options.inputs.join(', '), options.outputDir);
-      result.value=t('pack.batch_result',{completed:response.completed,skipped:response.skipped,failed:response.errors.length})+(response.cancelled?' · '+t('buttons.cancel'):'')+ (response.errors.length?'\n'+response.errors.join('\n'):'');
-      lastOutput.value=outputDir.value;
+      result.value=formatPackBatchResult(
+        t('pack.batch_result',{completed:response.completed,skipped:response.skipped,failed:response.errors.length}),
+        response,
+        t('buttons.cancel'),
+      );
+      lastOutput.value=response.completed > 0 || response.skipped > 0 ? outputDir.value : '';
     } else {
       const output=await selectPackOutput(packageFormat.value,outputPath.value);
       if (!output) return;
       outputPath.value=output;
       const options = { inputDir: inputDir.value, outputPath: output, format: packageFormat.value };
       const response=await runPack(jobId=>call('pack_package_directory',{...options,jobId}), options.inputDir, output.replace(/[\\/][^\\/]+$/,''));
-      result.value=response.magic+' · '+response.entries+' '+t('resources.files');lastOutput.value=output.replace(/[\\/][^\\/]+$/,'');
+      result.value=response.magic+' · '+response.entries+' '+t('resources.files') + '\n' + formatSizeReport(response.payload_bytes, response.output_bytes) + '\n' + t('pack.verified');lastOutput.value=output.replace(/[\\/][^\\/]+$/,'');
     }
   } catch(error) { result.value=String(error); }
 }

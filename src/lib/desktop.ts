@@ -155,9 +155,10 @@ interface CommandResults {
   close_dynamic_scene: void;
   collect_pack_media: { path: string; size: number }[];
   inspect_pack_directory: { fileCount: number; totalBytes: number; hasSceneJson: boolean; hasProjectJson: boolean };
-  pack_tex_files: { completed: number; skipped: number; errors: string[]; cancelled: boolean };
-  pack_package_directory: { magic: string; entries: number };
-  repack_package: { magic: string; entries: number };
+  verify_package: { magic: string; entries: number; bytes: number; sha256: string };
+  pack_tex_files: { completed: number; skipped: number; errors: string[]; cancelled: boolean; inputBytes: number; outputBytes: number };
+  pack_package_directory: { magic: string; entries: number; payload_bytes: number; output_bytes: number; verified: boolean };
+  repack_package: { magic: string; entries: number; payload_bytes: number; output_bytes: number; verified: boolean };
   cancel_pack: void;
   open_web_background: string;
   close_web_background: void;
