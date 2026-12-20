@@ -1,15 +1,19 @@
 use serde_json::Value;
 
 // The player never changes project properties during a session. Only prune
-// selectors when both the saved visibility and the project binding agree.
+// selectors when both the saved visibility and the project binding agree,
+// or when an object/effect is statically disabled with no dynamic binding.
 fn inactive(visible: &Value, properties: &Value) -> bool {
     if visible == false {
         return true;
     }
-    if visible["value"] != false || visible.get("animation").is_some() {
+    if visible["value"] != false || visible.get("animation").is_some() || visible.get("script").is_some() {
         return false;
     }
     let user = &visible["user"];
+    if user.is_null() {
+        return true;
+    }
     if let Some(key) = user.as_str() {
         return properties[key]["type"] == "bool" && properties[key]["value"] == false;
     }
@@ -41,9 +45,11 @@ pub(super) fn prepare(layers: &mut [Value], properties: &Value) {
     }
     for index in 0..layers.len() {
         let mut node = &layers[index];
+        let mut hidden = false;
         // Match WebWallGL's bounded ancestor traversal even for malformed cycles.
         for _ in 0..=64 {
             if node["visible"] == false {
+                hidden = true;
                 // Keep IDs, transforms and array order. WebWallGL otherwise loads
                 // textures and compiles effects even for invisible nodes.
                 let object = layers[index].as_object_mut().unwrap();
@@ -56,6 +62,11 @@ pub(super) fn prepare(layers: &mut [Value], properties: &Value) {
                 break;
             };
             node = &layers[*parent];
+        }
+        if !hidden {
+            if let Some(effects) = layers[index].get_mut("effects").and_then(Value::as_array_mut) {
+                effects.retain(|effect| !inactive(&effect["visible"], properties));
+            }
         }
     }
 }
@@ -237,4 +248,33 @@ fn cursor_handlers_do_not_make_the_backdrop_a_widget() {
         reason(&json!({"visible":{"user":{"name":"mouseTrail"}}})),
         Some("cursor")
     );
+}
+
+#[test]
+fn prunes_statically_disabled_layers_and_effects_while_keeping_active_ones() {
+    use serde_json::json;
+    let mut layers = vec![
+        json!({
+            "id": 1,
+            "image": "models/bg.json",
+            "effects": [
+                {"file": "effects/keep.json", "visible": true},
+                {"file": "effects/off_bool.json", "visible": false},
+                {"file": "effects/off_obj.json", "visible": {"value": false}},
+                {"file": "effects/off_prop.json", "visible": {"user": "blur", "value": false}},
+                {"file": "effects/animated.json", "visible": {"animation": {}, "value": false}},
+                {"file": "effects/scripted.json", "visible": {"script": "return true;", "value": false}}
+            ]
+        }),
+        json!({"id": 2, "image": "models/static_off.json", "visible": {"value": false}}),
+    ];
+    prepare(&mut layers, &json!({"blur": {"type": "bool", "value": false}}));
+    let kept: Vec<&str> = layers[0]["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["file"].as_str())
+        .collect();
+    assert_eq!(kept, vec!["effects/keep.json", "effects/animated.json", "effects/scripted.json"]);
+    assert_eq!(layers[1], json!({"id": 2, "visible": false}));
 }

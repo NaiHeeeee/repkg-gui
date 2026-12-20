@@ -10,6 +10,7 @@ import {
   type LibrarySortKey,
   type LibrarySortOrder
 } from './library-sort';
+import { isSceneQualityPreset, type SceneQualityPreset } from './scene-performance';
 
 export const glassStrengths = ['subtle', 'standard', 'strong'] as const;
 export const windowBackdrops = ['mica', 'mica_alt', 'acrylic', 'none'] as const;
@@ -39,6 +40,7 @@ export interface BackgroundSettings {
   url: string | null;
   type: MediaType | 'scene' | 'web' | null;
   sceneFps?: 30 | 60;
+  sceneQuality?: SceneQualityPreset;
   scenePauseOnBlur?: boolean;
   sceneVersion?: string;
   opacity: number;
@@ -163,6 +165,7 @@ function readBackground(value: unknown): BackgroundSettings | null {
     url,
     ...(local && data.type === 'scene' ? {
       sceneFps: data.sceneFps === 60 ? 60 as const : 30 as const,
+      sceneQuality: isSceneQualityPreset(data.sceneQuality) ? data.sceneQuality : 'balanced' as const,
       scenePauseOnBlur: data.scenePauseOnBlur !== false,
       sceneVersion: typeof data.sceneVersion === 'string' ? data.sceneVersion : undefined
     } : {}),
@@ -625,6 +628,7 @@ function isValidBackground(value: unknown) {
   if (data.type === 'scene' && (data.isLocalFile !== true || typeof data.filePath !== 'string' || !/\.m?pkg$/i.test(data.filePath))) return false;
   if (data.type === 'web' && (data.isLocalFile !== true || typeof data.filePath !== 'string' || !/\.html?$/i.test(data.filePath))) return false;
   if ('scenePauseOnBlur' in data && typeof data.scenePauseOnBlur !== 'boolean') return false;
+  if ('sceneQuality' in data && !isSceneQualityPreset(data.sceneQuality)) return false;
   if ('url' in data && data.url !== null && !parseBackgroundUrl(data.url)) return false;
   for (const field of ['fileName', 'fileType', 'filePath', 'wallpaperName'] as const) {
     if (field in data && data[field] !== null && typeof data[field] !== 'string') return false;

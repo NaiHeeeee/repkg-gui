@@ -130,6 +130,7 @@ export async function applyCandidate(index: number) {
       state.fileType = 'application/x-repkg-scene';
       state.sceneVersion = choice.version;
       state.sceneFps = previous?.sceneFps ?? 30;
+      state.sceneQuality = previous?.sceneQuality ?? 'balanced';
       state.scenePauseOnBlur = previous?.scenePauseOnBlur ?? true;
     }
     const saved = saveSetting('custom-background', state);

@@ -129,6 +129,13 @@
       </div>
       <div v-if="current?.type === 'scene'" class="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
+          <span id="scene-quality-label" class="text-sm font-medium leading-5">{{ t('background.scene_quality') }}</span>
+          <div class="glass-effect grid grid-cols-3 gap-1 rounded-lg p-1" role="group" aria-labelledby="scene-quality-label">
+            <button v-for="tier in sceneQualityPresets" :key="tier" type="button" class="theme-btn rounded-md px-2.5 text-xs"
+              :aria-pressed="sceneQuality === tier" @click="sceneQuality = tier; saveScene()">{{ t(`background.scene_quality_${tier}` as TranslationKey) }}</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <span id="scene-fps-label" class="text-sm font-medium leading-5">{{ t('background.scene_fps') }}</span>
           <div class="glass-effect grid grid-cols-2 gap-1 rounded-lg p-1" role="group" aria-labelledby="scene-fps-label">
             <button v-for="n in ([30, 60] as const)" :key="n" type="button" class="theme-btn rounded-md px-3"
@@ -142,6 +149,24 @@
               :aria-label="t('background.scene_pause_on_blur')" @change="saveScene">
             <span class="toggle-slider"></span>
           </label>
+        </div>
+        <div v-if="sceneTelemetry" id="scene-telemetry"
+          class="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-tertiary)]/40 px-3 py-2 text-xs space-y-1">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-medium">{{ t('background.scene_monitor') }}</span>
+            <span class="tabular-nums text-[var(--text-secondary)]">
+              {{ sceneTelemetry.running ? `${sceneTelemetry.fps} / ${sceneTelemetry.targetFps} FPS` : t('background.scene_paused') }}
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[var(--text-secondary)] tabular-nums">
+            <span v-if="sceneTelemetry.width && sceneTelemetry.height">{{ sceneTelemetry.width }}×{{ sceneTelemetry.height }}</span>
+            <span>{{ t('background.scene_layers', { count: sceneTelemetry.layerCount }) }}</span>
+            <span v-if="sceneTelemetry.heapMb !== null">{{ t('background.scene_memory', { mb: sceneTelemetry.heapMb }) }}</span>
+            <span v-if="sceneTelemetry.degraded" class="text-[var(--warning-text)]">{{ t('background.scene_degraded') }}</span>
+            <span v-if="sceneTelemetry.warnings > 0" class="text-[var(--warning-text)]" :title="sceneTelemetry.lastWarning">
+              {{ t('background.scene_warnings', { count: sceneTelemetry.warnings }) }}
+            </span>
+          </div>
         </div>
         <div v-if="mediaState === 'inactive'" role="alert"
           class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-tertiary)]/50 px-3 py-2 text-xs">
@@ -164,7 +189,7 @@
     <div v-if="enabled && current" id="custom-background" aria-hidden="true"
       class="fixed inset-0 -z-10 pointer-events-none overflow-hidden" :style="{ opacity: mediaState === 'visible' ? opacity : 0 }">
       <SceneBackgroundCanvas v-if="current.type === 'scene'" :key="JSON.stringify([current.url, sceneVersion])" :path="current.url"
-        :version="sceneVersion" :fps="fps" :paused="opacity === 0" :pause-on-blur="pauseOnBlur" :sound-enabled="soundEnabled"
+        :version="sceneVersion" :fps="fps" :quality="sceneQuality" :paused="opacity === 0" :pause-on-blur="pauseOnBlur" :sound-enabled="soundEnabled"
         @ready="sceneErrorKey = null; mediaState = 'visible'" @error="sceneError" />
       <WebBackgroundFrame v-else-if="current.type === 'web'" :key="current.url" :path="current.url" :sound-enabled="soundEnabled" @ready="mediaState = 'visible'" @error="sceneError" />
       <img v-else-if="current.type === 'image'" :key="current.url" :src="current.url" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
@@ -187,6 +212,7 @@ import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import { keepBackgroundVideoPlaying } from '../lib/background-playback';
 import { classifySceneError, type SceneErrorReasonKey } from '../lib/scene-source';
+import { sceneQualityPresets, sceneTelemetry, type SceneQualityPreset } from '../lib/scene-performance';
 import { call, convertFileSrc, isDesktop } from '../lib/desktop';
 import { notify } from '../lib/notifications';
 import { backgroundImported, initializeSettings, parseBackgroundUrl, saveBackgroundPreference, saveSetting, settings, settingsRecovered } from '../lib/settings';
@@ -213,12 +239,13 @@ function mimeFor(name: string) {
   return extension && Object.hasOwn(mimeTypes, extension) ? mimeTypes[extension] : undefined;
 }
 const fps = ref<30 | 60>(30);
+const sceneQuality = ref<SceneQualityPreset>('balanced');
 const pauseOnBlur = ref(true);
 const sceneVersion = ref<string>();
 const sceneErrorKey = ref<SceneErrorReasonKey | null>(null);
 function saveScene() {
   if (!unresolvedLocal || unresolvedLocal.type !== 'scene') return;
-  unresolvedLocal = { ...unresolvedLocal, sceneFps: fps.value, scenePauseOnBlur: pauseOnBlur.value };
+  unresolvedLocal = { ...unresolvedLocal, sceneFps: fps.value, sceneQuality: sceneQuality.value, scenePauseOnBlur: pauseOnBlur.value };
   void persist();
 }
 function sceneError(error: unknown) {
@@ -539,6 +566,7 @@ async function hydrateBackground(imported = false) {
   if ((type === 'scene' || type === 'web') && saved.filePath) {
     sceneVersion.value = saved.sceneVersion;
     fps.value = saved.sceneFps ?? 30;
+    sceneQuality.value = saved.sceneQuality ?? 'balanced';
     pauseOnBlur.value = saved.scenePauseOnBlur ?? true;
     restored.value = { name, wallpaperName: saved.wallpaperName ?? undefined };
     current.value = { url: saved.filePath, type };

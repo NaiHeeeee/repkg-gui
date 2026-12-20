@@ -156,6 +156,16 @@ test('classifySceneError maps common scene failures and all locales define scene
     const data = JSON.parse(readFileSync(new URL(`../src/i18n/locales/${locale}.json`, import.meta.url), 'utf8'));
     for (const key of [
       'scene_pause_on_blur',
+      'scene_quality',
+      'scene_quality_eco',
+      'scene_quality_balanced',
+      'scene_quality_high',
+      'scene_monitor',
+      'scene_paused',
+      'scene_layers',
+      'scene_memory',
+      'scene_degraded',
+      'scene_warnings',
       'scene_reason_missing',
       'scene_reason_webgl',
       'scene_reason_unsupported',
@@ -165,4 +175,36 @@ test('classifySceneError maps common scene failures and all locales define scene
       assert.ok(data.background[key].length > 0, `empty background.${key} in ${locale}`);
     }
   }
+});
+
+test('sceneRenderConfig scales DPR and quality by tier and classifies recoverable GPU failures', async t => {
+  const server = await createServer({
+    configFile: false,
+    root: 'src',
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false }
+  });
+  t.after(() => server.close());
+  const perf = await server.ssrLoadModule('/lib/scene-performance.ts');
+
+  const eco = perf.sceneRenderConfig('eco', 2);
+  assert.equal(eco.renderDpr, 1);
+  assert.deepEqual(eco.quality, { antiAliasing: 'off', particles: 'low', postProcessing: 'off' });
+  assert.equal(eco.videoTexScale, 0.5);
+  assert.equal(eco.autoQuality, true);
+
+  const balanced = perf.sceneRenderConfig('balanced', 2);
+  assert.equal(balanced.renderDpr, 1.25);
+  assert.deepEqual(balanced.quality, { antiAliasing: 'off', particles: 'medium', postProcessing: 'low' });
+  assert.equal(balanced.videoTexScale, 0);
+
+  const high = perf.sceneRenderConfig('high', 2);
+  assert.equal(high.renderDpr, 0);
+  assert.deepEqual(high.quality, { antiAliasing: 'off', particles: 'high', postProcessing: 'medium' });
+  assert.equal(high.videoTexScale, 1);
+
+  assert.equal(perf.isRecoverableSceneFailure(new Error('WebGL2 context lost')), true);
+  assert.equal(perf.isRecoverableSceneFailure(new Error('Fragment shader compile failed')), true);
+  assert.equal(perf.isRecoverableSceneFailure(new Error('Missing scene.json')), false);
+  assert.equal(perf.isRecoverableSceneFailure(new Error('WebGL2 context unavailable')), false);
 });

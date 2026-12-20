@@ -142,6 +142,10 @@ fn is_allowed_asset(name: &str) -> bool {
             | "jpg"
             | "jpeg"
             | "webp"
+            | "gif"
+            | "bmp"
+            | "tga"
+            | "dds"
             | "mp4"
             | "webm"
             | "mp3" | "ogg" | "wav" | "flac"
@@ -267,7 +271,8 @@ impl SceneArchive {
         if !safe(name) {
             return None;
         }
-        if let Some(&(offset, len)) = self.entries.get(&name.to_lowercase()) {
+        let lower = name.to_lowercase();
+        if let Some(&(offset, len)) = self.entries.get(&lower) {
             return Some(Asset {
                 offset,
                 len,
@@ -275,7 +280,7 @@ impl SceneArchive {
             });
         }
         if !matches!(
-            name.split('/').next(),
+            lower.split('/').next(),
             Some(
                 "materials" | "models" | "effects" | "particles" | "shaders" | "fonts" | "scripts" | "sounds" | "sound" | "audio"
             )
@@ -287,7 +292,7 @@ impl SceneArchive {
         let stock = self
             .assets
             .as_deref()
-            .filter(|_| !name.starts_with("materials/particle/"));
+            .filter(|_| !lower.starts_with("materials/particle/"));
         for root in [self.source.path.parent(), stock].into_iter().flatten() {
             if let Ok(asset) = Asset::file(&root.join(name)) {
                 if asset.path.starts_with(root) {
