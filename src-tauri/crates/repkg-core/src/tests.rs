@@ -2241,3 +2241,147 @@ fn scene_read_asset_handles_uppercase_tex_video_cache_and_invalidation() {
     assert!(scene.read_asset("Materials/MOVIE.TEX").is_err());
     assert!(scene.read_video_asset("Materials/MOVIE.TEX", |_, _| ()).is_none());
 }
+
+#[test]
+fn resource_background_preserves_native_images_full_size_textures_and_animation() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("resources.pkg");
+    let pixels = RgbaImage::from_pixel(1205, 13, Rgba([17, 120, 80, 170]));
+    let mut native = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(pixels.clone())
+        .write_to(&mut native, image::ImageFormat::Png).unwrap();
+    let native = native.into_inner();
+    let tex = crate::pack::image_to_tex(&pixels, TexFormat::Rgba8888, true).unwrap();
+    let gif = small_gif_preview_texture();
+    let video = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00".to_vec();
+    let movie = video_bytes_to_tex(video.clone(), Some(640), Some(360)).unwrap();
+    let mut compressed = video_bytes_to_tex(video.clone(), Some(640), Some(360)).unwrap();
+    compress_mipmap(&mut compressed.images[0].mipmaps[0]).unwrap();
+    package(&source, vec![
+        PackageEntry::new("nested/original.png".into(), native.clone()),
+        PackageEntry::new("nested/raw.tex".into(), serialized(&tex)),
+        PackageEntry::new("animation.tex".into(), serialized(&gif)),
+        PackageEntry::new("native.mp4".into(), video.clone()),
+        PackageEntry::new("movie.tex".into(), serialized(&movie)),
+        PackageEntry::new("compressed.tex".into(), serialized(&compressed)),
+        PackageEntry::new("bad.png".into(), b"not an image".to_vec()),
+        PackageEntry::new("bad.tex".into(), b"not a texture".to_vec()),
+        PackageEntry::new("../escape.png".into(), native.clone()),
+        PackageEntry::new("sound.mp3".into(), b"audio".to_vec()),
+        PackageEntry::new("clip.mkv".into(), video.clone()),
+    ]);
+    let listing = browser::list(&source).unwrap();
+    let take = |index| browser::with_resource_background(&source, &listing.version, index, |name, ext, input| {
+        let mut bytes = Vec::new();
+        input.read_to_end(&mut bytes)?;
+        Ok((name.to_owned(), ext.to_owned(), bytes))
+    });
+    assert_eq!(take(0).unwrap(), ("original".into(), "png".into(), native.clone()));
+    for index in [0, 1] {
+        let (_, ext, bytes) = take(index).unwrap();
+        assert_eq!(ext, "png");
+        assert_eq!(image::load_from_memory(&bytes).unwrap().into_rgba8(), pixels);
+        let preview = browser::preview(&source, &listing.version, index).unwrap();
+        assert_eq!(image::load_from_memory(&preview).unwrap().into_rgba8(), pixels);
+    }
+    let (_, ext, animated) = take(2).unwrap();
+    assert_eq!(ext, "gif");
+    assert_eq!(read_gif(&animated).len(), 2);
+    for index in 3..=5 {
+        let (_, ext, bytes) = take(index).unwrap();
+        assert_eq!(ext, "mp4");
+        assert_eq!(bytes, video);
+    }
+    for index in 6..=11 {
+        assert!(take(index).is_err(), "resource {index} must be rejected");
+    }
+    package(&source, vec![PackageEntry::new("new.png".into(), native)]);
+    assert!(take(0).is_err());
+}
+
+#[test]
+fn resource_background_rejects_oversize_entry_before_reading_or_writing() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("large.pkg");
+    let mut file = File::create(&source).unwrap();
+    let mut package = Package {
+        magic: "PKGV0001".into(),
+        entries: vec![PackageEntry {
+            path: "huge.mp4".into(), kind: crate::package::EntryType::Binary,
+            offset: 0, length: (crate::background::LIMIT + 1) as u32, bytes: None,
+        }],
+        data_start: 0,
+    };
+    crate::package::write_package_header(&mut file, &mut package).unwrap();
+    file.set_len(package.data_start + crate::background::LIMIT + 1).unwrap();
+    drop(file);
+    let version = browser::list(&source).unwrap().version;
+    let result: io::Result<()> = browser::with_resource_background(&source, &version, 0, |_, _, _| {
+        panic!("oversized resource reached the cache writer")
+    });
+    assert!(result.unwrap_err().to_string().contains("64 MiB"));
+
+    let mut compressed = video_bytes_to_tex(b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00".to_vec(), Some(640), Some(360)).unwrap();
+    compress_mipmap(&mut compressed.images[0].mipmaps[0]).unwrap();
+    compressed.images[0].mipmaps[0].decompressed_length = crate::background::LIMIT as usize + 1;
+    self::package(&source, vec![PackageEntry::new("huge.tex".into(), serialized(&compressed))]);
+    let version = browser::list(&source).unwrap().version;
+    let result: io::Result<()> = browser::with_resource_background(&source, &version, 0, |_, _, _| {
+        panic!("oversized decompressed texture reached the cache writer")
+    });
+    assert!(result.unwrap_err().to_string().contains("budget"));
+}
+
+
+#[test]
+fn repack_replaces_one_entry_preserves_original_and_honors_cancel() {
+    use crate::pack::{EntryReplacement, RepackRequest, repack_with_replacements, pack_directory_with_hooks};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("in");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("a.json"), b"old").unwrap();
+    std::fs::write(dir.join("b.bin"), b"unchanged").unwrap();
+    let source = root.path().join("source.pkg");
+    pack_directory(&dir, &source, &PackPackageOptions::default()).unwrap();
+    let before = std::fs::read(&source).unwrap();
+    let version = crate::browser::list(&source).unwrap().version;
+    let replacement = root.path().join("new.json");
+    std::fs::write(&replacement, b"replacement").unwrap();
+    let output = root.path().join("output.pkg");
+    let request = RepackRequest {
+        source_package: source.clone(), expected_version: version, output_path: output.clone(),
+        replacements: vec![(0, EntryReplacement::RawFile(replacement))],
+    };
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    assert!(repack_with_replacements(&request, Some(&cancel), &mut |_| {}).is_err());
+    assert!(!output.exists());
+    assert!(pack_directory_with_hooks(&dir, &output, &PackPackageOptions::default(), Some(&cancel), &mut |_| {}).is_err());
+    assert!(!output.exists());
+    repack_with_replacements(&request, None, &mut |_| {}).unwrap();
+    let updated = crate::package::read_package(&mut std::io::BufReader::new(std::fs::File::open(output).unwrap()), true).unwrap();
+    assert_eq!(updated.entries[0].bytes.as_deref(), Some(b"replacement".as_slice()));
+    assert_eq!(updated.entries[1].bytes.as_deref(), Some(b"unchanged".as_slice()));
+    assert_eq!(std::fs::read(source).unwrap(), before);
+}
+
+
+#[test]
+fn standalone_large_tex_video_streams_without_preview_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("large.tex");
+    let mut payload = vec![0u8; 65 * 1024 * 1024];
+    payload[..12].copy_from_slice(b"\0\0\0\x18ftypisom");
+    let tex = crate::pack::video_bytes_to_tex(payload, Some(5120), Some(2880)).unwrap();
+    crate::tex_writer::write_tex(&mut std::fs::File::create(&path).unwrap(), &tex).unwrap();
+    drop(tex);
+    let mut media = crate::browser::open_tex_video(&path).unwrap().unwrap();
+    assert_eq!(media.length, 65 * 1024 * 1024);
+    let header = media.read(|reader| { let mut data = [0; 12]; reader.read_exact(&mut data).unwrap(); data }).unwrap();
+    assert_eq!(&header[4..8], b"ftyp");
+    if let Some(actual) = std::env::var_os("REPKG_TEST_LARGE_TEX") {
+        let mut media = crate::browser::open_tex_video(std::path::Path::new(&actual)).unwrap().unwrap();
+        eprintln!("real TEX payload: {}", media.length);
+        let count = media.read(|reader| std::io::copy(reader, &mut std::io::sink()).unwrap()).unwrap();
+        assert_eq!(count, media.length);
+    }
+}

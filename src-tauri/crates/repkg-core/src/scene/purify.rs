@@ -65,7 +65,7 @@ fn reason(o: &Value) -> Option<&'static str> {
         return Some("text");
     }
     if o.get("sound").is_some() {
-        return Some("sound");
+        return None;
     }
     // Generic solid layers can host a spectrum even with an opaque effect name.
     if o["visible"]["user"] == "music"

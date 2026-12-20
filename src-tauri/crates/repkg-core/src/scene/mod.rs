@@ -144,6 +144,7 @@ fn is_allowed_asset(name: &str) -> bool {
             | "webp"
             | "mp4"
             | "webm"
+            | "mp3" | "ogg" | "wav" | "flac"
             | "bin"
     )
 }
@@ -276,7 +277,7 @@ impl SceneArchive {
         if !matches!(
             name.split('/').next(),
             Some(
-                "materials" | "models" | "effects" | "particles" | "shaders" | "fonts" | "scripts"
+                "materials" | "models" | "effects" | "particles" | "shaders" | "fonts" | "scripts" | "sounds" | "sound" | "audio"
             )
         ) {
             return None;

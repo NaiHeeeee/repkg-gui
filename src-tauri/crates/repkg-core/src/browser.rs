@@ -1,10 +1,12 @@
 use crate::binary::{invalid, is_mp4, read_bytes, SectionReader};
 use crate::package::{read_package, EntryType, Package};
-use crate::tex_converter::{render_image_preview, render_tex_preview};
+use crate::tex_converter::{convert_tex, decode_preview_image};
+use crate::tex_reader::{can_animate_preview, read_preview_tex, MAX_STATIC_PREVIEW_PIXELS};
+use crate::tex_types::TexFlags;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{self, BufReader, Seek, SeekFrom};
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -111,6 +113,18 @@ impl Media {
     }
 }
 
+pub fn open_tex_video(path: &Path) -> io::Result<Option<Media>> {
+    if !path.is_absolute() || !crate::extension(path).eq_ignore_ascii_case("tex") || !path.symlink_metadata()?.is_file() {
+        return Ok(None);
+    }
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    let Some((start, length)) = texture_video_range(&mut file, 0, length)? else { return Ok(None); };
+    let mut section = SectionReader::new(&mut file, start, length)?;
+    validate_video(&mut section, "mp4")?;
+    Ok(Some(Media { file, start, length, mime: "video/mp4" }))
+}
+
 pub fn open_media(path: &Path, expected: &str, index: usize) -> io::Result<Option<Media>> {
     let (reader, package) = open(path)?;
     media(reader.into_inner(), package, expected, index)
@@ -128,7 +142,6 @@ fn media(
     expected: &str,
     index: usize,
 ) -> io::Result<Option<Media>> {
-    use crate::tex_types::{FreeImageFormat, TexFlags};
     verify(&file, &package, expected)?;
     let e = package
         .entries
@@ -138,23 +151,11 @@ fn media(
     let mut length = u64::from(e.length);
     let mime = match crate::extension(Path::new(&e.path)).as_str() {
         "tex" => {
-            let mut section = SectionReader::new(&mut file, start, length)?;
-            let (tex, offset) = crate::tex_reader::background_header(&mut section)?;
-            if !tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
-                && tex.image_format != FreeImageFormat::Mp4
-            {
+            let Some((offset, size)) = texture_video_range(&mut file, start, length)? else {
                 return Ok(None);
-            }
-            let mip = &tex.images[0].mipmaps[0];
-            if mip.lz4 {
-                // The bounded preview decoder handles compressed video.
-                return Ok(None);
-            }
-            if offset > length || mip.stored_length as u64 > length - offset {
-                return Err(invalid("Invalid embedded video range"));
-            }
+            };
             start += offset;
-            length = mip.stored_length as u64;
+            length = size;
             "video/mp4"
         }
         "mp4" | "m4v" => "video/mp4",
@@ -183,6 +184,198 @@ fn media(
     }))
 }
 
+fn texture_video_range(
+    reader: &mut (impl Read + Seek),
+    start: u64,
+    length: u64,
+) -> io::Result<Option<(u64, u64)>> {
+    use crate::tex_types::FreeImageFormat;
+    let mut section = SectionReader::new(reader, start, length)?;
+    let (tex, offset) = crate::tex_reader::background_header(&mut section)?;
+    if !tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
+        && tex.image_format != FreeImageFormat::Mp4
+    {
+        return Ok(None);
+    }
+    let mip = &tex.images[0].mipmaps[0];
+    if mip.lz4 {
+        return Ok(None);
+    }
+    if offset > length || mip.stored_length as u64 > length - offset {
+        return Err(invalid("Invalid embedded video range"));
+    }
+    Ok(Some((offset, mip.stored_length as u64)))
+}
+
+const RESOURCE_LIMIT: u64 = crate::background::LIMIT;
+const RESOURCE_GIF_FRAMES: usize = 120;
+
+fn check_size(length: u64) -> io::Result<()> {
+    if length == 0 || length > RESOURCE_LIMIT {
+        return Err(invalid("Resource is empty or exceeds 64 MiB"));
+    }
+    Ok(())
+}
+
+fn png(image: image::DynamicImage) -> io::Result<Vec<u8>> {
+    let mut output = Cursor::new(Vec::new());
+    image
+        .write_to(&mut output, image::ImageFormat::Png)
+        .map_err(io::Error::other)?;
+    let bytes = output.into_inner();
+    check_size(bytes.len() as u64)?;
+    Ok(bytes)
+}
+
+fn image_extension(format: image::ImageFormat) -> Option<&'static str> {
+    match format {
+        image::ImageFormat::Png => Some("png"),
+        image::ImageFormat::Jpeg => Some("jpg"),
+        image::ImageFormat::Gif => Some("gif"),
+        image::ImageFormat::WebP => Some("webp"),
+        image::ImageFormat::Bmp => Some("bmp"),
+        _ => None,
+    }
+}
+
+fn resource_image(bytes: Vec<u8>, texture: bool) -> io::Result<(&'static str, Vec<u8>)> {
+    check_size(bytes.len() as u64)?;
+    let format = image::guess_format(&bytes).map_err(io::Error::other)?;
+    let extension = image_extension(format).ok_or_else(|| invalid("Unsupported image format"))?;
+    let decoded = decode_preview_image(&bytes, MAX_STATIC_PREVIEW_PIXELS)?;
+    if extension == "bmp" || (texture && !matches!(extension, "png" | "gif")) {
+        return Ok(("png", png(decoded)?));
+    }
+    Ok((extension, bytes))
+}
+
+fn resource_texture(reader: &mut (impl Read + Seek)) -> io::Result<(&'static str, Vec<u8>)> {
+    let (mut tex, mipmap) = read_preview_tex(
+        reader,
+        u32::MAX,
+        RESOURCE_GIF_FRAMES,
+        RESOURCE_LIMIT as usize,
+    )?;
+    if tex.header.flags.contains(TexFlags::IS_GIF)
+        && !tex
+            .animation
+            .as_ref()
+            .is_some_and(|animation| can_animate_preview(animation, u32::MAX, RESOURCE_GIF_FRAMES))
+    {
+        return Err(invalid("Texture animation exceeds preview budget"));
+    }
+    if !tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
+        && tex.image_format != crate::tex_types::FreeImageFormat::Mp4
+        && u64::from(tex.header.image_width) * u64::from(tex.header.image_height)
+            > MAX_STATIC_PREVIEW_PIXELS
+    {
+        return Err(invalid("Texture exceeds preview pixel budget"));
+    }
+    if mipmap != 0 {
+        tex.images[0].mipmaps.swap(0, mipmap);
+    }
+    let converted = convert_tex(&tex)?;
+    let extension = converted.extension;
+    let bytes = converted.bytes.into_owned();
+    drop(tex);
+    check_size(bytes.len() as u64)?;
+    if extension == "mp4" {
+        return Ok((extension, bytes));
+    }
+    resource_image(bytes, true)
+}
+
+fn validate_video(input: &mut (impl Read + Seek), extension: &str) -> io::Result<()> {
+    let mut header = [0; 12];
+    input.read_exact(&mut header)?;
+    input.rewind()?;
+    let valid = match extension {
+        "mp4" => header.get(4..8) == Some(b"ftyp"),
+        "mov" => matches!(&header[4..8], b"ftyp" | b"moov" | b"mdat" | b"wide"),
+        "webm" => header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]),
+        "avi" => header.starts_with(b"RIFF") && &header[8..12] == b"AVI ",
+        _ => false,
+    };
+    if !valid {
+        return Err(invalid("Invalid background video"));
+    }
+    Ok(())
+}
+
+// Package contents are addressed by a verified index. Only a validated file name
+// reaches the cache writer, which chooses its own content-hashed destination.
+pub fn with_resource_background<T>(
+    path: &Path,
+    expected: &str,
+    index: usize,
+    write: impl FnOnce(&str, &str, &mut dyn Read) -> io::Result<T>,
+) -> io::Result<T> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(invalid("Invalid package path"));
+    }
+    for ancestor in path.ancestors() {
+        let metadata = ancestor.symlink_metadata()?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & 0x400 != 0 {
+                return Err(invalid("Linked package path"));
+            }
+        }
+        if metadata.file_type().is_symlink() {
+            return Err(invalid("Linked package path"));
+        }
+    }
+    let (mut reader, package) = open(path)?;
+    verify(reader.get_ref(), &package, expected)?;
+    let entry = package
+        .entries
+        .get(index)
+        .ok_or_else(|| invalid("Invalid entry"))?;
+    let safe = crate::safe_archive_path(&entry.path)?;
+    let stem = safe
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| invalid("Invalid resource name"))?;
+    let extension = crate::extension(&safe);
+    let start = package.data_start + u64::from(entry.offset);
+    let length = u64::from(entry.length);
+    check_size(length)?;
+
+    let result = if entry.kind == EntryType::Tex {
+        if let Some((offset, size)) = texture_video_range(&mut reader, start, length)? {
+            check_size(size)?;
+            let mut input = SectionReader::new(&mut reader, start + offset, size)?;
+            validate_video(&mut input, "mp4")?;
+            write(stem, "mp4", &mut input)?
+        } else {
+            let mut input = SectionReader::new(&mut reader, start, length)?;
+            let (extension, bytes) = resource_texture(&mut input)?;
+            write(stem, extension, &mut bytes.as_slice())?
+        }
+    } else if matches!(extension.as_str(), "mp4" | "webm" | "mov" | "avi") {
+        let mut input = SectionReader::new(&mut reader, start, length)?;
+        validate_video(&mut input, &extension)?;
+        write(stem, &extension, &mut input)?
+    } else if matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp") {
+        let mut input = SectionReader::new(&mut reader, start, length)?;
+        let bytes = read_bytes(&mut input, length as usize)?;
+        let (actual, bytes) = resource_image(bytes, false)?;
+        if actual != extension && !(extension == "jpeg" && actual == "jpg") {
+            return Err(invalid("Image format does not match resource extension"));
+        }
+        write(stem, &extension, &mut bytes.as_slice())?
+    } else {
+        return Err(invalid("Unsupported background format"));
+    };
+    verify(reader.get_ref(), &package, expected)?;
+    Ok(result)
+}
+
 pub fn preview(path: &Path, expected: &str, index: usize) -> io::Result<Vec<u8>> {
     let (mut reader, package) = open(path)?;
     verify(reader.get_ref(), &package, expected)?;
@@ -193,10 +386,11 @@ pub fn preview(path: &Path, expected: &str, index: usize) -> io::Result<Vec<u8>>
     let start = package.data_start + u64::from(e.offset);
     if e.kind == EntryType::Tex {
         let mut section = SectionReader::new(&mut reader, start, e.length.into())?;
-        return Ok(render_tex_preview(&mut section, 960)?.bytes);
+        check_size(u64::from(e.length))?;
+        return Ok(resource_texture(&mut section)?.1);
     }
     let kind = kind(&e.path);
-    if kind == "other" || (kind != "text" && e.length > 32 * 1024 * 1024) {
+    if kind == "other" || (kind != "text" && u64::from(e.length) > RESOURCE_LIMIT) {
         return Err(invalid("Preview unavailable"));
     }
     reader.seek(SeekFrom::Start(start))?;
@@ -209,9 +403,7 @@ pub fn preview(path: &Path, expected: &str, index: usize) -> io::Result<Vec<u8>>
     match kind {
         "text" => Ok(bytes),
         "video" if is_mp4(&bytes) => Ok(bytes),
-        "image" => {
-            Ok(render_image_preview(bytes, &crate::extension(Path::new(&e.path)), 960)?.bytes)
-        }
+        "image" => Ok(resource_image(bytes, false)?.1),
         _ => Err(invalid("Preview unavailable")),
     }
 }

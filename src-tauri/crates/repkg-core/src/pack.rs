@@ -7,7 +7,9 @@ use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, ImageDecoder, RgbaImage};
 use std::borrow::Cow;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub const PKG_MAGIC: &str = "PKGV0005";
@@ -23,7 +25,7 @@ pub struct PackPackageOptions {
     pub mpkg: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct PackPackageReport {
     pub magic: String,
     pub entries: usize,
@@ -274,11 +276,67 @@ pub fn pack_tex_file(input: &Path, output: &Path, options: &PackTexOptions) -> i
     write_atomically(output, |writer| write_tex(writer, &tex))
 }
 
+pub struct PackProgress<'a> {
+    pub current: usize,
+    pub total: usize,
+    pub entry_path: &'a str,
+}
+
+fn check_cancel(cancel: Option<&AtomicBool>) -> io::Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Packing cancelled"));
+    }
+    Ok(())
+}
+
+fn copy_exact(input: &mut impl Read, output: &mut impl Write, length: u64, cancel: Option<&AtomicBool>) -> io::Result<()> {
+    let mut remaining = length;
+    let mut buffer = vec![0u8; 1024 * 1024];
+    while remaining > 0 {
+        check_cancel(cancel)?;
+        let count = (remaining as usize).min(buffer.len());
+        input.read_exact(&mut buffer[..count])?;
+        output.write_all(&buffer[..count])?;
+        remaining -= count as u64;
+    }
+    Ok(())
+}
+
 pub fn pack_directory(
+    input_dir: &Path, output: &Path, options: &PackPackageOptions,
+) -> io::Result<PackPackageReport> {
+    pack_directory_with_hooks(input_dir, output, options, None, &mut |_| {})
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackDirectoryInfo {
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub has_scene_json: bool,
+    pub has_project_json: bool,
+}
+
+pub fn inspect_directory(input_dir: &Path) -> io::Result<PackDirectoryInfo> {
+    let metadata = fs::symlink_metadata(input_dir)?;
+    if !metadata.is_dir() || is_link(&metadata) { return Err(invalid("Invalid directory")); }
+    let mut files = Vec::new();
+    collect_directory_files(&input_dir.canonicalize()?, "", None, &mut files)?;
+    Ok(PackDirectoryInfo {
+        file_count: files.len(), total_bytes: files.iter().map(|file| file.2 as u64).sum(),
+        has_scene_json: files.iter().any(|file| file.0 == "scene.json"),
+        has_project_json: files.iter().any(|file| file.0 == "project.json"),
+    })
+}
+
+pub fn pack_directory_with_hooks(
     input_dir: &Path,
     output: &Path,
     options: &PackPackageOptions,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(PackProgress<'_>),
 ) -> io::Result<PackPackageReport> {
+    check_cancel(cancel)?;
     let metadata = fs::symlink_metadata(input_dir)?;
     if !metadata.is_dir() || is_link(&metadata) {
         return Err(invalid("Input path must be a directory without a symbolic link or reparse point"));
@@ -306,23 +364,92 @@ pub fn pack_directory(
     };
     write_atomically(output, |writer| {
         write_package_header(writer, &mut package)?;
-        for (entry, source) in package.entries.iter().zip(sources) {
+        for (index, (entry, source)) in package.entries.iter().zip(sources).enumerate() {
+            check_cancel(cancel)?;
+            on_progress(PackProgress { current: index, total: package.entries.len(), entry_path: &entry.path });
             if is_link(&fs::symlink_metadata(&source)?) {
                 return Err(invalid(format!("Package source became a link: {}", entry.path)));
             }
             let length = u64::from(entry.length);
             let mut file = File::open(source)?;
-            let copied = io::copy(&mut (&mut file).take(length), writer)?;
-            if copied != length || file.read(&mut [0])? != 0 {
+            copy_exact(&mut file, writer, length, cancel)?;
+            if file.read(&mut [0])? != 0 {
                 return Err(invalid(format!("Package source changed size: {}", entry.path)));
             }
         }
-        Ok(())
+        check_cancel(cancel)
     })?;
     Ok(PackPackageReport {
         magic: package.magic,
         entries: package.entries.len(),
     })
+}
+
+pub enum EntryReplacement {
+    RawFile(PathBuf),
+    EncodeTex { source: PathBuf, options: PackTexOptions },
+}
+pub struct RepackRequest {
+    pub source_package: PathBuf,
+    pub expected_version: String,
+    pub output_path: PathBuf,
+    pub replacements: Vec<(usize, EntryReplacement)>,
+}
+pub fn repack_with_replacements(request: &RepackRequest, cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(PackProgress<'_>)) -> io::Result<PackPackageReport> {
+    let source = request.source_package.canonicalize()?;
+    if canonical_existing_path(&request.output_path)?.as_ref() == Some(&source) {
+        return Err(invalid("Choose a new output package"));
+    }
+    if is_link(&fs::symlink_metadata(&request.source_package)?) {
+        return Err(invalid("Source package is a link"));
+    }
+    let mut input = BufReader::new(File::open(source)?);
+    let original = crate::package::read_package(&mut input, false)?;
+    crate::browser::verify(input.get_ref(), &original, &request.expected_version)?;
+    let mut prepared = HashMap::new();
+    let mut entries = original.entries.iter().map(|e| PackageEntry {
+        path: e.path.clone(), kind: e.kind, offset: 0, length: e.length, bytes: None,
+    }).collect::<Vec<_>>();
+    for (index, replacement) in &request.replacements {
+        check_cancel(cancel)?;
+        let entry = entries.get_mut(*index).ok_or_else(|| invalid("Invalid replacement index"))?;
+        if prepared.contains_key(index) { return Err(invalid("Duplicate replacement index")); }
+        let path = match replacement { EntryReplacement::RawFile(p) => p, EntryReplacement::EncodeTex { source, .. } => source };
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() || is_link(&metadata) { return Err(invalid("Replacement must be a regular file")); }
+        let file = match replacement {
+            EntryReplacement::RawFile(path) => File::open(path)?,
+            EntryReplacement::EncodeTex { source, options } => {
+                if entry.kind != EntryType::Tex { return Err(invalid("Target is not a TEX entry")); }
+                let mut temporary = tempfile::tempfile()?;
+                let tex = image_file_to_tex(source, options)?;
+                write_tex(&mut temporary, &tex)?;
+                temporary.seek(SeekFrom::Start(0))?;
+                temporary
+            }
+        };
+        entry.length = i32::try_from(file.metadata()?.len()).map_err(|_| invalid("Replacement too large"))? as u32;
+        prepared.insert(*index, file);
+    }
+    let mut package = Package { magic: original.magic.clone(), entries, data_start: 0 };
+    write_atomically(&request.output_path, |writer| {
+        write_package_header(writer, &mut package)?;
+        for (index, entry) in package.entries.iter().enumerate() {
+            check_cancel(cancel)?;
+            on_progress(PackProgress { current: index, total: package.entries.len(), entry_path: &entry.path });
+            if let Some(file) = prepared.get_mut(&index) {
+                copy_exact(file, writer, entry.length.into(), cancel)?;
+                if file.read(&mut [0])? != 0 { return Err(invalid("Replacement changed")); }
+            } else {
+                input.seek(SeekFrom::Start(original.data_start + u64::from(original.entries[index].offset)))?;
+                copy_exact(&mut input, writer, entry.length.into(), cancel)?;
+            }
+        }
+        crate::browser::verify(input.get_ref(), &original, &request.expected_version)?;
+        check_cancel(cancel)
+    })?;
+    Ok(PackPackageReport { magic: package.magic, entries: package.entries.len() })
 }
 
 fn resolve_package_magic(output: &Path, options: &PackPackageOptions) -> String {

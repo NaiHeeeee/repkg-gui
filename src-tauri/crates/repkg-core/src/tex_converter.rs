@@ -223,6 +223,15 @@ pub fn render_image_preview(bytes: Vec<u8>, extension: &str, max_edge: u32) -> i
     })
 }
 
+/// A declared local cover may be much larger than a packaged resource preview.
+pub fn render_large_cover(bytes: &[u8], max_edge: u32) -> io::Result<PreviewImage> {
+    const MAX_COVER_PIXELS: u64 = 64 * 1024 * 1024;
+    let decoded = decode_preview_image(bytes, MAX_COVER_PIXELS)?;
+    let max_edge = max_edge.clamp(64, 1024);
+    let thumbnail = decoded.resize(max_edge, max_edge, FilterType::Triangle);
+    encode_rgba_preview(thumbnail.to_rgba8(), max_edge)
+}
+
 fn fit_dimensions(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
     let longest = width.max(height);
     if longest <= max_edge || longest == 0 {
@@ -237,7 +246,7 @@ fn fit_dimensions(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
     (scaled_w, scaled_h)
 }
 
-fn decode_preview_image(bytes: &[u8], max_pixels: u64) -> io::Result<image::DynamicImage> {
+pub(crate) fn decode_preview_image(bytes: &[u8], max_pixels: u64) -> io::Result<image::DynamicImage> {
     let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut decoder = reader.into_decoder().map_err(io::Error::other)?;
     let (width, height) = image::ImageDecoder::dimensions(&decoder);
