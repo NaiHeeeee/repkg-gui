@@ -1,6 +1,7 @@
 package com.naihe.repkggui.core
 
 import android.content.Context
+import android.util.AtomicFile
 import com.naihe.repkggui.root.RootRepkgClient
 import com.naihe.repkggui.root.decodeRootResponse
 import kotlinx.coroutines.CancellationException
@@ -8,10 +9,14 @@ import com.naihe.repkggui.root.RootScannedFileDto
 import com.naihe.repkggui.root.RootWallpaperInspectDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 
+@Serializable
 data class WallpaperItem(
     val id: String,
     val filePath: String,
@@ -63,6 +68,50 @@ class WallpaperRepository(private val context: Context) {
     private val previewCacheDir: File
         get() = File(context.cacheDir, "wallpaper_previews").apply { mkdirs() }
 
+    @Serializable
+    private data class FileStamp(val size: Long, val modified: Long)
+
+    @Serializable
+    private data class LibraryStamp(val source: FileStamp, val parentModified: Long, val project: FileStamp?, val sidecar: FileStamp?)
+
+    @Serializable
+    private data class CachedWallpaper(val stamp: LibraryStamp, val item: WallpaperItem)
+
+    private val cacheFile = AtomicFile(File(context.cacheDir, "wallpaper-library-v1.json"))
+    private val cacheJson = Json { ignoreUnknownKeys = true }
+
+    private fun libraryStamp(file: File): LibraryStamp {
+        fun stamp(path: File) = if (path.isFile) FileStamp(path.length(), path.lastModified()) else null
+        return LibraryStamp(
+            FileStamp(file.length(), file.lastModified()),
+            file.parentFile?.lastModified() ?: 0L,
+            file.parentFile?.let { stamp(File(it, "project.json")) },
+            stamp(ManagedWallpaperMetadata.sidecar(file))
+        )
+    }
+
+    private fun readLibraryCache(): Map<String, CachedWallpaper> = synchronized(cacheFile) {
+        runCatching {
+            if (cacheFile.baseFile.length() > 32L * 1024 * 1024) return@synchronized emptyMap()
+            cacheJson.decodeFromString<Map<String, CachedWallpaper>>(cacheFile.readFully().decodeToString())
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveLibraryCache(entries: Map<String, CachedWallpaper>) = synchronized(cacheFile) {
+        val data = cacheJson.encodeToString(entries).encodeToByteArray()
+        if (data.size > 32 * 1024 * 1024) return@synchronized
+        runCatching {
+            val stream = cacheFile.startWrite()
+            try {
+                stream.write(data)
+                cacheFile.finishWrite(stream)
+            } catch (error: Exception) {
+                cacheFile.failWrite(stream)
+                throw error
+            }
+        }
+    }
+
     suspend fun scanLibrary(
         scanDirs: List<String>,
         managedDir: String,
@@ -91,6 +140,8 @@ class WallpaperRepository(private val context: Context) {
         }
 
         val itemsById = LinkedHashMap<String, WallpaperItem>()
+        val previousCache = readLibraryCache()
+        val currentCache = LinkedHashMap<String, CachedWallpaper>()
 
         // 1. Scan normal accessible storage paths directly in-process
         for (root in normalRoots) {
@@ -105,8 +156,15 @@ class WallpaperRepository(private val context: Context) {
                     continue
                 }
                 if (!itemsById.containsKey(canonical)) {
-                    inspectWallpaperFile(file, managedCanonical)?.let { item ->
+                    val stamp = libraryStamp(file)
+                    val isManaged = managedCanonical.isNotBlank() &&
+                        (canonical.startsWith("$managedCanonical/") || canonical == managedCanonical)
+                    val cached = previousCache[canonical]?.takeIf { it.stamp == stamp && it.item.isManaged == isManaged &&
+                        it.item.previewPath?.let { path -> File(path).isFile && File(path).length() > 0L } == true }
+                    val item = cached?.item ?: inspectWallpaperFile(file, managedCanonical)
+                    item?.let {
                         itemsById[item.id] = item
+                        if (libraryStamp(file) == stamp) currentCache[canonical] = CachedWallpaper(stamp, item)
                     }
                 }
             }
@@ -182,6 +240,7 @@ class WallpaperRepository(private val context: Context) {
             }
         }
 
+        if (currentCache != previousCache) saveLibraryCache(currentCache)
         LibraryScanResult(
             items = deduplicateWallpapers(itemsById.values.toList()),
             blockedRootPaths = blockedRootPaths,

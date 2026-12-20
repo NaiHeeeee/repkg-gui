@@ -41,7 +41,7 @@ internal object ManagedWallpaperMetadata {
         Files.deleteIfExists(sidecar(file).toPath())
     }
 
-    private fun sidecar(file: File): File {
+    internal fun sidecar(file: File): File {
         val hash = MessageDigest.getInstance("SHA-256").digest(file.name.toByteArray())
             .joinToString("") { "%02x".format(it) }
         return File(file.parentFile, ".repkg-metadata-$hash.json")

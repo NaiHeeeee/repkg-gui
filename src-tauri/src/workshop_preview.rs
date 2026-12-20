@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -449,6 +449,128 @@ fn workshop_id_from_url(value: &str) -> Option<String> {
 
 const MAX_PROJECT_BYTES: u64 = 4 * 1024 * 1024;
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct FileStamp {
+    size: u64,
+    modified: std::time::SystemTime,
+}
+
+impl FileStamp {
+    fn read(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        if !metadata.is_file() { return None; }
+        Some(Self { size: metadata.len(), modified: metadata.modified().ok()? })
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct CachedProject {
+    stamp: FileStamp,
+    data: serde_json::Value,
+}
+
+#[derive(Default)]
+struct ProjectCache {
+    previous: HashMap<PathBuf, CachedProject>,
+    current: HashMap<PathBuf, CachedProject>,
+    dirty: bool,
+}
+
+impl ProjectCache {
+    fn load(path: &Path) -> Self {
+        let previous = File::open(path).ok().and_then(|file| {
+            let mut bytes = Vec::new();
+            file.take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+            if bytes.len() > 64 * 1024 * 1024 { return None; }
+            serde_json::from_slice(&bytes).ok()
+        }).unwrap_or_default();
+        Self { previous, current: HashMap::new(), dirty: false }
+    }
+
+    fn read(&mut self, path: &Path) -> Option<serde_json::Value> {
+        let stamp = FileStamp::read(path)?;
+        if stamp.size > MAX_PROJECT_BYTES { return None; }
+        if let Some(entry) = self.current.get(path) {
+            if entry.stamp == stamp { return Some(entry.data.clone()); }
+        }
+        let entry = match self.previous.remove(path) {
+            Some(entry) if entry.stamp == stamp => entry,
+            _ => {
+                self.dirty = true;
+                let source = read_project_metadata(path)?;
+                if FileStamp::read(path).as_ref() != Some(&stamp) { return None; }
+                // The library only needs these fields; omit large custom-property trees.
+                let mut data = serde_json::Map::new();
+                for key in ["title", "contentrating", "type", "tags", "author", "creator", "category", "description", "file", "version", "workshopurl", "workshopid"] {
+                    if let Some(value) = source.get(key) { data.insert(key.to_owned(), value.clone()); }
+                }
+                if !source.is_object() { return None; }
+                CachedProject { stamp, data: data.into() }
+            }
+        };
+        let data = entry.data.clone();
+        self.current.insert(path.to_path_buf(), entry);
+        Some(data)
+    }
+
+    fn save(&self, path: &Path) {
+        if !self.dirty && self.previous.is_empty() { return; }
+        if path.parent().is_none_or(|parent| fs::create_dir_all(parent).is_err()) { return; }
+        if let Ok(contents) = serde_json::to_string(&self.current) {
+            if contents.len() <= 64 * 1024 * 1024 {
+                let _ = crate::replace_text_file(path, &contents);
+            }
+        }
+    }
+}
+
+#[test]
+fn project_cache_round_trips_and_invalidates_changed_metadata() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = directory.path().join("project.json");
+    let cache_file = directory.path().join("cache.json");
+    fs::write(&project, br#"{"title":"first","type":"scene","general":{"large":"discard"}}"#).unwrap();
+    let mut cache = ProjectCache::load(&cache_file);
+    assert_eq!(cache.read(&project).unwrap()["title"], "first");
+    assert!(cache.current[&project].data.get("general").is_none());
+    cache.save(&cache_file);
+    let mut cache = ProjectCache::load(&cache_file);
+    assert_eq!(cache.read(&project).unwrap()["title"], "first");
+    assert!(!cache.dirty);
+    fs::write(&project, br#"{"title":"second and changed","type":"video"}"#).unwrap();
+    assert_eq!(cache.read(&project).unwrap()["title"], "second and changed");
+    assert!(cache.dirty);
+    cache.save(&cache_file);
+    fs::write(&cache_file, b"broken").unwrap();
+    assert_eq!(ProjectCache::load(&cache_file).read(&project).unwrap()["type"], "video");
+}
+
+#[test]
+fn real_library_cache_regression() {
+    let Some(root) = std::env::var_os("REPKG_TEST_WORKSHOP_ROOT") else { return; };
+    let root = PathBuf::from(root).canonicalize().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("cache.json");
+    let start = std::time::Instant::now();
+    let mut first = ProjectCache::default();
+    let cold = scan_workshop_cached(&root, &mut first).unwrap();
+    first.save(&path);
+    let cold_time = start.elapsed();
+    let start = std::time::Instant::now();
+    let mut second = ProjectCache::load(&path);
+    let warm = scan_workshop_cached(&root, &mut second).unwrap();
+    let warm_time = start.elapsed();
+    let public_metadata = |rows: Vec<(WorkshopFolder, PathBuf)>| {
+        let mut entries: Vec<_> = rows.into_iter().map(|(item, _)| (item.key.clone(), serde_json::to_value(item).unwrap())).collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries
+    };
+    assert!(!second.dirty);
+    let count = cold.len();
+    assert_eq!(public_metadata(cold), public_metadata(warm));
+    eprintln!("workshop entries={count} cold_ms={} warm_ms={}", cold_time.as_millis(), warm_time.as_millis());
+}
+
 pub(crate) fn read_project_metadata(path: &Path) -> Option<serde_json::Value> {
     let file = File::open(path).ok()?;
     let metadata = file.metadata().ok()?;
@@ -478,7 +600,12 @@ fn folder_size(root: &Path) -> Option<u64> {
     Some(total)
 }
 
+#[cfg(test)]
 fn scan_workshop(path: &Path) -> Result<Vec<(WorkshopFolder, PathBuf)>, String> {
+    scan_workshop_cached(path, &mut ProjectCache::default())
+}
+
+fn scan_workshop_cached(path: &Path, cache: &mut ProjectCache) -> Result<Vec<(WorkshopFolder, PathBuf)>, String> {
     let mut folders = Vec::new();
     let entries = fs::read_dir(path).map_err(|error| error.to_string())?;
     let steam_workshop = Path::new(&path_dedupe_key(path))
@@ -497,7 +624,7 @@ fn scan_workshop(path: &Path) -> Result<Vec<(WorkshopFolder, PathBuf)>, String> 
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        let data = read_project_metadata(&folder.join("project.json"));
+        let data = cache.read(&folder.join("project.json"));
         let pkg_size = fs::metadata(folder.join("scene.pkg")).ok()
             .filter(|metadata| metadata.is_file()).map(|metadata| metadata.len());
         if pkg_size.is_none() && data.as_ref().is_none_or(|value| !value.is_object()) {
@@ -573,7 +700,12 @@ fn is_steam_workshop_ancestor(path: &Path) -> bool {
     path.join("steamapps").is_dir() || path.join("libraryfolders.vdf").is_file()
 }
 
+#[cfg(test)]
 fn scan_multiple_workshops(paths: &[String]) -> WorkshopScanResult {
+    scan_multiple_workshops_cached(paths, &mut ProjectCache::default())
+}
+
+fn scan_multiple_workshops_cached(paths: &[String], cache: &mut ProjectCache) -> WorkshopScanResult {
     let mut seen_roots = HashSet::new();
     let mut by_key: HashMap<String, (WorkshopFolder, PathBuf)> = HashMap::new();
     let mut errors = Vec::new();
@@ -610,7 +742,7 @@ fn scan_multiple_workshops(paths: &[String]) -> WorkshopScanResult {
         if !seen_roots.insert(path_dedupe_key(&root)) {
             continue;
         }
-        match scan_workshop(&root) {
+        match scan_workshop_cached(&root, cache) {
             Ok(folders) => {
                 for (folder, full) in folders {
                     let replace = match by_key.get(&folder.key) {
@@ -671,7 +803,13 @@ pub(crate) async fn read_workshop_directories(
                 }
             }
         }
-        (scan_multiple_workshops(&scan_paths), my_project_paths)
+        static CACHE_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = CACHE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let cache_path = crate::application_data_dir().ok().map(|path| path.join("workshop-metadata-v1.json"));
+        let mut cache = cache_path.as_deref().map(ProjectCache::load).unwrap_or_default();
+        let result = scan_multiple_workshops_cached(&scan_paths, &mut cache);
+        if let Some(path) = cache_path { cache.save(&path); }
+        (result, my_project_paths)
     })
     .await
     .map_err(|error| error.to_string())?;
@@ -697,6 +835,38 @@ const PREVIEW_TYPES: [(&str, &str); 6] = [
     ("webm", "video/webm"),
 ];
 
+fn cached_large_cover(path: &Path, stamp: &FileStamp) -> Option<(Vec<u8>, &'static str)> {
+    use sha2::{Digest, Sha256};
+    let key = serde_json::to_vec(&(path, stamp)).ok()?;
+    let digest = format!("{:x}", Sha256::digest(key));
+    let cache = crate::application_data_dir().ok().map(|root| root.join("workshop-thumbnails-v1").join(digest));
+    let read_cached = |path: &Path| {
+        let mut bytes = Vec::new();
+        File::open(path).ok()?.take(MAX_FULL_PREVIEW_BYTES + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > MAX_FULL_PREVIEW_BYTES { return None; }
+        let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { "image/png" }
+            else if bytes.starts_with(b"\xff\xd8\xff") { "image/jpeg" } else { return None; };
+        Some((bytes, mime))
+    };
+    if let Some(result) = cache.as_deref().and_then(read_cached) { return Some(result); }
+    let mut bytes = Vec::new();
+    File::open(path).ok()?.take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 != stamp.size || FileStamp::read(path).as_ref() != Some(stamp) { return None; }
+    let cover = repkg_core::tex_converter::render_large_cover(&bytes, 1024).ok()?;
+    let mime = if cover.extension == "png" { "image/png" } else { "image/jpeg" };
+    if let Some(destination) = cache {
+        use std::io::Write;
+        if let Some(parent) = destination.parent() {
+            if fs::create_dir_all(parent).is_ok() {
+                if let Ok(mut temp) = tempfile::NamedTempFile::new_in(parent) {
+                    if temp.write_all(&cover.bytes).is_ok() { let _ = temp.persist(&destination); }
+                }
+            }
+        }
+    }
+    Some((cover.bytes, mime))
+}
+
 fn find_workshop_preview(folder: &Path) -> Option<PreviewFile> {
     if folder.canonicalize().ok()? != folder
         || (!folder.join("scene.pkg").is_file() && !folder.join("project.json").is_file()) {
@@ -717,12 +887,8 @@ fn find_workshop_preview(folder: &Path) -> Option<PreviewFile> {
             if !declared || metadata.len() > 64 * 1024 * 1024 { return None; }
             static COVER_DECODE: Mutex<()> = Mutex::new(());
             let _lock = COVER_DECODE.lock().ok()?;
-            let mut bytes = Vec::new();
-            File::open(&path).ok()?.take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
-            if bytes.len() as u64 != metadata.len() { return None; }
-            let cover = repkg_core::tex_converter::render_large_cover(&bytes, 1024).ok()?;
-            let mime = if cover.extension == "png" { "image/png" } else { "image/jpeg" };
-            return Some(PreviewFile { path, mime, thumbnail: Some(cover.bytes) });
+            let (thumbnail, mime) = cached_large_cover(&path, &FileStamp::read(&path)?)?;
+            return Some(PreviewFile { path, mime, thumbnail: Some(thumbnail) });
         }
         Some(PreviewFile { path, mime, thumbnail: None })
     };
