@@ -24,6 +24,20 @@
     "interrupted": "中断",
     "retry": "再試行"
   },
+  "analyze": {
+    "title": "リソース分析",
+    "sizes": "サイズ分布",
+    "size_distribution": "種別ごとのサイズ分布",
+    "largest_files": "サイズの大きいファイル",
+    "textures": "テクスチャ解像度",
+    "dependencies": "依存関係",
+    "unused": "未使用素材",
+    "unresolved": "外部/未解決",
+    "no_dependencies": "依存関係は検出されませんでした。",
+    "no_scene_root": "scene.json が含まれていないため未使用素材を判定できません。",
+    "no_unused": "すべての素材がシーンから参照されています。",
+    "unused_summary": "未参照素材 {count} 件（合計 {size}）"
+  },
   "pack": {
     "verify": "パッケージを検証",
     "verified": "整合性検証済み",

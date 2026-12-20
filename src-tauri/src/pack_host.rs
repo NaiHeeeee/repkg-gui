@@ -84,6 +84,14 @@ pub(crate) async fn verify_package(path: String) -> Result<pack::PackageVerifica
         .await.map_err(|error| error.to_string())?
 }
 #[tauri::command]
+pub(crate) async fn analyze_package(path: String) -> Result<repkg_core::analyze::PackageAnalysis, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        repkg_core::analyze::analyze_package(Path::new(&path)).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+#[tauri::command]
 pub(crate) fn cancel_pack(tasks: State<'_, PackTasks>, job_id: String) {
     if let Ok(jobs) = tasks.0.lock() {
         if let Some(cancel) = jobs.get(&job_id) {

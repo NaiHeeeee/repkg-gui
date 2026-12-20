@@ -24,6 +24,20 @@
     "interrupted": "已中断",
     "retry": "重试"
   },
+  "analyze": {
+    "title": "资源分析",
+    "sizes": "体积分布",
+    "size_distribution": "按类型体积分布",
+    "largest_files": "体积最大文件",
+    "textures": "纹理分辨率",
+    "dependencies": "资源依赖",
+    "unused": "未使用素材",
+    "unresolved": "外部/缺失",
+    "no_dependencies": "未解析到资源依赖关系。",
+    "no_scene_root": "该包不含 scene.json，无法判定未使用素材。",
+    "no_unused": "所有素材均被场景引用，未发现未使用素材。",
+    "unused_summary": "共发现 {count} 个未引用素材，占 {size}"
+  },
   "pack": {
     "verify": "校验包",
     "verified": "完整性校验通过",

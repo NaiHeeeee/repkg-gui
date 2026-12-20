@@ -457,4 +457,15 @@
     <string name="pack_undo">Undo replace</string>
     <string name="pack_replacements">%1$d staged replacements</string>
     <string name="pack_save_as">Save new package</string>
+    <string name="analyze_title">Analyze</string>
+    <string name="analyze_sizes">Sizes</string>
+    <string name="analyze_textures">Textures</string>
+    <string name="analyze_dependencies">Dependencies</string>
+    <string name="analyze_unused">Unused</string>
+    <string name="analyze_largest_files">Largest files</string>
+    <string name="analyze_unresolved">external/missing</string>
+    <string name="analyze_no_dependencies">No asset dependencies detected.</string>
+    <string name="analyze_no_scene_root">Package has no scene.json; unused detection requires a scene entry.</string>
+    <string name="analyze_no_unused">All assets are referenced by the scene.</string>
+    <string name="analyze_unused_summary">%1$d unreferenced assets totaling %2$s</string>
 </resources>

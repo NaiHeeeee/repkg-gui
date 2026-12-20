@@ -269,6 +269,19 @@ pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_verifyPackage<'l
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_analyzePackage<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jstring {
+    let result: Result<repkg_core::analyze::PackageAnalysis, String> = env
+        .get_string(&path)
+        .map_err(|e| format!("Invalid path string: {e}"))
+        .and_then(|s| repkg_core::analyze::analyze_package(Path::new(s.to_string_lossy().as_ref())).map_err(|e| e.to_string()));
+    to_jstring(&mut env, &ApiResponse::from_result(result).to_json())
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_packMediaBatch<'local>(
     env: JNIEnv<'local>,
     _class: JClass<'local>,

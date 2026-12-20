@@ -24,6 +24,20 @@
     "interrupted": "Interrupted",
     "retry": "Retry"
   },
+  "analyze": {
+    "title": "Analyze",
+    "sizes": "Sizes",
+    "size_distribution": "Size by resource type",
+    "largest_files": "Largest files",
+    "textures": "Textures",
+    "dependencies": "Dependencies",
+    "unused": "Unused",
+    "unresolved": "external/missing",
+    "no_dependencies": "No asset dependencies detected.",
+    "no_scene_root": "Package has no scene.json; unused asset detection requires a scene entry.",
+    "no_unused": "All assets are referenced by the scene.",
+    "unused_summary": "{count} unreferenced assets totaling {size}"
+  },
   "pack": {
     "verify": "Verify package",
     "verified": "Integrity verified",

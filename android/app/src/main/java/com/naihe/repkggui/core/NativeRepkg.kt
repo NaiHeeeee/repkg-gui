@@ -63,6 +63,9 @@ object NativeRepkg {
     external fun verifyPackage(path: String): String
 
     @JvmStatic
+    external fun analyzePackage(path: String): String
+
+    @JvmStatic
     external fun packMediaBatch(
         requestJson: String,
         tokenId: Long,
@@ -137,6 +140,9 @@ object NativeRepkg {
 
     fun verifyPackageParsed(path: String): MobileApiResponse<PackageVerificationDto> =
         decodeApiResponse(verifyPackage(path))
+
+    fun analyzePackageParsed(path: String): MobileApiResponse<PackageAnalysisDto> =
+        decodeApiResponse(analyzePackage(path))
 
     fun packMediaBatchParsed(
         request: MobilePackMediaRequest,
@@ -355,4 +361,56 @@ data class PackPackageReportDto(
     @SerialName("payload_bytes") val payloadBytes: Long = 0L,
     @SerialName("output_bytes") val outputBytes: Long = 0L,
     val verified: Boolean = false
+)
+
+@Serializable
+data class KindSizeBucketDto(
+    val kind: String = "",
+    val count: Int = 0,
+    val bytes: Long = 0L
+)
+
+@Serializable
+data class AnalysisEntryRefDto(
+    val index: Int = 0,
+    val path: String = "",
+    val kind: String = "",
+    val size: Long = 0L
+)
+
+@Serializable
+data class TextureResolutionInfoDto(
+    val index: Int = 0,
+    val path: String = "",
+    val size: Long = 0L,
+    val width: Int = 0,
+    val height: Int = 0,
+    val textureWidth: Int = 0,
+    val textureHeight: Int = 0,
+    val format: String = "",
+    val isGif: Boolean = false,
+    val isVideo: Boolean = false,
+    val mipmapCount: Int = 0
+)
+
+@Serializable
+data class AssetDependencyDto(
+    val source: String = "",
+    val target: String = "",
+    val resolved: Boolean = false,
+    val targetIndex: Int? = null
+)
+
+@Serializable
+data class PackageAnalysisDto(
+    val magic: String = "",
+    val totalEntries: Int = 0,
+    val totalBytes: Long = 0L,
+    val hasSceneJson: Boolean = false,
+    val sizeByKind: List<KindSizeBucketDto> = emptyList(),
+    val largestEntries: List<AnalysisEntryRefDto> = emptyList(),
+    val textures: List<TextureResolutionInfoDto> = emptyList(),
+    val dependencies: List<AssetDependencyDto> = emptyList(),
+    val unusedEntries: List<AnalysisEntryRefDto> = emptyList(),
+    val unusedBytes: Long = 0L
 )

@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createServer } from 'vite';
 import { canUseResourceBackground, copyResourceImage } from '../src/lib/resource-preview.ts';
+
+test('all four desktop locales define matching analyze keys', () => {
+  const keys = [
+    'title', 'sizes', 'size_distribution', 'largest_files', 'textures',
+    'dependencies', 'unused', 'unresolved', 'no_dependencies',
+    'no_scene_root', 'no_unused', 'unused_summary',
+  ];
+  for (const locale of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP']) {
+    const data = JSON.parse(readFileSync(new URL(`../src/i18n/locales/${locale}.json`, import.meta.url), 'utf8'));
+    for (const key of keys) {
+      assert.equal(typeof data.analyze?.[key], 'string', `missing analyze.${key} in ${locale}`);
+      assert.ok(data.analyze[key].length > 0, `empty analyze.${key} in ${locale}`);
+    }
+  }
+});
 
 test('resource background eligibility respects supported extensions, package limits and media kinds', () => {
   const entry = (kind, name, size = 10) => ({ kind, name, size });

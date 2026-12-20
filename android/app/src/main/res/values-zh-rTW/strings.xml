@@ -456,4 +456,15 @@
     <string name="pack_undo">復原替換</string>
     <string name="pack_replacements">已暫存 %1$d 處替換</string>
     <string name="pack_save_as">另存為新包</string>
+    <string name="analyze_title">資源分析</string>
+    <string name="analyze_sizes">體積分布</string>
+    <string name="analyze_textures">紋理解析度</string>
+    <string name="analyze_dependencies">資源相依</string>
+    <string name="analyze_unused">未使用素材</string>
+    <string name="analyze_largest_files">體積最大檔案</string>
+    <string name="analyze_unresolved">外部/缺失</string>
+    <string name="analyze_no_dependencies">未解析到資源相依關係。</string>
+    <string name="analyze_no_scene_root">此封包不含 scene.json，無法判定未使用素材。</string>
+    <string name="analyze_no_unused">所有素材皆被場景參照，未發現未使用素材。</string>
+    <string name="analyze_unused_summary">共發現 %1$d 個未參照素材，佔 %2$s</string>
 </resources>

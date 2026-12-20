@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -67,6 +68,8 @@ import com.naihe.repkggui.ui.dock.LiquidGlassActionGroup
 import com.naihe.repkggui.ui.dock.LiquidGlassCircleIconButton
 import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
 import com.naihe.repkggui.core.NativeRepkg
+import com.naihe.repkggui.core.PackageAnalysisDto
+import com.naihe.repkggui.core.PackFormatting
 import com.naihe.repkggui.core.ResourceSelection
 import com.naihe.repkggui.core.StagedReplacement
 import com.naihe.repkggui.core.StorageAccess
@@ -132,6 +135,10 @@ fun ResourceBrowser(
     var pendingReplaceIndex by remember { mutableStateOf<Int?>(null) }
     var pendingReplaceIsTex by remember { mutableStateOf(false) }
     var repacking by remember { mutableStateOf(false) }
+    var showAnalysis by remember(job) { mutableStateOf(false) }
+    var analyzing by remember(job) { mutableStateOf(false) }
+    var analysis by remember(job) { mutableStateOf<PackageAnalysisDto?>(null) }
+    var analysisSection by remember(job) { mutableIntStateOf(0) }
     val unavailable = stringResource(R.string.resources_unavailable)
     val canDirectWritePackage = remember(job.path) {
         !StorageAccess.isRootProtectedPath(job.path, context.dataDir.absolutePath) && File(job.path).canRead()
@@ -382,6 +389,36 @@ fun ResourceBrowser(
                             Modifier.weight(1f).padding(horizontal = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelLarge)
                         Text(matches.size.toString(), style = MaterialTheme.typography.labelLarge)
+                        if (canDirectWritePackage) {
+                            IconButton(
+                                enabled = !analyzing,
+                                onClick = {
+                                    if (showAnalysis) {
+                                        showAnalysis = false
+                                    } else if (analysis != null) {
+                                        showAnalysis = true
+                                    } else {
+                                        analyzing = true
+                                        scope.launch {
+                                            val resp = withContext(Dispatchers.IO) { NativeRepkg.analyzePackageParsed(job.path) }
+                                            analyzing = false
+                                            if (resp.ok && resp.data != null) {
+                                                analysis = resp.data
+                                                showAnalysis = true
+                                            } else {
+                                                Toast.makeText(context, resp.error ?: unavailable, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Analytics,
+                                    contentDescription = stringResource(R.string.analyze_title),
+                                    tint = if (showAnalysis) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         if (lastOutput != null) {
                             LiquidGlassCircleIconButton(
                                 icon = Icons.Rounded.FolderOpen,
@@ -395,6 +432,124 @@ fun ResourceBrowser(
                         }
                     }
                     HorizontalDivider(Modifier.padding(top = 4.dp))
+                    val activeAnalysis = analysis
+                    if (showAnalysis && activeAnalysis != null) {
+                        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    0 to stringResource(R.string.analyze_sizes),
+                                    1 to "${stringResource(R.string.analyze_textures)} (${activeAnalysis.textures.size})",
+                                    2 to "${stringResource(R.string.analyze_dependencies)} (${activeAnalysis.dependencies.size})",
+                                    3 to "${stringResource(R.string.analyze_unused)} (${activeAnalysis.unusedEntries.size})"
+                                ).forEach { (idx, label) ->
+                                    FilterChip(
+                                        selected = analysisSection == idx,
+                                        onClick = { analysisSection = idx },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+                            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                when (analysisSection) {
+                                    0 -> {
+                                        items(activeAnalysis.sizeByKind) { bucket ->
+                                            val frac = if (activeAnalysis.totalBytes > 0L) {
+                                                (bucket.bytes.toFloat() / activeAnalysis.totalBytes.toFloat()).coerceIn(0.02f, 1f)
+                                            } else 0f
+                                            Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    Text("${bucket.kind.uppercase()} · ${bucket.count}", style = MaterialTheme.typography.labelMedium)
+                                                    Text(PackFormatting.formatSize(bucket.bytes), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                                            }
+                                        }
+                                        item {
+                                            Text(stringResource(R.string.analyze_largest_files), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
+                                        }
+                                        items(activeAnalysis.largestEntries) { ref ->
+                                            Row(
+                                                Modifier.fillMaxWidth().clickable {
+                                                    showAnalysis = false
+                                                    open(ResourcePage(folder, ref.index))
+                                                }.padding(vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(ref.path, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                                Text(PackFormatting.formatSize(ref.size), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                    1 -> {
+                                        if (activeAnalysis.textures.isEmpty()) item { Text(stringResource(R.string.resources_empty)) }
+                                        items(activeAnalysis.textures) { tex ->
+                                            Column(
+                                                Modifier.fillMaxWidth().clickable {
+                                                    showAnalysis = false
+                                                    open(ResourcePage(folder, tex.index))
+                                                }.padding(vertical = 6.dp)
+                                            ) {
+                                                Text(tex.path, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                                Text(
+                                                    "${tex.width}×${tex.height} · ${tex.format}${if (tex.isGif) " · GIF" else ""} · ${PackFormatting.formatSize(tex.size)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                    2 -> {
+                                        if (activeAnalysis.dependencies.isEmpty()) item { Text(stringResource(R.string.analyze_no_dependencies)) }
+                                        items(activeAnalysis.dependencies) { edge ->
+                                            val clickableMod = if (edge.targetIndex != null) {
+                                                Modifier.clickable {
+                                                    showAnalysis = false
+                                                    open(ResourcePage(folder, edge.targetIndex))
+                                                }
+                                            } else Modifier
+                                            Column(Modifier.fillMaxWidth().then(clickableMod).padding(vertical = 4.dp)) {
+                                                Text(edge.source, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    "→ ${edge.target}" + if (!edge.resolved) " (${stringResource(R.string.analyze_unresolved)})" else "",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (edge.resolved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        if (!activeAnalysis.hasSceneJson) {
+                                            item { Text(stringResource(R.string.analyze_no_scene_root)) }
+                                        } else if (activeAnalysis.unusedEntries.isEmpty()) {
+                                            item { Text(stringResource(R.string.analyze_no_unused)) }
+                                        } else {
+                                            item {
+                                                Text(
+                                                    stringResource(R.string.analyze_unused_summary, activeAnalysis.unusedEntries.size, PackFormatting.formatSize(activeAnalysis.unusedBytes)),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            items(activeAnalysis.unusedEntries) { ref ->
+                                                Row(
+                                                    Modifier.fillMaxWidth().clickable {
+                                                        showAnalysis = false
+                                                        open(ResourcePage(folder, ref.index))
+                                                    }.padding(vertical = 6.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(ref.path, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                                    Text(PackFormatting.formatSize(ref.size), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     LazyColumn(Modifier.weight(1f), state = listState) {
                         if (matches.isEmpty()) item { Text(stringResource(R.string.resources_empty)) }
                         items(children) { child ->
@@ -419,6 +574,7 @@ fun ResourceBrowser(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                    }
                     }
                     HorizontalDivider()
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

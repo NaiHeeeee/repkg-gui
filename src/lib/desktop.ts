@@ -156,6 +156,30 @@ interface CommandResults {
   collect_pack_media: { path: string; size: number }[];
   inspect_pack_directory: { fileCount: number; totalBytes: number; hasSceneJson: boolean; hasProjectJson: boolean };
   verify_package: { magic: string; entries: number; bytes: number; sha256: string };
+  analyze_package: {
+    magic: string;
+    totalEntries: number;
+    totalBytes: number;
+    hasSceneJson: boolean;
+    sizeByKind: { kind: string; count: number; bytes: number }[];
+    largestEntries: { index: number; path: string; kind: string; size: number }[];
+    textures: {
+      index: number;
+      path: string;
+      size: number;
+      width: number;
+      height: number;
+      textureWidth: number;
+      textureHeight: number;
+      format: string;
+      isGif: boolean;
+      isVideo: boolean;
+      mipmapCount: number;
+    }[];
+    dependencies: { source: string; target: string; resolved: boolean; targetIndex: number | null }[];
+    unusedEntries: { index: number; path: string; kind: string; size: number }[];
+    unusedBytes: number;
+  };
   pack_tex_files: { completed: number; skipped: number; errors: string[]; cancelled: boolean; inputBytes: number; outputBytes: number };
   pack_package_directory: { magic: string; entries: number; payload_bytes: number; output_bytes: number; verified: boolean };
   repack_package: { magic: string; entries: number; payload_bytes: number; output_bytes: number; verified: boolean };

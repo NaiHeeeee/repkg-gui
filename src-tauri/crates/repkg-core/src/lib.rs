@@ -1,3 +1,4 @@
+pub mod analyze;
 pub mod scene;
 pub mod background;
 pub mod browser;

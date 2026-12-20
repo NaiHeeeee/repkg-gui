@@ -456,4 +456,15 @@
     <string name="pack_undo">置換を取消</string>
     <string name="pack_replacements">%1$d 件の置換を保留中</string>
     <string name="pack_save_as">新しいパッケージとして保存</string>
+    <string name="analyze_title">リソース分析</string>
+    <string name="analyze_sizes">サイズ分布</string>
+    <string name="analyze_textures">テクスチャ解像度</string>
+    <string name="analyze_dependencies">依存関係</string>
+    <string name="analyze_unused">未使用素材</string>
+    <string name="analyze_largest_files">サイズの大きいファイル</string>
+    <string name="analyze_unresolved">外部/未解決</string>
+    <string name="analyze_no_dependencies">依存関係は検出されませんでした。</string>
+    <string name="analyze_no_scene_root">scene.json が含まれていないため未使用素材を判定できません。</string>
+    <string name="analyze_no_unused">すべての素材がシーンから参照されています。</string>
+    <string name="analyze_unused_summary">未参照素材 %1$d 件（合計 %2$s）</string>
 </resources>

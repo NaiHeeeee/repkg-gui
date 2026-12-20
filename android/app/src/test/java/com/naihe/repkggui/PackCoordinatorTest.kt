@@ -1,6 +1,7 @@
 package com.naihe.repkggui
 
 import com.naihe.repkggui.core.MobileApiResponse
+import com.naihe.repkggui.core.PackageAnalysisDto
 import com.naihe.repkggui.core.PackFormatting
 import com.naihe.repkggui.core.PackMediaReportDto
 import com.naihe.repkggui.core.PackPackageReportDto
@@ -64,5 +65,18 @@ class PackCoordinatorTest {
         assertEquals(4096L, parsed.data?.payloadBytes)
         assertEquals(4200L, parsed.data?.outputBytes)
         assertEquals(true, parsed.data?.verified)
+    }
+
+    @Test
+    fun packageAnalysisDtoDeserializesRustCamelCaseReport() {
+        val json = """{"ok":true,"data":{"magic":"PKGV0005","totalEntries":2,"totalBytes":1024,"hasSceneJson":true,"sizeByKind":[{"kind":"tex","count":1,"bytes":900}],"largestEntries":[{"index":0,"path":"materials/bg.tex","kind":"tex","size":900}],"textures":[{"index":0,"path":"materials/bg.tex","size":900,"width":1920,"height":1080,"textureWidth":2048,"textureHeight":2048,"format":"DXT5","isGif":false,"isVideo":false,"mipmapCount":1}],"dependencies":[{"source":"scene.json","target":"materials/bg.tex","resolved":true,"targetIndex":0}],"unusedEntries":[{"index":1,"path":"materials/orphan.tex","kind":"tex","size":124}],"unusedBytes":124},"error":null}"""
+        val codec = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
+        val parsed = codec.decodeFromString<MobileApiResponse<PackageAnalysisDto>>(json)
+        assertTrue(parsed.ok)
+        val report = requireNotNull(parsed.data)
+        assertEquals(1920, report.textures.first().width)
+        assertEquals("DXT5", report.textures.first().format)
+        assertEquals(1, report.unusedEntries.size)
+        assertEquals(124L, report.unusedBytes)
     }
 }

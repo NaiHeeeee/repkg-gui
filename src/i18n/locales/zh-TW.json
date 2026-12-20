@@ -24,6 +24,20 @@
     "interrupted": "已中斷",
     "retry": "重試"
   },
+  "analyze": {
+    "title": "資源分析",
+    "sizes": "體積分布",
+    "size_distribution": "依類型體積分布",
+    "largest_files": "體積最大檔案",
+    "textures": "紋理解析度",
+    "dependencies": "資源相依",
+    "unused": "未使用素材",
+    "unresolved": "外部/缺失",
+    "no_dependencies": "未解析到資源相依關係。",
+    "no_scene_root": "此封包不含 scene.json，無法判定未使用素材。",
+    "no_unused": "所有素材皆被場景參照，未發現未使用素材。",
+    "unused_summary": "共發現 {count} 個未參照素材，佔 {size}"
+  },
   "pack": {
     "verify": "校驗包",
     "verified": "完整性校驗通過",

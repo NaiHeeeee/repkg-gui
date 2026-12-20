@@ -2,12 +2,14 @@
   <dialog ref="dialog" class="browser m-auto w-[94vw] max-w-7xl rounded-2xl shadow-2xl" :class="{ loaded: version }" aria-labelledby="resource-title" @close="resourceSource = undefined" @cancel.prevent="closeBrowser" @keydown="onKeydown">
     <div class="flex items-center gap-3">
       <h2 id="resource-title" class="truncate grow font-semibold" :title="source.name">{{ t('resources.browse') }} · {{ source.name }}</h2>
+      <button v-if="version" type="button" class="sort-btn glass-effect rounded-md px-3 py-2 text-sm shrink-0" :aria-pressed="showAnalysis" :disabled="analyzing" @click="toggleAnalysis">{{ t('analyze.title') }}</button>
       <button v-if="version" type="button" class="glass-effect rounded-md px-3 py-2 text-sm shrink-0" :disabled="verifying" @click="verifyCurrentPackage">{{ t('pack.verify') }}</button>
       <button type="button" class="btn-close grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]" :aria-label="t('resources.close')" :title="t('resources.close')" @click="closeBrowser">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
     <p v-if="error || !version" class="py-8">{{ error || t('resources.loading') }}</p>
+    <ResourceAnalyzer v-else-if="showAnalysis && analysis" class="my-3" :analysis="analysis" @select="jumpToEntry" />
     <template v-else>
       <div class="filters my-3 text-sm">
         <div class="flex items-center gap-2">
@@ -113,6 +115,7 @@ import { notify } from '../lib/notifications';
 import { cancelPack, mediaExtensions, packJob, runPack, selectPackOutput } from '../lib/packing';
 import { type ResourceEntry } from '../lib/resource-preview';
 import ResourcePreview from './ResourcePreview.vue';
+import ResourceAnalyzer, { type PackageAnalysis } from './ResourceAnalyzer.vue';
 import GlassDropdown from './GlassDropdown.vue';
 import { openExtractPath, resourceSource, extractionBusy, extractWallpaper, extractPackages, type PackageFile } from '../lib/extraction';
 import { joinPath, type Wallpaper } from '../lib/workshop';
@@ -132,6 +135,35 @@ const version = ref('');
 const lastOutput = ref('');
 const error = ref('');
 const verifying = ref(false);
+const analyzing = ref(false);
+const showAnalysis = ref(false);
+const analysis = shallowRef<PackageAnalysis>();
+async function toggleAnalysis() {
+  if (showAnalysis.value) {
+    showAnalysis.value = false;
+    return;
+  }
+  if (analysis.value) {
+    showAnalysis.value = true;
+    return;
+  }
+  analyzing.value = true;
+  try {
+    analysis.value = await call('analyze_package', { path });
+    showAnalysis.value = true;
+  } catch (error) { void notify(String(error)); }
+  finally { analyzing.value = false; }
+}
+async function jumpToEntry(index: number) {
+  showAnalysis.value = false;
+  query.value = '';
+  kind.value = 'all';
+  onlyChecked.value = false;
+  folder.value = entries.value[index]?.parent ?? '';
+  current.value = index;
+  await nextTick();
+  list.value?.querySelector<HTMLButtonElement>('[data-entry-index="' + index + '"]')?.scrollIntoView({ block: 'nearest' });
+}
 async function verifyCurrentPackage() {
   verifying.value = true;
   try {
