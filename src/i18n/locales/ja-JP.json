@@ -1,4 +1,18 @@
 {
+  "tasks": {
+    "title": "タスクセンター",
+    "empty": "タスク履歴がありません",
+    "extract": "抽出",
+    "pack": "パッケージ化",
+    "import": "インポート",
+    "running": "実行中",
+    "success": "完了",
+    "warning": "警告あり",
+    "error": "失敗",
+    "cancelled": "キャンセル済み",
+    "interrupted": "中断",
+    "retry": "再試行"
+  },
   "pack": {
     "drop_media": "画像 / GIF / MP4 ファイルやフォルダーをここにドロップ、またはクリックして選択",
     "drop_directory": "パッケージ化するフォルダーをここにドロップ、またはクリックして選択",

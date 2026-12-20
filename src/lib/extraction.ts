@@ -10,6 +10,7 @@ import { recordExtractedWallpaper, refreshExtractedIndex, extractedPath } from '
 import { defaultExtractPath, saveSetting, settings } from './settings';
 import type { Wallpaper } from './workshop';
 import { joinPath, normalizePath, steamappsFromPath } from './workshop';
+import { beginTask, finishTask, updateTask } from './tasks';
 
 export interface ResourceSelection { version: string; indices: number[]; mediaOnly?: boolean }
 export const resourceSource = shallowRef<Wallpaper | PackageFile>();
@@ -225,6 +226,7 @@ export async function extractWallpaper(wallpaper: Wallpaper, selection?: Resourc
   const jobId = nextJobId();
   activeJobId = jobId;
   const fileName = wallpaper.name || wallpaper.id || 'scene.pkg';
+  const task = beginTask('extract', fileName, () => extractWallpaper(wallpaper, selection), cancelExtraction);
   extractionCard.value = {
     kind: 'running',
     jobId,
@@ -253,6 +255,7 @@ export async function extractWallpaper(wallpaper: Wallpaper, selection?: Resourc
       percent,
     };
     if (percent !== null) syncTaskbar('normal', percent);
+    updateTask(task, { progress: percent ?? undefined, details: event.entryPath });
   });
   try {
     const extraction = await call('extract_pkg', {
@@ -277,6 +280,7 @@ export async function extractWallpaper(wallpaper: Wallpaper, selection?: Resourc
       outputPath: blocked ? undefined : extraction.output,
       recoveryPath: retryPath,
     };
+    finishTask(task, extractionCard.value.tone, [summary, ...warnings].join('\n'), extractionCard.value.outputPath);
     if (!blocked) await openAfterExtraction(extraction.output);
   } catch (error) {
     if (batchCancelled || isExtractionCancelledError(error)) {
@@ -295,6 +299,8 @@ export async function extractWallpaper(wallpaper: Wallpaper, selection?: Resourc
       };
     }
   } finally {
+    const card = extractionCard.value;
+    if (card?.kind === 'done') finishTask(task, card.tone, [card.summary, card.details].filter(Boolean).join('\n'), card.outputPath);
     unlisten();
     activeJobId = null;
     batchCancelled = false;
@@ -327,6 +333,7 @@ async function extractBatch(files: readonly PackageFile[], selection?: ResourceS
   if (!isDesktop()) return notify(t('messages.desktop_only'));
 
   const busy = wallpapers ? extracting : manualExtracting;
+  const task = beginTask('extract', files.map(file => file.name).join(', '), () => extractBatch(files, selection, wallpapers), cancelExtraction);
   busy.value = true;
   batchCancelled = false;
   let currentFileIndex = 1;
@@ -345,6 +352,7 @@ async function extractBatch(files: readonly PackageFile[], selection?: ResourceS
       percent,
     };
     if (percent !== null) syncTaskbar('normal', percent);
+    updateTask(task, { progress: percent ?? undefined, details: event.entryPath });
   });
   try {
     const options = extractOptions(selection?.mediaOnly);
@@ -445,9 +453,13 @@ async function extractBatch(files: readonly PackageFile[], selection?: ResourceS
         outputPath: outputTarget,
         recoveryPath: retryPath,
       };
+      finishTask(task, tone, [extractionCard.value.summary, extractionCard.value.details].filter(Boolean).join('\n'), outputTarget);
       await openAfterExtraction(outputTarget);
     }
   } finally {
+    const card = extractionCard.value;
+    if (card?.kind === 'done') finishTask(task, card.tone, [card.summary, card.details].filter(Boolean).join('\n'), card.outputPath);
+    else finishTask(task, 'error');
     unlisten();
     activeJobId = null;
     batchCancelled = false;
@@ -461,11 +473,13 @@ export async function importWallpaper(wallpaper: Wallpaper) {
   if (!isDesktop()) return notify(t('messages.desktop_only'));
   if (!wallpaper.path) return notify(t('messages.no_wallpaper_selected'));
   importing.value = true;
+  const task = beginTask('import', wallpaper.name, () => importWallpaper(wallpaper));
   try {
     const candidates = [wallpaper.path, ...settings['workshop-paths'], settings['extract-path']]
       .map(steamappsFromPath).filter((path): path is string => !!path);
     const steamapps = await call('find_wallpaper_engine_steamapps', { candidates });
     if (!steamapps) {
+      finishTask(task, 'error', t('messages.steam_not_found'));
       await notify(t('messages.steam_not_found'));
       return;
     }
@@ -486,7 +500,7 @@ export async function importWallpaper(wallpaper: Wallpaper) {
           importConflict.value = { path, canReplace: Boolean(version), choose };
         });
         importConflict.value = undefined;
-        if (choice === 'cancel') return;
+        if (choice === 'cancel') { finishTask(task, 'cancelled'); return; }
         options = {
           ...options,
           overwrite: choice === 'replace',
@@ -497,8 +511,10 @@ export async function importWallpaper(wallpaper: Wallpaper) {
       }
     }
     await notify(t('messages.import_success') + '\n' + output);
+    finishTask(task, 'success', t('messages.import_success'), output);
     if (settings['auto-open-import-folder']) await openFolder(output, 3000);
   } catch (error) {
+    finishTask(task, 'error', String(error));
     await notify(t('messages.import_failed') + '\n' + error);
   } finally {
     importing.value = false;

@@ -1,4 +1,18 @@
 {
+  "tasks": {
+    "title": "任务中心",
+    "empty": "暂无任务记录",
+    "extract": "提取",
+    "pack": "打包",
+    "import": "导入",
+    "running": "进行中",
+    "success": "已完成",
+    "warning": "部分完成",
+    "error": "失败",
+    "cancelled": "已取消",
+    "interrupted": "已中断",
+    "retry": "重试"
+  },
   "pack": {
     "drop_media": "将图片 / GIF / MP4 文件或文件夹拖到这里，或点击选择",
     "drop_directory": "将待打包的文件夹拖到这里，或点击选择",

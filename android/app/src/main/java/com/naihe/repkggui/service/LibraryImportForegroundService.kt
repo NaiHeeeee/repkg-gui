@@ -150,6 +150,7 @@ object LibraryImportCoordinator {
     internal var batch: PendingBatch? = null
         private set
     private var lastBatchId = 0L
+    private var lastRequest: PendingBatch? = null
 
     fun startImport(
         context: Context,
@@ -174,6 +175,7 @@ object LibraryImportCoordinator {
     ): Boolean {
         if (items.isEmpty() || _state.value.isRunning) return false
         val pending = PendingBatch(++lastBatchId, items, settings, deleteSourceAfterImport)
+        lastRequest = pending
         batch = pending
         _state.value = LibraryImportState(
             batchId = pending.id,
@@ -195,6 +197,13 @@ object LibraryImportCoordinator {
     fun requestCancel() {
         if (_state.value.isRunning) batch?.cancel()
     }
+
+    fun retry(context: Context, id: Long) {
+        val previous = lastRequest?.takeIf { it.id == id } ?: return
+        if (!_state.value.isRunning && !previous.deleteSourceAfterImport) startImport(context, previous.items, previous.settings)
+    }
+
+    fun canRetry(id: Long): Boolean = lastRequest?.let { it.id == id && !it.deleteSourceAfterImport } == true && !_state.value.isRunning
 
     fun dismissResult(context: Context? = null) {
         if (!_state.value.isRunning) {

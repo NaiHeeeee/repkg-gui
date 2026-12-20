@@ -1,4 +1,18 @@
 {
+  "tasks": {
+    "title": "Task center",
+    "empty": "No tasks yet",
+    "extract": "Extraction",
+    "pack": "Packing",
+    "import": "Import",
+    "running": "Running",
+    "success": "Completed",
+    "warning": "Completed with warnings",
+    "error": "Failed",
+    "cancelled": "Cancelled",
+    "interrupted": "Interrupted",
+    "retry": "Retry"
+  },
   "pack": {
     "drop_media": "Drop images, GIFs, MP4 files or folders here, or click to select",
     "drop_directory": "Drop a folder to package here, or click to select",

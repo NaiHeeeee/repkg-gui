@@ -32,6 +32,7 @@ enum class SettingsPage(val title: Int) {
     MANAGED_DIRECTORY(R.string.settings_managed_dir),
     OUTPUT_DIRECTORY(R.string.settings_output_dir),
     EXTRACTION(R.string.settings_advanced_extraction),
+    TASKS(R.string.task_center_title),
     ABOUT(R.string.settings_about_title)
 }
 

@@ -78,6 +78,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore(appContext)
     private val repository = WallpaperRepository(appContext)
     private val extractedStore = ExtractedWallpaperStore.getInstance(appContext)
+    private val taskHistory = com.naihe.repkggui.core.TaskHistory(appContext)
+    val taskRecords = taskHistory.records
 
     val settings: StateFlow<AppSettings> = settingsStore.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -219,6 +221,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var queuePreviewJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            extractionState.collect { state ->
+                if (state.batchId > 0) taskHistory.update("extract", state.batchId, state.currentFileName,
+                    when { state.isRunning -> "running"; state.cancelled -> "cancelled"; state.failedCount > 0 -> "error"; else -> "success" },
+                    if (state.totalFiles > 0) (state.processedCount * 100 / state.totalFiles).coerceIn(0, 100) else 0,
+                    state.errors.joinToString("\n"), state.lastOutputDir)
+            }
+        }
+        viewModelScope.launch {
+            libraryImportState.collect { state ->
+                if (state.batchId > 0) taskHistory.update("import", state.batchId, state.currentFileName,
+                    when { state.isRunning -> "running"; state.cancelled -> "cancelled"; state.hasErrors() -> "error"; else -> "success" },
+                    if (state.totalFiles > 0) ((state.currentFileIndex - 1) * 100 / state.totalFiles).coerceIn(0, 100) else 0,
+                    (state.errors + listOfNotNull(state.batchError)).joinToString("\n"), state.targetDir)
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) { extractedStore.loadIfNeeded() }
         viewModelScope.launch {
             val onboarding = settingsStore.permissionOnboardingFlow.first()
@@ -828,6 +846,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelImport() {
         LibraryImportCoordinator.requestCancel()
     }
+
+    fun retryTask(record: com.naihe.repkggui.core.TaskRecord) {
+        val batch = taskHistory.currentBatch(record) ?: return
+        if (record.kind == "extract") ExtractionCoordinator.retry(appContext, batch)
+        else if (record.kind == "import") LibraryImportCoordinator.retry(appContext, batch)
+    }
+
+    fun canRetryTask(record: com.naihe.repkggui.core.TaskRecord): Boolean = taskHistory.currentBatch(record)?.let { id ->
+        when (record.kind) {
+            "extract" -> ExtractionCoordinator.canRetry(id)
+            "import" -> LibraryImportCoordinator.canRetry(id)
+            else -> false
+        }
+    } ?: false
 
     fun dismissImportResult() {
         LibraryImportCoordinator.dismissResult(appContext)

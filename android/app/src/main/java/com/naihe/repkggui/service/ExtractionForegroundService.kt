@@ -66,7 +66,8 @@ data class ExtractionState(
     val extractedFiles: List<String> = emptyList(),
     val processedCount: Int = 0,
     val failedCount: Int = 0,
-    val errors: List<String> = emptyList()
+    val errors: List<String> = emptyList(),
+    val batchId: Long = 0L
 )
 
 @MainThread
@@ -97,6 +98,7 @@ object ExtractionCoordinator {
     internal var batch: PendingBatch? = null
         private set
     private var lastBatchId = 0L
+    private var lastRequest: PendingBatch? = null
 
     fun startExtraction(context: Context, items: List<ExtractionJobItem>, settings: AppSettings) {
         startExtraction(items, settings) { batchId ->
@@ -111,8 +113,10 @@ object ExtractionCoordinator {
     internal fun startExtraction(items: List<ExtractionJobItem>, settings: AppSettings, launch: (Long) -> Unit) {
         if (items.isEmpty() || _state.value.isRunning) return
         val pending = PendingBatch(++lastBatchId, items, settings)
+        lastRequest = pending
         batch = pending
         _state.value = ExtractionState(
+            batchId = pending.id,
             isRunning = true,
             currentFileIndex = 1,
             totalFiles = items.size,
@@ -130,6 +134,13 @@ object ExtractionCoordinator {
     fun requestCancel() {
         if (_state.value.isRunning) batch?.cancel()
     }
+
+    fun retry(context: Context, id: Long) {
+        val previous = lastRequest?.takeIf { it.id == id } ?: return
+        if (!_state.value.isRunning) startExtraction(context, previous.items, previous.settings)
+    }
+
+    fun canRetry(id: Long): Boolean = lastRequest?.id == id && !_state.value.isRunning
 
     fun dismissResult() {
         if (!_state.value.isRunning) {

@@ -161,7 +161,8 @@ async function saveReplacements() {
   const outputPath = await selectPackOutput(ext, path.replace(/\.m?pkg$/i, '.edited.' + ext));
   if (!outputPath) return;
   try {
-    const response = await runPack(jobId=>call('repack_package',{sourcePath:path,version:version.value,outputPath,jobId,replacements:[...replacements.value.values()]}));
+    const options = { sourcePath: path, version: version.value, outputPath, replacements: [...replacements.value.values()] };
+    const response = await runPack(jobId=>call('repack_package',{...options,jobId}), path, outputPath.replace(/[\\/][^\\/]+$/,''));
     replacements.value.clear();
     void notify(response.magic + ' · ' + response.entries + ' ' + t('resources.files'));
   } catch(error) { void notify(String(error)); }

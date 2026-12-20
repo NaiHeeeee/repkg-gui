@@ -402,4 +402,13 @@
     <string name="resources_album_save">アルバムに保存</string>
     <string name="resources_album_saved">アルバムに保存しました</string>
     <string name="resources_wallpaper_share">壁紙設定 / 共有</string>
+    <string name="task_center_title">タスクセンター</string>
+    <string name="task_center_empty">タスク履歴がありません</string>
+    <string name="task_center_extract">抽出</string>
+    <string name="task_center_import">インポート</string>
+    <string name="task_center_running">実行中</string>
+    <string name="task_center_success">完了</string>
+    <string name="task_center_error">失敗</string>
+    <string name="task_center_cancelled">キャンセル済み</string>
+    <string name="task_center_interrupted">中断</string>
 </resources>

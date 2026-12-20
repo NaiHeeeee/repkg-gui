@@ -213,14 +213,16 @@ async function start() {
   result.value='';lastOutput.value='';
   try {
     if (tab.value==='tex') {
-      const response=await runPack(jobId=>call('pack_tex_files',{inputs:inputs.value,outputDir:outputDir.value,options:{format:Number(format.value),lz4:lz4.value,noGif:noGif.value},overwrite:overwrite.value,jobId}));
+      const options = { inputs: [...inputs.value], outputDir: outputDir.value, options: { format: Number(format.value), lz4: lz4.value, noGif: noGif.value }, overwrite: overwrite.value };
+      const response=await runPack(jobId=>call('pack_tex_files',{...options,jobId}), options.inputs.join(', '), options.outputDir);
       result.value=t('pack.batch_result',{completed:response.completed,skipped:response.skipped,failed:response.errors.length})+(response.cancelled?' · '+t('buttons.cancel'):'')+ (response.errors.length?'\n'+response.errors.join('\n'):'');
       lastOutput.value=outputDir.value;
     } else {
       const output=await selectPackOutput(packageFormat.value,outputPath.value);
       if (!output) return;
       outputPath.value=output;
-      const response=await runPack(jobId=>call('pack_package_directory',{inputDir:inputDir.value,outputPath:output,format:packageFormat.value,jobId}));
+      const options = { inputDir: inputDir.value, outputPath: output, format: packageFormat.value };
+      const response=await runPack(jobId=>call('pack_package_directory',{...options,jobId}), options.inputDir, output.replace(/[\\/][^\\/]+$/,''));
       result.value=response.magic+' · '+response.entries+' '+t('resources.files');lastOutput.value=output.replace(/[\\/][^\\/]+$/,'');
     }
   } catch(error) { result.value=String(error); }

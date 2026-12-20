@@ -403,4 +403,13 @@
     <string name="resources_album_save">Save to album</string>
     <string name="resources_album_saved">Saved to album</string>
     <string name="resources_wallpaper_share">Wallpaper / share</string>
+    <string name="task_center_title">Task center</string>
+    <string name="task_center_empty">No tasks yet</string>
+    <string name="task_center_extract">Extraction</string>
+    <string name="task_center_import">Import</string>
+    <string name="task_center_running">Running</string>
+    <string name="task_center_success">Completed</string>
+    <string name="task_center_error">Failed</string>
+    <string name="task_center_cancelled">Cancelled</string>
+    <string name="task_center_interrupted">Interrupted</string>
 </resources>

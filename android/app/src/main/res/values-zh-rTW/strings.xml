@@ -402,4 +402,13 @@
     <string name="resources_album_save">儲存至相簿</string>
     <string name="resources_album_saved">已儲存至相簿</string>
     <string name="resources_wallpaper_share">設為桌布 / 分享</string>
+    <string name="task_center_title">任務中心</string>
+    <string name="task_center_empty">暫無任務記錄</string>
+    <string name="task_center_extract">提取</string>
+    <string name="task_center_import">匯入</string>
+    <string name="task_center_running">進行中</string>
+    <string name="task_center_success">已完成</string>
+    <string name="task_center_error">失敗</string>
+    <string name="task_center_cancelled">已取消</string>
+    <string name="task_center_interrupted">已中斷</string>
 </resources>

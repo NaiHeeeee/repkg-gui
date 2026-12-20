@@ -29,6 +29,10 @@
                     <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v4H3zM5 9v12h14V9M10 13h4"/></svg>
                     <span class="sr-only">{{ t('pack.title') }}</span>
                 </a>
+                <a href="#" class="nav-link" data-page="tasks" :class="{ active: page === 'tasks' }" :aria-current="page === 'tasks' ? 'page' : undefined" :title="t('tasks.title')" @click.prevent="navigate('tasks')">
+                    <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="m7 9 2 2 4-4m-6 9h10"/></svg>
+                    <span class="sr-only">{{ t('tasks.title') }}</span>
+                </a>
                 <a href="#" class="nav-link mt-auto relative" data-page="settings" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : undefined" :title="t('nav.settings')" @click.prevent="navigate('settings')">
                     <svg xmlns="http://www.w3.org/2000/svg" width="23" height="23" viewBox="0 0 1024 1024" aria-hidden="true">
                         <path
@@ -45,6 +49,7 @@
             <WallpaperLibrary :class="{ active: page === 'home' }" />
             <ManualExtract :class="{ active: page === 'manual' }" />
             <PackWorkbench :class="{ active: page === 'pack' }" />
+            <TaskCenter :class="{ active: page === 'tasks' }" />
             <SettingsPage :class="{ active: page === 'settings' }" />
         </main>
         <WallpaperDetails />
@@ -124,6 +129,7 @@ import { availableVersion, canDownloadInstaller, downloadInstaller, checkForUpda
 import { loadWallpapers } from './lib/workshop';
 import TitleBar from './components/TitleBar.vue';
 import PackWorkbench from './components/PackWorkbench.vue';
+import TaskCenter from './components/TaskCenter.vue';
 import ManualExtract from './components/ManualExtract.vue';
 import SettingsPage from './components/SettingsPage.vue';
 import WallpaperLibrary from './components/WallpaperLibrary.vue';
@@ -135,7 +141,7 @@ import WallpaperDetails from './components/WallpaperDetails.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
 import ExtractionProgressCard from './components/ExtractionProgressCard.vue';
 
-type Page = 'home' | 'manual' | 'pack' | 'settings';
+type Page = 'home' | 'manual' | 'pack' | 'tasks' | 'settings';
 const page = ref<Page>('home');
 const dialog = ref<HTMLDialogElement>();
 const conflictDialog = ref<HTMLDialogElement>();

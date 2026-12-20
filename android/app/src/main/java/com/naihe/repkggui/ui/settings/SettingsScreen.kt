@@ -527,6 +527,12 @@ fun SettingsScreen(
                                 subtitle = extractionSummary,
                                 onClick = { onNavigate(SettingsPage.EXTRACTION) }
                             )
+                            SettingsGroupDivider()
+                            SettingsNavRow(
+                                icon = Icons.Rounded.Inventory2,
+                                title = stringResource(R.string.task_center_title),
+                                onClick = { onNavigate(SettingsPage.TASKS) }
+                            )
                         }
                     }
 
@@ -719,6 +725,7 @@ fun SettingsScreen(
                                 onPick = { outputDirPicker.launch(null) }
                             )
                             SettingsPage.EXTRACTION -> AdvancedExtractionContent(settings) { viewModel.updateSettings(it) }
+                            SettingsPage.TASKS -> TaskCenterPage(viewModel)
                             SettingsPage.ABOUT -> AboutContent(::openUrl)
                         }
                     }
