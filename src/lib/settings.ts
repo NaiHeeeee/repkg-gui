@@ -108,6 +108,7 @@ const defaults: Settings = {
 };
 
 export const settings = shallowReactive({ ...defaults });
+export const settingsInitialized = ref(false);
 export const settingsRecovered = ref(0);
 export const backgroundImported = ref(0);
 export const legacyMigrationPrompt = shallowRef<{
@@ -265,6 +266,8 @@ export function initializeSettings() {
   }, error => {
     void notify(t('messages.settings_load_failed') + '\n' + error);
     return (loaded = false);
+  }).finally(() => {
+    settingsInitialized.value = true;
   });
   return initialization;
 }

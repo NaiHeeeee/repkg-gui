@@ -13,11 +13,9 @@
         <video v-if="hovering" :src="preview.url" class="absolute inset-0 w-full h-full object-cover"
           muted loop autoplay playsinline />
       </template>
-      <img v-else-if="preview" :src="preview.url" alt="" class="w-full h-full object-cover"
-        draggable="false" @error="failed = true">
-      <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-secondary)]">
-        <SpinnerIcon class="w-12 h-12" />
-      </div>
+      <img v-else-if="preview" ref="imageEl" :src="preview.url" alt="" class="wallpaper-card-media w-full h-full object-cover"
+        :class="{ 'is-loaded': imageLoaded }" draggable="false" @load="imageLoaded = true" @error="failed = true">
+      <div v-else class="wallpaper-skeleton w-full h-full" aria-hidden="true" />
       <span v-if="extractedPath(wallpaper)" class="wallpaper-extracted-badge">{{ t('library.extracted') }}</span>
       <span v-if="showSize" class="wallpaper-size-badge">{{ formatSize(wallpaper.sizeBytes ?? wallpaper.pkgSize) }}</span>
       <span v-if="collections[wallpaper.key]?.favorite" class="absolute right-2 top-2 rounded bg-black/55 px-1.5 text-sm text-white" aria-hidden="true">★</span>
@@ -41,7 +39,6 @@ import { collections } from '../lib/library-collections';
 import type { Wallpaper } from '../lib/workshop';
 import type { CardSelection } from '../lib/details';
 import VideoPoster from './VideoPoster.vue';
-import SpinnerIcon from './SpinnerIcon.vue';
 
 const { wallpaper } = defineProps<{ wallpaper: Wallpaper; multiSelect?: boolean; selected?: boolean; showSize?: boolean }>();
 const emit = defineEmits<{
@@ -49,9 +46,11 @@ const emit = defineEmits<{
   menu: [selection: CardSelection, event: MouseEvent | KeyboardEvent];
 }>();
 const card = ref<HTMLButtonElement>();
+const imageEl = ref<HTMLImageElement>();
 const hovering = ref(false);
 const visible = ref(false);
 const preview = shallowRef<Awaited<ReturnType<typeof loadWallpaperPreview>>>();
+const imageLoaded = ref(false);
 const failed = ref(false);
 let observer: IntersectionObserver | undefined;
 
@@ -63,8 +62,13 @@ function openMenu(event: MouseEvent | KeyboardEvent) {
   if (card.value) emit('menu', { wallpaper, anchor: card.value }, event);
 }
 
+watch(imageEl, el => {
+  if (el?.complete && el.naturalWidth > 0) imageLoaded.value = true;
+});
+
 watch(() => visible.value ? wallpaper : undefined, async (item, _, onCleanup) => {
   preview.value = undefined;
+  imageLoaded.value = false;
   failed.value = false;
   if (!item) return;
   let cancelled = false;

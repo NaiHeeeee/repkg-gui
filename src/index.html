@@ -1,11 +1,42 @@
 <!DOCTYPE html>
-<html lang="zh-CN" class="glass-disabled">
+<html lang="zh-CN" class="glass-disabled app-booting">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RePKG GUI</title>
-
+    <script>
+      (function () {
+        var root = document.documentElement;
+        try {
+          var narrow = window.matchMedia && window.matchMedia('(max-width: 899px)').matches;
+          if (!narrow && localStorage.getItem('repkg-sidebar-expanded') === '1') {
+            root.classList.add('sidebar-expanded');
+          }
+          var raw = localStorage.getItem('repkg-ui-boot-v1');
+          var boot = raw ? JSON.parse(raw) : null;
+          var dark;
+          var glass;
+          var strength;
+          if (boot && typeof boot === 'object') {
+            dark = boot.dark === true;
+            glass = boot.glass === true;
+            strength = typeof boot.strength === 'string' ? boot.strength : 'standard';
+          } else {
+            var theme = localStorage.getItem('repkg-theme');
+            dark = theme === 'dark' || (theme !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            glass = localStorage.getItem('repkg-glass-effect') === 'true';
+            strength = localStorage.getItem('repkg-glass-strength') || 'standard';
+          }
+          root.classList.toggle('dark', !!dark);
+          root.classList.toggle('glass-disabled', !glass);
+          root.dataset.glassStrength = strength;
+        } catch (e) {}
+        window.setTimeout(function () {
+          root.classList.remove('app-booting');
+        }, 1500);
+      })();
+    </script>
 </head>
 <body class="bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden">
     <div id="app"></div>

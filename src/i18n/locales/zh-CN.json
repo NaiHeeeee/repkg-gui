@@ -379,7 +379,9 @@
   "nav": {
     "home": "首页",
     "manual": "手动提取",
-    "settings": "设置"
+    "settings": "设置",
+    "expand_sidebar": "展开侧栏",
+    "collapse_sidebar": "收起侧栏"
   },
   "workshop": {
     "myprojects": "Wallpaper Engine 本地项目（myprojects）",

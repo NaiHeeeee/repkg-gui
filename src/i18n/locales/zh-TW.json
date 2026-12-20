@@ -379,7 +379,9 @@
   "nav": {
     "home": "首頁",
     "manual": "手動提取",
-    "settings": "設定"
+    "settings": "設定",
+    "expand_sidebar": "展開側欄",
+    "collapse_sidebar": "收合側欄"
   },
   "workshop": {
     "myprojects": "Wallpaper Engine 本機專案（myprojects）",

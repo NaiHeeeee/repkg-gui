@@ -1,50 +1,7 @@
 <template>
     <TitleBar />
     <div class="app-layout h-screen">
-        <aside :inert="drawerOpen" class="flex flex-col bg-[var(--bg-secondary)] p-4">
-            <div class="mb-5 flex h-9 items-center justify-center">
-                <img src="./assets/icon.svg" alt="" width="38" height="31" class="shrink-0">
-                <h1 class="sr-only">RePKG</h1>
-            </div>
-            <nav class="flex flex-1 flex-col gap-2">
-                <a href="#" class="nav-link" data-page="home" :class="{ active: page === 'home' }" :aria-current="page === 'home' ? 'page' : undefined" :title="t('nav.home')" @click.prevent="navigate('home')">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="23" height="23" viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                        <polyline points="9 22 9 12 15 12 15 22" />
-                    </svg>
-                    <span class="sr-only">{{ t('nav.home') }}</span>
-                </a>
-                <a href="#" class="nav-link" data-page="manual" :class="{ active: page === 'manual' }" :aria-current="page === 'manual' ? 'page' : undefined" :title="t('nav.manual')" @click.prevent="navigate('manual')">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="23" height="23" viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path
-                            d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                        <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-                        <line x1="12" y1="22.08" x2="12" y2="12" />
-                    </svg>
-                    <span class="sr-only">{{ t('nav.manual') }}</span>
-                </a>
-                <a href="#" class="nav-link" data-page="pack" :class="{ active: page === 'pack' }" :aria-current="page === 'pack' ? 'page' : undefined" :title="t('pack.title')" @click.prevent="navigate('pack')">
-                    <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v4H3zM5 9v12h14V9M10 13h4"/></svg>
-                    <span class="sr-only">{{ t('pack.title') }}</span>
-                </a>
-                <a href="#" class="nav-link" data-page="tasks" :class="{ active: page === 'tasks' }" :aria-current="page === 'tasks' ? 'page' : undefined" :title="t('tasks.title')" @click.prevent="navigate('tasks')">
-                    <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="m7 9 2 2 4-4m-6 9h10"/></svg>
-                    <span class="sr-only">{{ t('tasks.title') }}</span>
-                </a>
-                <a href="#" class="nav-link mt-auto relative" data-page="settings" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : undefined" :title="t('nav.settings')" @click.prevent="navigate('settings')">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="23" height="23" viewBox="0 0 1024 1024" aria-hidden="true">
-                        <path
-                            d="M449.194667 82.346667a128 128 0 0 1 125.610666 0l284.16 160a128 128 0 0 1 65.194667 111.530666v316.245334a128 128 0 0 1-65.194667 111.530666l-284.16 160a128 128 0 0 1-125.610666 0l-284.16-160a128 128 0 0 1-65.194667-111.530666V353.877333A128 128 0 0 1 165.034667 242.346667z m83.754666 74.410666a42.666667 42.666667 0 0 0-41.898666 0L206.933333 316.714667a42.666667 42.666667 0 0 0-21.76 37.162666v316.245334a42.666667 42.666667 0 0 0 21.76 37.162666l284.16 160a42.666667 42.666667 0 0 0 41.898667 0l284.16-160a42.666667 42.666667 0 0 0 21.76-37.162666V353.877333a42.666667 42.666667 0 0 0-21.76-37.162666zM512 341.333333a170.666667 170.666667 0 1 1 0 341.333334 170.666667 170.666667 0 0 1 0-341.333334z m0 85.333334a85.333333 85.333333 0 1 0 0 170.666666 85.333333 85.333333 0 0 0 0-170.666666z"
-                            fill="currentColor"></path>
-                    </svg>
-                    <span v-if="availableVersion" aria-hidden="true"
-                        class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[var(--accent-color)] ring-2 ring-[var(--bg-secondary)]"></span>
-                    <span class="sr-only">{{ t('nav.settings') }}</span>
-                </a>
-            </nav>
-        </aside>
+        <AppSidebar :page="page" :inert="drawerOpen" :has-update="!!availableVersion" @navigate="navigate" />
         <main class="overflow-hidden relative" :inert="drawerOpen">
             <WallpaperLibrary :class="{ active: page === 'home' }" />
             <ManualExtract :class="{ active: page === 'manual' }" />
@@ -128,6 +85,7 @@ import { importConflict, restoreExtractPaths } from './lib/extraction';
 import { availableVersion, canDownloadInstaller, downloadInstaller, checkForUpdates, updateState, dismissUpdate, openUpdateDialog, updateDismissed } from './lib/updates';
 import { loadWallpapers } from './lib/workshop';
 import TitleBar from './components/TitleBar.vue';
+import AppSidebar, { type NavPage } from './components/AppSidebar.vue';
 import PackWorkbench from './components/PackWorkbench.vue';
 import TaskCenter from './components/TaskCenter.vue';
 import ManualExtract from './components/ManualExtract.vue';
@@ -141,8 +99,7 @@ import WallpaperDetails from './components/WallpaperDetails.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
 import ExtractionProgressCard from './components/ExtractionProgressCard.vue';
 
-type Page = 'home' | 'manual' | 'pack' | 'tasks' | 'settings';
-const page = ref<Page>('home');
+const page = ref<NavPage>('home');
 const dialog = ref<HTMLDialogElement>();
 const conflictDialog = ref<HTMLDialogElement>();
 const closeUnsavedDialog = ref<HTMLDialogElement>();
@@ -185,7 +142,7 @@ const finishConflict = bindChoiceDialog(
   value => value === 'copy' || value === 'replace' ? value : 'cancel',
 );
 
-function navigate(nextPage: Page) {
+function navigate(nextPage: NavPage) {
   page.value = nextPage;
 }
 
@@ -237,7 +194,17 @@ watch(() => settings.language, setLanguage, { immediate: true });
 onMounted(async () => {
   window.addEventListener('contextmenu', blockContextMenu);
   window.addEventListener('dragstart', blockImageDrag);
-  const loaded = await initializeSettings();
+  let loaded = false;
+  try {
+    loaded = await initializeSettings();
+  } finally {
+    await nextTick();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        document.documentElement.classList.remove('app-booting');
+      });
+    });
+  }
   const missingPaths = (['extract-path', 'extract-path-manual'] as const).filter(key => !settings[key]);
   if (loaded && missingPaths.length) void restoreExtractPaths(missingPaths, true);
   if (settings['auto-check-updates']) void checkForUpdates(true);

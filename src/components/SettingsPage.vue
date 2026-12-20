@@ -294,7 +294,7 @@ import type { Language } from '../i18n';
 import { isDesktop } from '../lib/desktop';
 import { chooseFolder, openFolder } from '../lib/extraction';
 import { notify } from '../lib/notifications';
-import { extractFilterModes, getWorkshopPathRevision, importLegacySettings, resetSettingsToDefaults, saveSetting, settings } from '../lib/settings';
+import { extractFilterModes, getWorkshopPathRevision, importLegacySettings, resetSettingsToDefaults, saveSetting, settings, settingsInitialized } from '../lib/settings';
 import { canDownloadInstaller, downloadInstaller, checkForUpdates, checking, openRelease, openUpdateDialog, releaseUrl, updateRelease, updateStatus, version } from '../lib/updates';
 import { myProjectPaths, completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
 import { useSystemTheme, useWindowBackdrop } from '../lib/window-backdrop';
@@ -365,10 +365,20 @@ const { unsupported: backdropUnsupported, wallpaperState, wallpaperVisible } = u
 
 watchEffect(() => {
   const root = document.documentElement;
+  root.classList.toggle('wallpaper-visible', wallpaperVisible.value);
+  if (!settingsInitialized.value) return;
   root.classList.toggle('dark', dark.value);
   root.dataset.glassStrength = settings['glass-strength'];
-  root.classList.toggle('wallpaper-visible', wallpaperVisible.value);
   root.classList.toggle('glass-disabled', !settings['glass-effect']);
+  try {
+    localStorage.setItem('repkg-ui-boot-v1', JSON.stringify({
+      dark: dark.value,
+      glass: settings['glass-effect'],
+      strength: settings['glass-strength'],
+    }));
+  } catch {
+    /* Boot visual cache is optional. */
+  }
 });
 watch(() => settings['workshop-paths'], value => {
   workshopPaths.value = toWorkshopRows(value);

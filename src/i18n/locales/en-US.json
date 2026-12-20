@@ -379,7 +379,9 @@
   "nav": {
     "home": "Home",
     "manual": "Manual extraction",
-    "settings": "Settings"
+    "settings": "Settings",
+    "expand_sidebar": "Expand sidebar",
+    "collapse_sidebar": "Collapse sidebar"
   },
   "workshop": {
     "myprojects": "Wallpaper Engine local projects (myprojects)",
