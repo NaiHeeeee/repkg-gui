@@ -376,6 +376,111 @@ pub fn scan(folder: &Path) -> io::Result<Vec<Candidate>> {
     scan_while(folder, || true)
 }
 
+/// Renders a multi-layer composited scene preview (`>= 3` aligned scene layers with at least 2
+/// cutout overlays on a full-size base) directly from a `.pkg`/`.mpkg` archive, capped at
+/// `max_edge`. Safe for both normal paths and `/proc/self/fd/N` descriptors.
+pub fn render_scene_composite_preview(
+    path: &Path,
+    max_edge: u32,
+) -> io::Result<Option<crate::tex_converter::PreviewImage>> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let package = crate::package::read_package(&mut reader, false)?;
+    let (usage, preview, layers) = SceneTextureUsage::backgrounds(&mut reader, &package);
+    if layers.len() < 3 {
+        return Ok(None);
+    }
+    let mut seen = HashSet::new();
+    let mut ordered: Vec<_> = package
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let key = normalize_asset_path(&entry.path);
+            let layout = layers.get(&key)?;
+            let (stem, ext) = key.rsplit('/').next().and_then(|n| n.rsplit_once('.'))?;
+            let is_tex = entry.kind == crate::package::EntryType::Tex;
+            if !(matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "gif") || is_tex)
+                || stem.split('.').next() == Some("preview")
+                || stem.starts_with("lut")
+                || stem.starts_with("ui_")
+                || stem
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .any(|s| s == "logo")
+                || crate::info::is_auxiliary_texture(&key, stem)
+                || ["alpha", "noise", "icon", "overlay", "flow_map", "lightmap"]
+                    .iter()
+                    .any(|s| stem.contains(s))
+                || preview
+                    .as_ref()
+                    .is_some_and(|p| p == &key || p.rsplit('/').next() == key.rsplit('/').next())
+                || usage.sheet(&key)
+                || ["sprite", "atlas", "sheet", "sequence", "flipbook"]
+                    .iter()
+                    .any(|s| stem.contains(s))
+                || !seen.insert(key)
+            {
+                return None;
+            }
+            Some((layout.order, entry, layout))
+        })
+        .collect();
+    if ordered.len() < 3 {
+        return Ok(None);
+    }
+    ordered.sort_by_key(|(order, _, _)| *order);
+    let dummy_source = Source {
+        path: PathBuf::new(),
+        start: 0,
+        len: 0,
+        texture: false,
+        modified: std::time::SystemTime::UNIX_EPOCH,
+    };
+    let mut canvas: Option<images::Canvas> = None;
+    for (_, entry, layout) in ordered {
+        let is_tex = entry.kind == crate::package::EntryType::Tex;
+        let start = package.data_start + u64::from(entry.offset);
+        let len = u64::from(entry.length);
+        let mut parsed_tex = None;
+        if is_tex {
+            let Ok(mut section) = SectionReader::new(&mut reader, start, len) else {
+                continue;
+            };
+            let Ok((tex, offsets)) = read_tex_headers(&mut section) else {
+                continue;
+            };
+            if tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
+                || tex.image_format == FreeImageFormat::Mp4
+            {
+                continue;
+            }
+            parsed_tex = Some((tex, offsets));
+        }
+        let source = Source {
+            start,
+            len,
+            texture: is_tex,
+            ..dummy_source.clone()
+        };
+        let Ok(Some(pic)) = images::load_from_reader(&mut reader, &source, parsed_tex) else {
+            continue;
+        };
+        match pic.classify(true) {
+            images::Classification::Valid if pic.ext != "gif" => {
+                canvas = Some(images::Canvas::new(layout, pic, source));
+            }
+            images::Classification::Cutout(cutout) => {
+                if let Some(base_canvas) = canvas.as_mut() {
+                    base_canvas.overlay(layout, &cutout);
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(rgba) = canvas.and_then(images::Canvas::finish_rgba) else {
+        return Ok(None);
+    };
+    crate::tex_converter::encode_rgba_preview(rgba, max_edge.clamp(64, 4096)).map(Some)
+}
+
 pub fn scan_while(folder: &Path, active: impl Fn() -> bool) -> io::Result<Vec<Candidate>> {
     scan_package(&folder.join("scene.pkg"), true, active)
 }

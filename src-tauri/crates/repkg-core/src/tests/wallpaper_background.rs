@@ -524,3 +524,92 @@ fn dxt_decode_region_matches_cropped_full_decode() {
         }
     }
 }
+
+#[test]
+fn inspect_and_render_composite_scene_preview_prioritizes_layered_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let make_entries = || {
+        let mut entries = Vec::new();
+        for name in ["eyes", "body", "base"] {
+            let mut img = RgbaImage::from_pixel(660, 380, Rgba([10, 70, 130, 255]));
+            if name != "base" {
+                img = RgbaImage::new(660, 380);
+                for y in 96..112 {
+                    for x in 96..112 {
+                        img.put_pixel(
+                            x,
+                            y,
+                            Rgba([
+                                if name == "eyes" { 230 } else { 40 },
+                                if name == "eyes" { 30 } else { 210 },
+                                20,
+                                255,
+                            ]),
+                        );
+                    }
+                }
+                if name == "body" {
+                    for y in 120..140 {
+                        for x in 120..140 {
+                            img.put_pixel(x, y, Rgba([40, 210, 20, 255]));
+                        }
+                    }
+                }
+            }
+            entries.push(entry(&format!("materials/{name}.tex"), tex(&img)));
+            entries.push(entry(
+                &format!("materials/{name}.json"),
+                json!({"passes":[{"textures":[name]}]})
+                    .to_string()
+                    .into_bytes(),
+            ));
+        }
+        let scene = json!({"general":{"orthogonalprojection":{"width":640,"height":360}},"objects":[
+            {"material":"base","origin":"320 180","size":"660 380"},
+            {"material":"body","origin":"320 180","size":"660 380"},
+            {"material":"eyes","origin":"320 180","size":"660 380"}
+        ]});
+        entries.push(entry("scene.json", scene.to_string().into_bytes()));
+        entries
+    };
+
+    let pkg_path = dir.path().join("scene.pkg");
+    package(&pkg_path, make_entries());
+    let summary = crate::info::inspect_package_summary(&pkg_path).unwrap();
+    assert_eq!(
+        summary.preview_candidates.first().map(String::as_str),
+        Some(crate::info::COMPOSITE_SCENE_PREVIEW_ENTRY)
+    );
+    assert!(summary.preview_candidates.len() >= 2);
+    let preview = crate::tex_converter::render_package_entry_preview(
+        &pkg_path,
+        crate::info::COMPOSITE_SCENE_PREVIEW_ENTRY,
+        720,
+        64 * 1024 * 1024,
+    )
+    .unwrap();
+    let img = image::load_from_memory(&preview.bytes).unwrap().into_rgba8();
+    assert_eq!(img.dimensions(), (640, 360));
+    // Overscan crop is (10, 10) from 660x380 -> 640x360; eyes block sits at (86..102, 86..102),
+    // body-only block sits at (110..130, 110..130), and far corner shows blue base.
+    assert!(img.get_pixel(94, 94)[0] > 180);
+    assert!(img.get_pixel(120, 120)[1] > 160);
+    assert!(img.get_pixel(600, 320)[2] > 100);
+
+    // Explicit embedded cover still takes priority over the composite candidate.
+    let mut with_cover = make_entries();
+    let mut cover_bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(RgbaImage::from_pixel(16, 16, Rgba([255, 0, 0, 255])))
+        .write_to(&mut std::io::Cursor::new(&mut cover_bytes), image::ImageFormat::Png)
+        .unwrap();
+    with_cover.push(entry("preview.png", cover_bytes));
+    let mpkg_path = dir.path().join("scene.mpkg");
+    package(&mpkg_path, with_cover);
+    let mpkg_summary = crate::info::inspect_package_summary(&mpkg_path).unwrap();
+    assert_eq!(mpkg_summary.embedded_preview_entry.as_deref(), Some("preview.png"));
+    assert_eq!(mpkg_summary.preview_candidates[0], "preview.png");
+    assert_eq!(
+        mpkg_summary.preview_candidates[1],
+        crate::info::COMPOSITE_SCENE_PREVIEW_ENTRY
+    );
+}

@@ -13,6 +13,7 @@ pub(crate) mod scene_preview;
 use scene_preview::{normalize_asset_path, SceneTextureUsage, TextureUsage};
 
 const MAX_EMBEDDED_PROJECT_BYTES: usize = 4 * 1024 * 1024;
+pub const COMPOSITE_SCENE_PREVIEW_ENTRY: &str = "::scene-composite::";
 const PREVIEW_FALLBACK_NAMES: &[&str] = &[
     "preview.jpg",
     "preview.jpeg",
@@ -116,7 +117,8 @@ pub fn inspect_package_summary(path: &Path) -> io::Result<PackageInspection> {
         .and_then(|value| value["preview"].as_str().map(str::to_owned))
         .filter(|name| valid_file_name(name) && !name.eq_ignore_ascii_case("project.json"));
 
-    let scene_usage = SceneTextureUsage::read(&mut reader, &package);
+    let (scene_usage, has_composite_scene) =
+        SceneTextureUsage::read_with_composite(&mut reader, &package);
     let mut tier = |entry: &PackageEntry| {
         let raw_channel_map = entry.kind == EntryType::Tex
             && SectionReader::new(
@@ -151,13 +153,15 @@ pub fn inspect_package_summary(path: &Path) -> io::Result<PackageInspection> {
 
     let ranked = rank_preview_entries(&package.entries, tier);
     let fallback_preview_entry = ranked.first().map(|&path| path.to_owned());
+    let composite_entry = has_composite_scene.then_some(COMPOSITE_SCENE_PREVIEW_ENTRY);
     let preview_candidates = embedded_preview_entry
         .iter()
         .map(String::as_str)
+        .chain(composite_entry)
         .chain(ranked.into_iter().filter(|path| {
             !embedded_preview_entry.as_deref().is_some_and(|preferred| preferred.eq_ignore_ascii_case(path))
         }))
-        .take(MAX_PREVIEW_CANDIDATES)
+        .take(MAX_PREVIEW_CANDIDATES + usize::from(has_composite_scene))
         .map(str::to_owned)
         .collect();
 

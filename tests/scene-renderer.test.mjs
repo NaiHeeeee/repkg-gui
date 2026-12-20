@@ -134,3 +134,35 @@ test('WebWallGL patch applies cleanly across Windows and Vite dev query paths', 
     assert.ok(patched.includes('ResizeObserver'));
   }
 });
+
+test('classifySceneError maps common scene failures and all locales define scene keys', async t => {
+  const server = await createServer({
+    configFile: false,
+    root: 'src',
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false }
+  });
+  t.after(() => server.close());
+  const { classifySceneError } = await server.ssrLoadModule('/lib/scene-source.ts');
+  assert.equal(classifySceneError('Source changed'), 'background.scene_reason_missing');
+  assert.equal(classifySceneError('The system cannot find the file specified. (os error 2)'), 'background.scene_reason_missing');
+  assert.equal(classifySceneError(new Error('WebGL2 context lost')), 'background.scene_reason_webgl');
+  assert.equal(classifySceneError(new Error('Fragment shader compile error')), 'background.scene_reason_webgl');
+  assert.equal(classifySceneError(new Error('Missing scene.json')), 'background.scene_reason_unsupported');
+  assert.equal(classifySceneError(new Error('Scene asset 500')), 'background.scene_reason_unsupported');
+  assert.equal(classifySceneError(new Error('boom')), 'background.scene_reason_unknown');
+
+  for (const locale of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP']) {
+    const data = JSON.parse(readFileSync(new URL(`../src/i18n/locales/${locale}.json`, import.meta.url), 'utf8'));
+    for (const key of [
+      'scene_pause_on_blur',
+      'scene_reason_missing',
+      'scene_reason_webgl',
+      'scene_reason_unsupported',
+      'scene_reason_unknown'
+    ]) {
+      assert.equal(typeof data.background[key], 'string', `missing background.${key} in ${locale}`);
+      assert.ok(data.background[key].length > 0, `empty background.${key} in ${locale}`);
+    }
+  }
+});

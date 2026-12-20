@@ -1,5 +1,25 @@
 import type { Source } from 'webwallgl';
 
+export type SceneErrorReasonKey =
+  | 'background.scene_reason_missing'
+  | 'background.scene_reason_webgl'
+  | 'background.scene_reason_unsupported'
+  | 'background.scene_reason_unknown';
+
+export function classifySceneError(error: unknown): SceneErrorReasonKey {
+  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? '');
+  if (/changed|os error [23]\b|no such file|cannot find|not found|enoent|expired/i.test(message)) {
+    return 'background.scene_reason_missing';
+  }
+  if (/webgl|context|shader|program|framebuffer|gl\./i.test(message)) {
+    return 'background.scene_reason_webgl';
+  }
+  if (/missing scene\.json|unexpected token|json|scene asset|invalid|unsupported|script|model/i.test(message)) {
+    return 'background.scene_reason_unsupported';
+  }
+  return 'background.scene_reason_unknown';
+}
+
 // The session URL only addresses one validated archive. No project-provided URL
 // is used for navigation, script loading, or filesystem access.
 export function sceneSource(endpoint: string, properties: Record<string, unknown> | null) {

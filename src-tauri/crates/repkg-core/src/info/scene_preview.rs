@@ -27,17 +27,20 @@ pub(crate) struct BackgroundLayer {
 }
 
 impl SceneTextureUsage {
-    pub(super) fn read<R: Read + Seek>(reader: &mut R, package: &Package) -> Self {
+    pub(super) fn read_with_composite<R: Read + Seek>(
+        reader: &mut R,
+        package: &Package,
+    ) -> (Self, bool) {
         if !package.entries.iter().any(|entry| {
             entry.path.eq_ignore_ascii_case("scene.json")
                 && (entry.length as usize) <= MAX_DOCUMENT_BYTES
         }) {
-            return Self::default();
+            return (Self::default(), false);
         }
 
         let mut documents = SceneDocuments::new(reader, package);
         let Some(scene) = documents.json("scene.json", "") else {
-            return Self::default();
+            return (Self::default(), false);
         };
         let layers = array(&scene["objects"])
             .iter()
@@ -71,7 +74,70 @@ impl SceneTextureUsage {
                 usage.record_effect(&mut documents, &effect_file);
             }
         }
-        usage
+        let canvas = &scene["general"]["orthogonalprojection"];
+        let objects = array(&scene["objects"]);
+        let parents: HashMap<_, _> = objects
+            .iter()
+            .filter_map(|o| Some((o["id"].as_u64()?, o)))
+            .collect();
+        let mut composite_paths = HashSet::new();
+        for (order, layer) in objects.iter().enumerate() {
+            if !visible(layer)
+                || property(&layer["alpha"]).as_f64().is_some_and(|a| a <= 0.)
+                || !layer["particle"].is_null()
+                || !layer["sound"].is_null()
+                || !layer["effect"].is_null()
+            {
+                continue;
+            }
+            let name = layer["image"]
+                .as_str()
+                .or_else(|| layer["model"].as_str())
+                .unwrap_or_default();
+            if ["models/util/", "effects/", "particles/"]
+                .iter()
+                .any(|prefix| normalize_asset_path(name).starts_with(prefix))
+                || overlay(layer)
+            {
+                continue;
+            }
+            let model = documents.json(name, "models/").unwrap_or_default();
+            if !visible(&model) || overlay(&model) || !covers(layer, &model, canvas) {
+                continue;
+            }
+            let Some(material) = layer["material"]
+                .as_str()
+                .or_else(|| model["material"].as_str())
+                .and_then(|name| documents.json(name, "materials/"))
+            else {
+                continue;
+            };
+            let passes = array(&material["passes"]);
+            if overlay(&material)
+                || passes.iter().any(overlay)
+                || [layer, &model, &material]
+                    .into_iter()
+                    .chain(passes)
+                    .any(spritesheet)
+            {
+                continue;
+            }
+            if background_layer(order, layer, &parents, canvas).is_none() {
+                continue;
+            }
+            if let Some(tex_name) = passes
+                .first()
+                .and_then(|pass| array(&pass["textures"]).first())
+                .and_then(Value::as_str)
+            {
+                let path = documents
+                    .texture(tex_name)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| normalize_asset_path(tex_name));
+                composite_paths.insert(path);
+            }
+        }
+        (usage, composite_paths.len() >= 3)
     }
 
     pub(crate) fn get(&self, path: &str) -> Option<TextureUsage> {

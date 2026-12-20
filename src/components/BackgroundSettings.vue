@@ -117,7 +117,7 @@
         </div>
       </Transition>
 
-      <div v-if="current?.type === 'scene'" class="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+      <div v-if="current?.type === 'scene'" class="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span id="scene-fps-label" class="text-sm font-medium leading-5">{{ t('background.scene_fps') }}</span>
           <div class="glass-effect grid grid-cols-2 gap-1 rounded-lg p-1" role="group" aria-labelledby="scene-fps-label">
@@ -125,10 +125,21 @@
               :aria-pressed="fps === n" @click="fps = n; saveScene()">{{ n }} FPS</button>
           </div>
         </div>
+        <div class="flex items-center justify-between gap-4">
+          <span class="text-sm font-medium leading-5">{{ t('background.scene_pause_on_blur') }}</span>
+          <label class="toggle-switch">
+            <input id="scene-pause-on-blur" type="checkbox" v-model="pauseOnBlur" :disabled="!hydrated"
+              :aria-label="t('background.scene_pause_on_blur')" @change="saveScene">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
         <div v-if="mediaState === 'inactive'" role="alert"
           class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-tertiary)]/50 px-3 py-2 text-xs">
-          <span class="text-[var(--danger-text)]">{{ t('background.scene_failed') }}</span>
-          <button type="button" class="glass-effect rounded-md text-[var(--accent-fg)]"
+          <div class="min-w-0 flex-1">
+            <p class="font-medium text-[var(--danger-text)]">{{ t('background.scene_failed') }}</p>
+            <p v-if="sceneErrorKey" class="mt-0.5 text-[var(--text-secondary)] leading-relaxed">{{ t(sceneErrorKey) }}</p>
+          </div>
+          <button type="button" class="glass-effect shrink-0 rounded-md text-[var(--accent-fg)]"
             @click="openPackage(current.url, wallpaperSource ?? restored?.name ?? '')">{{ t('background.pick_fallback') }}</button>
         </div>
       </div>
@@ -143,7 +154,8 @@
     <div v-if="enabled && current" id="custom-background" aria-hidden="true"
       class="fixed inset-0 -z-10 pointer-events-none overflow-hidden" :style="{ opacity: mediaState === 'visible' ? opacity : 0 }">
       <SceneBackgroundCanvas v-if="current.type === 'scene'" :key="JSON.stringify([current.url, sceneVersion])" :path="current.url"
-        :version="sceneVersion" :fps="fps" :paused="opacity === 0" @ready="mediaState = 'visible'" @error="sceneError" />
+        :version="sceneVersion" :fps="fps" :paused="opacity === 0" :pause-on-blur="pauseOnBlur"
+        @ready="sceneErrorKey = null; mediaState = 'visible'" @error="sceneError" />
       <img v-else-if="current.type === 'image'" :key="current.url" :src="current.url" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
       <video v-else :key="current.url" ref="backgroundVideo" :src="current.url" @loadeddata="mediaState = 'visible'" @error="mediaState = 'inactive'"
         class="w-full h-full object-cover" muted loop autoplay playsinline />
@@ -161,6 +173,7 @@ import { loadExtractPreview } from '../lib/extract-preview';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import { keepBackgroundVideoPlaying } from '../lib/background-playback';
+import { classifySceneError, type SceneErrorReasonKey } from '../lib/scene-source';
 import { call, convertFileSrc, isDesktop } from '../lib/desktop';
 import { notify } from '../lib/notifications';
 import { backgroundImported, initializeSettings, parseBackgroundUrl, saveBackgroundPreference, saveSetting, settings, settingsRecovered } from '../lib/settings';
@@ -187,16 +200,20 @@ function mimeFor(name: string) {
   return extension && Object.hasOwn(mimeTypes, extension) ? mimeTypes[extension] : undefined;
 }
 const fps = ref<30 | 60>(30);
+const pauseOnBlur = ref(true);
 const sceneVersion = ref<string>();
+const sceneErrorKey = ref<SceneErrorReasonKey | null>(null);
 function saveScene() {
   if (!unresolvedLocal || unresolvedLocal.type !== 'scene') return;
-  unresolvedLocal = { ...unresolvedLocal, sceneFps: fps.value };
+  unresolvedLocal = { ...unresolvedLocal, sceneFps: fps.value, scenePauseOnBlur: pauseOnBlur.value };
   void persist();
 }
 function sceneError(error: unknown) {
   console.warn('Scene playback failed', error);
+  const reason = classifySceneError(error);
+  sceneErrorKey.value = reason;
   mediaState.value = 'inactive';
-  void notify(t(/changed|os error [23]\b/.test(String(error)) ? 'background.file_missing' : 'background.scene_failed'));
+  void notify(`${t('background.scene_failed')}\n${t(reason)}`);
 }
 const enabled = ref(false);
 const hydrated = ref(false);
@@ -206,7 +223,10 @@ const current = shallowRef<Media>();
 const emit = defineEmits<{ state: [value: WallpaperState] }>();
 const mediaState = ref<WallpaperState>('loading');
 const resolving = ref(false);
-watch([enabled, () => current.value?.url, sceneVersion], () => { mediaState.value = 'loading'; });
+watch([enabled, () => current.value?.url, sceneVersion], () => {
+  mediaState.value = 'loading';
+  sceneErrorKey.value = null;
+});
 watch((): WallpaperState => {
   if (!hydrated.value) return 'loading';
   if (!enabled.value || opacity.value === 0) return 'inactive';
@@ -489,6 +509,7 @@ async function hydrateBackground(imported = false) {
   if (type === 'scene' && saved.filePath) {
     sceneVersion.value = saved.sceneVersion;
     fps.value = saved.sceneFps ?? 30;
+    pauseOnBlur.value = saved.scenePauseOnBlur ?? true;
     restored.value = { name, wallpaperName: saved.wallpaperName ?? undefined };
     current.value = { url: saved.filePath, type };
     return;

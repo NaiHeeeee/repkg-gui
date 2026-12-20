@@ -888,6 +888,10 @@ impl Canvas {
         self.parts += 1;
     }
 
+    pub fn finish_rgba(self) -> Option<RgbaImage> {
+        (self.parts >= 2).then_some(self.rgba)
+    }
+
     pub fn finish(self) -> io::Result<Option<Candidate>> {
         if self.parts < 2 {
             return Ok(None);

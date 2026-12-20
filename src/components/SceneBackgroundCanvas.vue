@@ -8,26 +8,59 @@ import type { SceneInstance } from 'webwallgl';
 import { call, convertFileSrc } from '../lib/desktop';
 import { sceneSource } from '../lib/scene-source';
 
-const props = defineProps<{ path: string; version?: string; fps: 30 | 60; paused: boolean }>();
+const props = withDefaults(
+  defineProps<{ path: string; version?: string; fps: 30 | 60; paused: boolean; pauseOnBlur?: boolean }>(),
+  { pauseOnBlur: true }
+);
 const emit = defineEmits<{ ready: []; error: [unknown] }>();
 const canvas = ref<HTMLCanvasElement>();
 const token = crypto.randomUUID();
 const controller = new AbortController();
 let player: SceneInstance | undefined;
 let stopped = false;
+let blurred = typeof document !== 'undefined' ? !document.hasFocus() : false;
+let wallpaperMode = typeof document !== 'undefined'
+  ? document.documentElement.classList.contains('wallpaper-mode')
+  : false;
+let modeObserver: MutationObserver | undefined;
+let boundCanvas: HTMLCanvasElement | undefined;
+
+function onBlur() {
+  blurred = true;
+  syncPlayback();
+}
+
+function onFocus() {
+  blurred = false;
+  syncPlayback();
+}
+
+function onContextLost(event: Event) {
+  event.preventDefault();
+  if (stopped) return;
+  stop();
+  emit('error', new Error('WebGL2 context lost'));
+}
 
 function stop() {
   if (stopped) return;
   stopped = true;
   controller.abort();
   document.removeEventListener('visibilitychange', syncPlayback);
+  window.removeEventListener('blur', onBlur);
+  window.removeEventListener('focus', onFocus);
+  boundCanvas?.removeEventListener('webglcontextlost', onContextLost);
+  boundCanvas = undefined;
+  modeObserver?.disconnect();
+  modeObserver = undefined;
   player?.destroy({ releasePkgCache: true });
   player = undefined;
   void call('close_dynamic_scene', { token }).catch(() => {});
 }
 
 function syncPlayback() {
-  if (document.hidden || props.paused) player?.pause();
+  const pauseForBlur = props.pauseOnBlur && blurred && !wallpaperMode;
+  if (document.hidden || props.paused || pauseForBlur) player?.pause();
   else player?.resume();
 }
 
@@ -46,11 +79,15 @@ onMounted(async () => {
     const source = sceneSource(endpoint, properties);
     const depth = await source.needsDepth(controller.signal);
     if (stopped) return;
+    const element = canvas.value!;
     // The background is fully redrawn each frame and never read back for export.
-    canvas.value!.getContext('webgl2', {
+    const gl = element.getContext('webgl2', {
       depth, alpha: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false
     });
-    player = createScene(canvas.value!, {
+    if (!gl) throw new Error('WebGL2 context unavailable');
+    boundCanvas = element;
+    element.addEventListener('webglcontextlost', onContextLost);
+    player = createScene(element, {
       fit: 'cover',
       fps: props.fps,
       scripts: false,
@@ -68,8 +105,17 @@ onMounted(async () => {
     source.clearCache();
     if (stopped) return;
     player.setFps(props.fps);
+    blurred = !document.hasFocus();
+    wallpaperMode = document.documentElement.classList.contains('wallpaper-mode');
     syncPlayback();
     document.addEventListener('visibilitychange', syncPlayback);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    modeObserver = new MutationObserver(() => {
+      wallpaperMode = document.documentElement.classList.contains('wallpaper-mode');
+      syncPlayback();
+    });
+    modeObserver.observe(document.documentElement, { attributeFilter: ['class'] });
     emit('ready');
   } catch (error) {
     if (stopped) return;
@@ -77,7 +123,7 @@ onMounted(async () => {
     emit('error', error);
   }
 });
-watch(() => props.paused, syncPlayback);
+watch([() => props.paused, () => props.pauseOnBlur], syncPlayback);
 watch(() => props.fps, fps => player?.setFps(fps));
 onBeforeUnmount(stop);
 </script>

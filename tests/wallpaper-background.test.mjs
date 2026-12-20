@@ -81,11 +81,14 @@ test('wallpaper picker routes zero, one and multiple assets and ignores stale re
   assert.equal(scene.type,'scene');
   assert.ok(!('sceneMode' in scene));
   assert.equal(scene.sceneFps,30);
+  assert.equal(scene.scenePauseOnBlur,true);
   assert.equal(scene.sceneVersion,'v2');
   assert.deepEqual(chosen,[1,0]);
-  assert.equal(await legacy({...scene,sceneMode:'full',sceneFps:60}),true);
+  assert.equal(await legacy({...scene,sceneMode:'full',sceneFps:60,scenePauseOnBlur:false}),true);
   assert.ok(!('sceneMode' in settings.settings['custom-background']));
   assert.equal(settings.settings['custom-background'].sceneFps,60);
+  assert.equal(settings.settings['custom-background'].scenePauseOnBlur,false);
+  await assert.rejects(legacy({...scene,scenePauseOnBlur:'no'}),/custom-background/);
 });
 
 test('large thumbnail URLs are revoked on replacement and picker unmount', async t => {

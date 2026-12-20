@@ -169,6 +169,10 @@ pub fn render_package_entry_preview(
     max_edge: u32,
     max_bytes: usize,
 ) -> io::Result<PreviewImage> {
+    if entry_name == crate::info::COMPOSITE_SCENE_PREVIEW_ENTRY {
+        return crate::background::render_scene_composite_preview(pkg_path, max_edge)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No composite scene preview"));
+    }
     let mut reader = BufReader::new(File::open(pkg_path)?);
     let package = read_package(&mut reader, false)?;
     let entry = package
@@ -246,7 +250,7 @@ fn decode_preview_image(bytes: &[u8], max_pixels: u64) -> io::Result<image::Dyna
     image::DynamicImage::from_decoder(decoder).map_err(io::Error::other)
 }
 
-fn encode_rgba_preview(rgba: RgbaImage, max_edge: u32) -> io::Result<PreviewImage> {
+pub(crate) fn encode_rgba_preview(rgba: RgbaImage, max_edge: u32) -> io::Result<PreviewImage> {
     let (w, h) = rgba.dimensions();
     let (target_w, target_h) = fit_dimensions(w, h, max_edge);
     let final_img = if target_w != w || target_h != h {

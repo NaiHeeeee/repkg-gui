@@ -122,12 +122,13 @@
     <template v-else-if="fromSettings">
       <input v-model="query" type="search" autofocus :placeholder="t('background.search')" :aria-label="t('background.search')"
         class="glass-effect mt-4 w-full rounded-md p-2 text-sm">
-      <div class="mt-3 max-h-[52vh] overflow-y-auto">
+      <div class="mt-3 max-h-[52vh] space-y-1 overflow-y-auto">
         <p v-if="!filtered.length" class="py-8 text-center text-sm">{{ t(wallpapers.length ? 'background.no_match' : 'background.empty') }}</p>
         <button v-for="item in filtered" :key="item.key" type="button" :disabled="saving" @click="inspect(item)"
-          class="flex w-full items-center justify-between gap-3 rounded-lg p-3 text-left text-sm hover:bg-[var(--bg-tertiary)]">
-          <span class="truncate">{{ item.name }}</span>
-          <span class="text-xs text-[var(--text-secondary)]">{{ item.workshopId || item.id }}</span>
+          class="flex w-full items-center gap-3 rounded-lg p-2 text-left text-sm hover:bg-[var(--bg-tertiary)]">
+          <WallpaperPickerThumb :wallpaper="item" class="h-11 w-16 shrink-0 rounded-md" />
+          <span class="min-w-0 flex-1 truncate font-medium">{{ item.name }}</span>
+          <span class="shrink-0 font-mono text-xs text-[var(--text-secondary)] tabular-nums">{{ item.workshopId || item.id }}</span>
         </button>
       </div>
     </template>
@@ -138,6 +139,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import SpinnerIcon from './SpinnerIcon.vue';
 import VideoPoster from './VideoPoster.vue';
+import WallpaperPickerThumb from './WallpaperPickerThumb.vue';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import type { BackgroundCandidate } from '../lib/desktop';

@@ -38,6 +38,7 @@ export interface BackgroundSettings {
   url: string | null;
   type: MediaType | 'scene' | null;
   sceneFps?: 30 | 60;
+  scenePauseOnBlur?: boolean;
   sceneVersion?: string;
   opacity: number;
   isLocalFile: boolean;
@@ -160,6 +161,7 @@ function readBackground(value: unknown): BackgroundSettings | null {
     url,
     ...(local && data.type === 'scene' ? {
       sceneFps: data.sceneFps === 60 ? 60 as const : 30 as const,
+      scenePauseOnBlur: data.scenePauseOnBlur !== false,
       sceneVersion: typeof data.sceneVersion === 'string' ? data.sceneVersion : undefined
     } : {}),
     type: local && data.type === 'scene' ? 'scene' : (local || url) && (data.type === 'image' || data.type === 'video') ? data.type : null,
@@ -618,6 +620,7 @@ function isValidBackground(value: unknown) {
   if ('isLocalFile' in data && typeof data.isLocalFile !== 'boolean') return false;
   if ('type' in data && data.type !== null && data.type !== 'image' && data.type !== 'video' && data.type !== 'scene') return false;
   if (data.type === 'scene' && (data.isLocalFile !== true || typeof data.filePath !== 'string' || !/\.m?pkg$/i.test(data.filePath))) return false;
+  if ('scenePauseOnBlur' in data && typeof data.scenePauseOnBlur !== 'boolean') return false;
   if ('url' in data && data.url !== null && !parseBackgroundUrl(data.url)) return false;
   for (const field of ['fileName', 'fileType', 'filePath', 'wallpaperName'] as const) {
     if (field in data && data[field] !== null && typeof data[field] !== 'string') return false;
