@@ -267,10 +267,6 @@ async function start() {
 </script>
 
 <style scoped>
-.pack-tab[aria-pressed="true"] {
-  background: var(--accent-color);
-  color: var(--accent-text);
-}
 .pack-setting-row {
   display: flex;
   align-items: center;

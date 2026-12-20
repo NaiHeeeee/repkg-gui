@@ -218,4 +218,8 @@ test('index.html pre-paint boot script and WallpaperLibrary FLIP/skeleton marker
 
   const css = readFileSync('src/css/styles.css', 'utf8');
   assert.match(css, /\.page\s*\{[^}]*overflow-x:\s*hidden;/s, '.page must suppress horizontal scrollbars during FLIP');
+  assert.match(css, /\.btn-blue\s*\{[^}]*background-color:\s*var\(--accent-wash\);/s, '.btn-blue should use tonal accent wash');
+
+  const pack = readFileSync('src/components/PackWorkbench.vue', 'utf8');
+  assert.equal(/\.pack-tab\[aria-pressed="true"\]/.test(pack), false, 'PackWorkbench should inherit unified global pressed style');
 });
