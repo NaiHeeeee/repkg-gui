@@ -59,15 +59,28 @@ pub(crate) fn set_window_backdrop(
     window: tauri::WebviewWindow,
     backdrop: Backdrop,
     dark: bool,
+    follow_system: Option<bool>,
 ) -> Status {
     #[cfg(windows)]
     {
-        windows::apply(&window, backdrop, dark)
+        windows::apply(&window, backdrop, dark, follow_system.unwrap_or(false))
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, backdrop, dark);
+        let _ = (window, backdrop, dark, follow_system);
         Status::Unsupported
+    }
+}
+
+#[tauri::command]
+pub(crate) fn get_system_theme_dark() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        windows::system_dark()
+    }
+    #[cfg(not(windows))]
+    {
+        None
     }
 }
 
@@ -84,10 +97,35 @@ mod windows {
                 DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE,
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
             },
-            System::SystemInformation::OSVERSIONINFOW,
+            System::{
+                Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD},
+                SystemInformation::OSVERSIONINFOW,
+            },
             UI::Controls::MARGINS,
         },
     };
+
+    pub(super) fn system_dark() -> Option<bool> {
+        let key: Vec<u16> = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let name: Vec<u16> = "AppsUseLightTheme".encode_utf16().chain(Some(0)).collect();
+        let mut value = 0u32;
+        let mut size = size_of::<u32>() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut value as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        (status == 0 && size == size_of::<u32>() as u32).then_some(value == 0)
+    }
 
     fn build_number() -> u32 {
         // RtlGetVersion uses the actual OS version regardless of the app manifest.
@@ -123,7 +161,19 @@ mod windows {
         unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) >= 0 }
     }
 
-    pub(super) fn apply(window: &WebviewWindow, backdrop: Backdrop, dark: bool) -> Status {
+    pub(super) fn apply(
+        window: &WebviewWindow,
+        backdrop: Backdrop,
+        dark: bool,
+        follow_system: bool,
+    ) -> Status {
+        // Clear the native theme override when following Windows, even when DWM is unavailable.
+        let preferred = if follow_system {
+            None
+        } else {
+            Some(if dark { Theme::Dark } else { Theme::Light })
+        };
+        let _ = window.set_theme(preferred);
         let solid = if dark {
             Color(25, 24, 23, 255)
         } else {
@@ -134,8 +184,6 @@ mod windows {
                 return false;
             };
             let hwnd = handle.0;
-            // Pin Tao's preferred theme so WM_SETTINGCHANGE cannot undo an explicit app theme.
-            let _ = window.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
             let themed = attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark.into());
             // Cover the client area before removing DWM, expose it only after successful setup.
             if mode == Backdrop::None {

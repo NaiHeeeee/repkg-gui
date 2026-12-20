@@ -30,6 +30,7 @@ test('single-file previews decode raw IPC image formats and leave invalid input 
     'broken.tex': [[], null],
   };
   await withPreview(async (command, { path }) => {
+    if (command === 'open_tex_preview') return false;
     assert.equal(command, 'render_extract_preview');
     return Uint8Array.from(entries[path][0]).buffer;
   }, async load => {
@@ -43,7 +44,8 @@ test('single-file previews decode raw IPC image formats and leave invalid input 
 
 test('cancelled queued files are never sent to the desktop renderer', async () => {
   const rendered = [];
-  await withPreview(async (_command, { path }) => {
+  await withPreview(async (command, { path }) => {
+    if (command === 'open_tex_preview') return false;
     rendered.push(path);
     return [];
   }, async load => {
@@ -77,7 +79,7 @@ test('video texture draws a bounded first frame and releases the original video 
   };
   globalThis.document = { createElement: tag => tag === 'video' ? video : canvas };
   try {
-    await withPreview(async () => [0, 0, 0, 24, ...Buffer.from('ftypisom')], async load => {
+    await withPreview(async command => command === 'open_tex_preview' ? false : [0, 0, 0, 24, ...Buffer.from('ftypisom')], async load => {
       const result = await load('video.tex', new AbortController().signal);
       assert.equal(result.type, 'image/jpeg');
       assert.equal(await result.text(), 'frame');
@@ -122,4 +124,18 @@ test('static video posters release the decoder on cancellation and skip queued s
   assert.deepEqual(requests, ['removed', 'visible']);
   assert.equal(releases, 2);
   assert.deepEqual([canvas.width, canvas.height], [384, 216]);
+});
+
+test('an applied 4K video can paint a bounded preview using its existing decoder', async t => {
+  const server = await createServer({ configFile: false, root: 'src', server: { middlewareMode: true, hmr: false } });
+  t.after(() => server.close());
+  const { paintVideoFrame } = await server.ssrLoadModule('/lib/extract-preview.ts');
+  const video = { videoWidth: 3840, videoHeight: 2160 };
+  const frames = [];
+  const canvas = { width: 16, height: 9, getContext: () => ({ drawImage: (...args) => frames.push(args) }) };
+  assert.equal(paintVideoFrame(video, canvas, 720), true);
+  assert.deepEqual([canvas.width, canvas.height], [720, 405]);
+  assert.deepEqual(frames, [[video, 0, 0, 720, 405]]);
+  assert.equal(paintVideoFrame({ videoWidth: 0, videoHeight: 0 }, canvas), false);
+  assert.equal(frames.length, 1);
 });

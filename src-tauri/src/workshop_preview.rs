@@ -16,12 +16,24 @@ struct WorkshopFolder {
     workshop_id: Option<String>,
     modified: Option<chrono::DateTime<chrono::Utc>>,
     project: Option<WorkshopProject>,
+    #[serde(rename = "pkgSize")]
+    pkg_size: Option<u64>,
+    #[serde(rename = "sizeBytes")]
+    size_bytes: Option<u64>,
 }
 
 #[derive(Serialize)]
 struct WorkshopProject {
     title: Option<String>,
     contentrating: Option<String>,
+    #[serde(rename = "type")]
+    wallpaper_type: Option<String>,
+    tags: Vec<String>,
+    author: Option<String>,
+    category: Option<String>,
+    description: Option<String>,
+    file: Option<String>,
+    version: Option<String>,
 }
 
 #[derive(Default)]
@@ -53,10 +65,13 @@ impl PreviewEntry {
 struct PreviewFile {
     path: PathBuf,
     mime: &'static str,
+    thumbnail: Option<Vec<u8>>,
 }
 
 #[derive(Serialize)]
 pub(crate) struct WorkshopListing {
+    #[serde(rename = "myProjectPaths")]
+    my_project_paths: Vec<String>,
     generation: u64,
     folders: Vec<WorkshopFolder>,
     errors: Vec<WorkshopPathError>,
@@ -379,7 +394,9 @@ pub(crate) async fn discover_workshop_paths(
         let mut seen = HashSet::new();
         let mut result = Vec::new();
         let mut push_if_valid = |dir: PathBuf| {
-            if let Some(resolved) = resolve_workshop_dir(&dir) {
+            if let Some(resolved) = resolve_workshop_dir(&dir).or_else(|| {
+                (dir.file_name().is_some_and(|name| name.eq_ignore_ascii_case("myprojects")) && dir.is_dir()).then(|| dir.canonicalize().ok()).flatten()
+            }) {
                 if seen.insert(path_dedupe_key(&resolved)) {
                     result.push(clean_windows_path(&resolved));
                 }
@@ -392,7 +409,9 @@ pub(crate) async fn discover_workshop_paths(
             }
         }
         for lib in discover_steam_libraries(&candidates) {
+            let projects = lib.join("steamapps/common/wallpaper_engine/projects/myprojects");
             push_if_valid(lib);
+            if projects.is_dir() { push_if_valid(projects); }
         }
         Ok(result)
     })
@@ -430,7 +449,7 @@ fn workshop_id_from_url(value: &str) -> Option<String> {
 
 const MAX_PROJECT_BYTES: u64 = 4 * 1024 * 1024;
 
-fn read_project_metadata(path: &Path) -> Option<serde_json::Value> {
+pub(crate) fn read_project_metadata(path: &Path) -> Option<serde_json::Value> {
     let file = File::open(path).ok()?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > MAX_PROJECT_BYTES {
@@ -441,7 +460,22 @@ fn read_project_metadata(path: &Path) -> Option<serde_json::Value> {
     if bytes.len() as u64 > MAX_PROJECT_BYTES {
         return None;
     }
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()
+}
+
+fn folder_size(root: &Path) -> Option<u64> {
+    let mut total = 0u64;
+    let mut directories = vec![root.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(directory).ok()? {
+            let entry = entry.ok()?;
+            let metadata = fs::symlink_metadata(entry.path()).ok()?;
+            if crate::repkg::is_reparse_point(&metadata) { continue; }
+            if metadata.is_dir() { directories.push(entry.path()); }
+            else if metadata.is_file() { total = total.checked_add(metadata.len())?; }
+        }
+    }
+    Some(total)
 }
 
 fn scan_workshop(path: &Path) -> Result<Vec<(WorkshopFolder, PathBuf)>, String> {
@@ -453,7 +487,7 @@ fn scan_workshop(path: &Path) -> Result<Vec<(WorkshopFolder, PathBuf)>, String> 
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
-        if !metadata.is_dir() || !entry.path().join("scene.pkg").is_file() {
+        if !metadata.is_dir() {
             continue;
         }
         let Ok(folder) = entry.path().canonicalize() else {
@@ -464,7 +498,17 @@ fn scan_workshop(path: &Path) -> Result<Vec<(WorkshopFolder, PathBuf)>, String> 
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let data = read_project_metadata(&folder.join("project.json"));
+        let pkg_size = fs::metadata(folder.join("scene.pkg")).ok()
+            .filter(|metadata| metadata.is_file()).map(|metadata| metadata.len());
+        if pkg_size.is_none() && data.as_ref().is_none_or(|value| !value.is_object()) {
+            continue;
+        }
         let field = |key: &str| data.as_ref()?.get(key)?.as_str();
+        // Assets have category metadata instead of a wallpaper type.
+        if field("type").is_some_and(|kind| kind.eq_ignore_ascii_case("asset") || kind.eq_ignore_ascii_case("assets"))
+            || (field("type").is_none() && pkg_size.is_none() && field("category").is_some()) {
+            continue;
+        }
         let workshop_id = (if steam_workshop {
             parse_workshop_id(&name)
         } else {
@@ -491,9 +535,19 @@ fn scan_workshop(path: &Path) -> Result<Vec<(WorkshopFolder, PathBuf)>, String> 
                 path,
                 workshop_id,
                 modified: metadata.modified().ok().map(chrono::DateTime::from),
+                pkg_size,
+                size_bytes: pkg_size.or_else(|| folder_size(&folder)),
                 project: data.as_ref().map(|_| WorkshopProject {
                     title: field("title").map(str::to_owned),
                     contentrating: field("contentrating").map(str::to_owned),
+                    wallpaper_type: field("type").map(str::to_lowercase).or_else(|| pkg_size.map(|_| "scene".into())),
+                    author: field("author").filter(|name| !name.trim().is_empty()).or_else(|| field("creator").filter(|name| !name.trim().is_empty())).map(str::to_owned),
+                    category: field("category").map(str::to_owned),
+                    description: field("description").map(str::to_owned),
+                    file: field("file").map(str::to_owned),
+                    version: data.as_ref().and_then(|v| v.get("version")).map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())),
+                    tags: data.as_ref().and_then(|value| value.get("tags")?.as_array())
+                        .into_iter().flatten().filter_map(|tag| tag.as_str().map(str::to_owned)).collect(),
                 }),
             },
             folder,
@@ -592,14 +646,39 @@ pub(crate) async fn read_workshop_directories(
     use tauri::Manager;
     let library = app.state::<WorkshopLibrary>();
     let request = library.next_request.fetch_add(1, Ordering::Relaxed) + 1;
-    let WorkshopScanResult { folders, entries, errors } = tauri::async_runtime::spawn_blocking(move || {
-        scan_multiple_workshops(&paths)
+    let (WorkshopScanResult { folders, entries, errors }, my_project_paths) = tauri::async_runtime::spawn_blocking(move || {
+        let mut scan_paths = paths.clone();
+        const MYPROJECTS: &str = "common/wallpaper_engine/projects/myprojects";
+        let mut libraries = Vec::new();
+        for candidate in &paths {
+            let path = Path::new(candidate);
+            if let Some(steamapps) = path.ancestors().find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("steamapps"))) {
+                libraries.push(steamapps.to_path_buf());
+            } else if path.join("steamapps").is_dir() {
+                libraries.push(path.join("steamapps"));
+            }
+        }
+        libraries.extend(discover_steam_libraries(&paths).into_iter().map(|path| path.join("steamapps")));
+        let mut my_project_paths = Vec::new();
+        let mut seen_project_paths = HashSet::new();
+        for projects in libraries.into_iter().map(|steamapps| steamapps.join(MYPROJECTS))
+            .chain(paths.iter().map(PathBuf::from).filter(|path| path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("myprojects")))) {
+            if let Ok(projects) = projects.canonicalize() {
+                if projects.is_dir() && seen_project_paths.insert(path_dedupe_key(&projects)) {
+                    let path = clean_windows_path(&projects);
+                    scan_paths.push(path.clone());
+                    my_project_paths.push(path);
+                }
+            }
+        }
+        (scan_multiple_workshops(&scan_paths), my_project_paths)
     })
     .await
     .map_err(|error| error.to_string())?;
 
     let generation = library.publish(request, entries)?;
     Ok(WorkshopListing {
+        my_project_paths,
         generation,
         folders,
         errors,
@@ -619,10 +698,11 @@ const PREVIEW_TYPES: [(&str, &str); 6] = [
 ];
 
 fn find_workshop_preview(folder: &Path) -> Option<PreviewFile> {
-    if folder.canonicalize().ok()? != folder || !folder.join("scene.pkg").is_file() {
+    if folder.canonicalize().ok()? != folder
+        || (!folder.join("scene.pkg").is_file() && !folder.join("project.json").is_file()) {
         return None;
     }
-    let preview = |candidate: PathBuf| {
+    let preview = |candidate: PathBuf, declared: bool| {
         let ext = candidate.extension()?.to_str()?;
         let (_, mime) = PREVIEW_TYPES
             .iter()
@@ -633,14 +713,27 @@ fn find_workshop_preview(folder: &Path) -> Option<PreviewFile> {
             return None;
         }
         if !mime.starts_with("video/") && metadata.len() > MAX_FULL_PREVIEW_BYTES {
-            return None;
+            // A deliberately selected large cover should be decoded only once.
+            if !declared || metadata.len() > 64 * 1024 * 1024 { return None; }
+            static COVER_DECODE: Mutex<()> = Mutex::new(());
+            let _lock = COVER_DECODE.lock().ok()?;
+            let mut bytes = Vec::new();
+            File::open(&path).ok()?.take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+            if bytes.len() as u64 != metadata.len() { return None; }
+            let cover = repkg_core::tex_converter::render_large_cover(&bytes, 1024).ok()?;
+            let mime = if cover.extension == "png" { "image/png" } else { "image/jpeg" };
+            return Some(PreviewFile { path, mime, thumbnail: Some(cover.bytes) });
         }
-        Some(PreviewFile { path, mime })
+        Some(PreviewFile { path, mime, thumbnail: None })
     };
-    PREVIEW_TYPES
-        .iter()
-        .map(|(ext, _)| folder.join(format!("preview.{ext}")))
-        .find_map(preview)
+    read_project_metadata(&folder.join("project.json"))
+        .and_then(|project| project.get("preview")?.as_str().map(str::to_owned))
+        .filter(|name| Path::new(name).components().all(|component| matches!(component, std::path::Component::Normal(_))))
+        .and_then(|name| preview(folder.join(name), true))
+        .or_else(|| PREVIEW_TYPES
+            .iter()
+            .map(|(ext, _)| folder.join(format!("preview.{ext}")))
+            .find_map(|candidate| preview(candidate, true)))
         .or_else(|| {
             [folder.to_path_buf(), folder.join("assets")]
                 .into_iter()
@@ -648,7 +741,7 @@ fn find_workshop_preview(folder: &Path) -> Option<PreviewFile> {
                 .flatten()
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
-                .find_map(preview)
+                .find_map(|candidate| preview(candidate, false))
         })
 }
 
@@ -692,6 +785,9 @@ pub(crate) fn serve(
     {
         return respond(StatusCode::NOT_FOUND);
     }
+    if let Some(thumbnail) = &media.thumbnail {
+        return serve_media(request, std::io::Cursor::new(thumbnail.as_slice()), thumbnail.len() as u64, media.mime);
+    }
     let Ok(file) = File::open(&media.path) else {
         return respond(StatusCode::NOT_FOUND);
     };
@@ -714,6 +810,7 @@ pub(crate) fn serve_media(request: Request<Vec<u8>>, mut file: impl Read + Seek,
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "no-store")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .header("X-Content-Type-Options", "nosniff");
     let mut length = size;
     let head = request.method() == Method::HEAD;
@@ -1063,6 +1160,7 @@ fn oversized_image_is_skipped_and_large_video_requires_range_requests() {
             .unwrap(),
     );
     assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(head.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
     assert_eq!(
         head.headers()[header::CONTENT_LENGTH],
         video_size.to_string()
@@ -1076,5 +1174,78 @@ fn oversized_image_is_skipped_and_large_video_requires_range_requests() {
             .unwrap(),
     );
     assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(ranged.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
     assert_eq!(ranged.body().len() as u64, MAX_PREVIEW_CHUNK_BYTES);
+}
+
+#[cfg(test)]
+#[test]
+fn scan_reports_package_size_types_and_tags_including_non_scene_projects() {
+    let root = tempfile::tempdir().unwrap();
+    let scene = root.path().join("scene");
+    let video = root.path().join("video");
+    let web = root.path().join("web");
+    for dir in [&scene, &video, &web] {
+        fs::create_dir(dir).unwrap();
+    }
+    fs::write(scene.join("scene.pkg"), b"12345").unwrap();
+    fs::write(scene.join("project.json"), br#"{"type":"scene","tags":["Nature",7,"Space"]}"#).unwrap();
+    fs::write(video.join("project.json"), br#"{"type":"video"}"#).unwrap();
+    fs::write(video.join("preview.png"), b"preview").unwrap();
+    fs::write(web.join("project.json"), br#"{"type":"web","tags":false}"#).unwrap();
+    for (name, metadata) in [
+        ("asset", br#"{"type":"Asset","category":"Asset"}"#.as_slice()),
+        ("legacy_asset", br#"{"category":"Asset","file":"assets.json"}"#.as_slice()),
+    ] {
+        let folder = root.path().join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("project.json"), metadata).unwrap();
+    }
+    let folders = scan_workshop(&root.path().canonicalize().unwrap()).unwrap();
+    assert_eq!(folders.len(), 3);
+    let find = |name: &str| folders.iter().find(|(folder, _)| folder.name == name).unwrap();
+    let (scene, _) = find("scene");
+    assert_eq!(scene.pkg_size, Some(5));
+    assert_eq!(scene.project.as_ref().unwrap().wallpaper_type.as_deref(), Some("scene"));
+    assert_eq!(scene.project.as_ref().unwrap().tags, ["Nature", "Space"]);
+    let (video, video_path) = find("video");
+    assert_eq!(video.pkg_size, None);
+    assert_eq!(video.project.as_ref().unwrap().wallpaper_type.as_deref(), Some("video"));
+    assert!(video.project.as_ref().unwrap().tags.is_empty());
+    assert!(find_workshop_preview(video_path).is_some());
+    let (web, _) = find("web");
+    assert_eq!(web.pkg_size, None);
+    assert_eq!(web.project.as_ref().unwrap().wallpaper_type.as_deref(), Some("web"));
+    assert!(web.project.as_ref().unwrap().tags.is_empty());
+}
+
+
+#[cfg(test)]
+#[test]
+fn declared_workshop_cover_takes_priority_and_large_cover_can_be_served() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().canonicalize().unwrap();
+    fs::write(folder.join("project.json"), br#"{"type":"video","preview":"custom.jpg","file":"movie.mp4"}"#).unwrap();
+    fs::write(folder.join("preview.jpg"), b"default").unwrap();
+    fs::write(folder.join("custom.jpg"), b"declared").unwrap();
+    assert_eq!(find_workshop_preview(&folder).unwrap().path, folder.join("custom.jpg"));
+
+    if let Some(path) = std::env::var_os("REPKG_TEST_LARGE_COVER") {
+        let folder = PathBuf::from(path).canonicalize().unwrap();
+        let media = find_workshop_preview(&folder).expect("declared 10K cover available");
+        let bytes = media.thumbnail.as_ref().expect("large cover converted into thumbnail");
+        assert_eq!(media.mime, "image/jpeg");
+        assert!(bytes.len() < MAX_FULL_PREVIEW_BYTES as usize);
+        assert_eq!(&bytes[..2], &[0xff, 0xd8]);
+        eprintln!("actual thumbnail size: {} bytes", bytes.len());
+        if let Some(output) = std::env::var_os("REPKG_TEST_COVER_OUTPUT") {
+            fs::write(output, bytes).unwrap();
+        }
+        let entry = Arc::new(PreviewEntry { folder, media: OnceLock::new() });
+        entry.media.set(Some(media)).ok().unwrap();
+        let response = serve(Some(entry), Request::builder().body(Vec::new()).unwrap());
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert!(response.body().len() < MAX_FULL_PREVIEW_BYTES as usize);
+    }
 }

@@ -89,9 +89,15 @@
                 {{ t('resources.unavailable') }}
               </span>
             </template>
+            <template v-else-if="activePreview.type === 'web'">
+              <VideoPoster v-if="webCover?.video" :src="webCover.url" class="h-full w-full" />
+              <img v-else-if="webCover" :src="webCover.url" class="h-full w-full object-cover" alt="" />
+              <div v-else class="h-full grid place-items-center text-sm text-[var(--text-secondary)]">{{ t('background.web_preview') }}</div>
+            </template>
             <template v-else-if="activePreview.type === 'video'">
-              <VideoPoster id="bg-video-preview" :src="activePreview.url" class="h-full w-full" />
-              <video v-if="previewHover" :src="activePreview.url"
+              <VideoPoster id="bg-video-preview" :src="activePreview.url" :playing-video="activePreview.pending ? undefined : backgroundVideo"
+                :animate="previewHover" class="h-full w-full" />
+              <video v-if="previewHover && activePreview.pending" :src="activePreview.url"
                 class="absolute inset-0 h-full w-full object-cover" muted loop autoplay playsinline />
             </template>
             <template v-else>
@@ -117,6 +123,10 @@
         </div>
       </Transition>
 
+      <div v-if="current && current.type !== 'image'" class="flex items-center justify-between gap-3">
+        <span class="text-sm font-medium">{{ t('background.sound') }}</span>
+        <label class="toggle-switch"><input type="checkbox" v-model="soundEnabled" :aria-label="t('background.sound')" @change="persistPreference({ soundEnabled })"><span class="toggle-slider"></span></label>
+      </div>
       <div v-if="current?.type === 'scene'" class="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span id="scene-fps-label" class="text-sm font-medium leading-5">{{ t('background.scene_fps') }}</span>
@@ -154,11 +164,12 @@
     <div v-if="enabled && current" id="custom-background" aria-hidden="true"
       class="fixed inset-0 -z-10 pointer-events-none overflow-hidden" :style="{ opacity: mediaState === 'visible' ? opacity : 0 }">
       <SceneBackgroundCanvas v-if="current.type === 'scene'" :key="JSON.stringify([current.url, sceneVersion])" :path="current.url"
-        :version="sceneVersion" :fps="fps" :paused="opacity === 0" :pause-on-blur="pauseOnBlur"
+        :version="sceneVersion" :fps="fps" :paused="opacity === 0" :pause-on-blur="pauseOnBlur" :sound-enabled="soundEnabled"
         @ready="sceneErrorKey = null; mediaState = 'visible'" @error="sceneError" />
+      <WebBackgroundFrame v-else-if="current.type === 'web'" :key="current.url" :path="current.url" :sound-enabled="soundEnabled" @ready="mediaState = 'visible'" @error="sceneError" />
       <img v-else-if="current.type === 'image'" :key="current.url" :src="current.url" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
       <video v-else :key="current.url" ref="backgroundVideo" :src="current.url" @loadeddata="mediaState = 'visible'" @error="mediaState = 'inactive'"
-        class="w-full h-full object-cover" muted loop autoplay playsinline />
+        class="w-full h-full object-cover" :muted="!soundEnabled" loop autoplay playsinline />
     </div>
   </Teleport>
 </template>
@@ -167,6 +178,8 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { WallpaperState } from '../lib/window-backdrop';
 import VideoPoster from './VideoPoster.vue';
+import WebBackgroundFrame from './WebBackgroundFrame.vue';
+import { wallpapers, loadWallpaperPreview, normalizePath, joinPath } from '../lib/workshop';
 import SceneBackgroundCanvas from './SceneBackgroundCanvas.vue';
 import { openPicker, openPackage } from '../lib/wallpaper-background';
 import { loadExtractPreview } from '../lib/extract-preview';
@@ -179,7 +192,7 @@ import { notify } from '../lib/notifications';
 import { backgroundImported, initializeSettings, parseBackgroundUrl, saveBackgroundPreference, saveSetting, settings, settingsRecovered } from '../lib/settings';
 import type { BackgroundSettings, MediaType } from '../lib/settings';
 
-interface Media { url: string; type: MediaType | 'scene' }
+interface Media { url: string; type: MediaType | 'scene' | 'web' }
 interface LocalMedia extends Media {
   name: string;
   size: number | null;
@@ -216,6 +229,7 @@ function sceneError(error: unknown) {
   void notify(`${t('background.scene_failed')}\n${t(reason)}`);
 }
 const enabled = ref(false);
+const soundEnabled = ref(false);
 const hydrated = ref(false);
 const opacity = ref(0.3);
 const urlInput = ref('');
@@ -267,10 +281,25 @@ const activePreview = computed(() => {
     label: wallpaperSource.value ?? appliedLocal.value?.name ?? restored.value?.name ?? current.value.url
   };
 });
+const webCover = shallowRef<Awaited<ReturnType<typeof loadWallpaperPreview>>>();
+watch(() => {
+  if (current.value?.type !== 'web') return undefined;
+  const path = normalizePath(current.value.url).toLowerCase();
+  return wallpapers.value.find(item => item.type === 'web' && item.path && item.file &&
+    joinPath(item.path, item.file).toLowerCase() === path);
+}, async (item, _, cleanup) => {
+  webCover.value = undefined;
+  let cancelled = false;
+  cleanup(() => { cancelled = true; });
+  if (!item) return;
+  const cover = await loadWallpaperPreview(item);
+  if (!cancelled && !cover.url.startsWith('https://placehold.co/')) webCover.value = cover;
+}, { immediate: true });
 const previewBadge = computed(() => {
   const item = activePreview.value;
   if (!item) return '';
   if (item.type === 'scene') return `${t('background.scene')} · ${fps.value} FPS`;
+  if (item.type === 'web') return t('library.type_web');
   if (item.type === 'video') return t('background.video');
   return /\.gif(?:$|\?)/i.test(item.label || item.url) ? t('background.gif') : t('background.image');
 });
@@ -304,10 +333,10 @@ watch([() => current.value?.type, () => current.value?.url, sceneVersion], ([typ
 function buildState(): BackgroundSettings {
   const local = appliedLocal.value;
   if (unresolvedLocal) {
-    return { ...unresolvedLocal, enabled: enabled.value, opacity: opacity.value };
+    return { ...unresolvedLocal, enabled: enabled.value, opacity: opacity.value, soundEnabled: soundEnabled.value };
   }
   return {
-    enabled: enabled.value, opacity: opacity.value, type: local?.browserFile ? null : current.value?.type ?? null,
+    enabled: enabled.value, opacity: opacity.value, soundEnabled: soundEnabled.value, type: local?.browserFile ? null : current.value?.type ?? null,
     url: local ? null : current.value?.url ?? null,
     wallpaperName: local?.wallpaperName,
     isLocalFile: !!local?.path, filePath: local?.path ?? null,
@@ -320,7 +349,7 @@ function persist(kind?: 'automatic') {
   return saveSetting('custom-background', buildState(), kind);
 }
 
-function persistPreference(patch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity'>>) {
+function persistPreference(patch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled'>>) {
   if (!hydrated.value) return;
   return saveBackgroundPreference(patch);
 }
@@ -491,6 +520,7 @@ async function hydrateBackground(imported = false) {
   const version = selectionVersion;
   const saved = settings['custom-background'];
   enabled.value = saved?.enabled ?? false;
+  soundEnabled.value = saved?.soundEnabled === true;
   opacity.value = saved?.opacity ?? 0.3;
   if (!imported && hydrated.value && version !== 0) return;
   changeMedia();
@@ -506,7 +536,7 @@ async function hydrateBackground(imported = false) {
   if (!saved.isLocalFile) return;
   if (!saved.fileName) return;
   const { fileName: name, fileSize: size, fileType, type } = saved;
-  if (type === 'scene' && saved.filePath) {
+  if ((type === 'scene' || type === 'web') && saved.filePath) {
     sceneVersion.value = saved.sceneVersion;
     fps.value = saved.sceneFps ?? 30;
     pauseOnBlur.value = saved.scenePauseOnBlur ?? true;

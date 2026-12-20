@@ -25,7 +25,11 @@ use wallpaper_editor::{find_wallpaper_engine_steamapps, import_to_wallpaper_edit
 mod window_backdrop;
 mod wallpaper_background;
 mod scene_host;
+mod web_background;
+mod pack_host;
+mod extracted_index;
 mod workshop_preview;
+mod workshop_author;
 use workshop_preview::{
     discover_workshop_paths, read_workshop_directories, resolve_workshop_preview, WorkshopLibrary,
 };
@@ -554,6 +558,11 @@ async fn select_background_file(
         let directory = background_dir()?;
         fs::create_dir_all(&directory).map_err(|error| format!("无法创建背景目录: {error}"))?;
         if ext == "tex" {
+            if let Some(mut video) = repkg_core::browser::open_tex_video(&source).map_err(|e| e.to_string())? {
+                let name = source.with_extension("mp4");
+                return video.read(|input| cache_background_stream(input, &directory, &name.file_name().unwrap_or_default().to_string_lossy(), "mp4"))
+                    .map_err(|e| e.to_string())?.map(Some).map_err(|e| e.to_string());
+            }
             let mut input =
                 std::io::BufReader::new(fs::File::open(&source).map_err(|e| e.to_string())?);
             let (tex, _) =
@@ -750,6 +759,8 @@ pub fn run() {
         .manage(WorkshopLibrary::default())
         .manage(scene_host::SceneHost::default())
         .manage(ActiveTasks::default())
+        .manage(web_background::WebBackground::default())
+        .manage(pack_host::PackTasks::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.state::<ActiveTasks>().is_busy() {
@@ -765,7 +776,7 @@ pub fn run() {
                     tauri::async_runtime::spawn_blocking(move || responder.respond(scene_host::serve(&host, request)));
                     return;
                 }
-                if request.uri().path().starts_with("/resource-") {
+                if request.uri().path().starts_with("/resource-") || request.uri().path().starts_with("/tex-preview-") {
                     tauri::async_runtime::spawn_blocking(move || {
                         responder.respond(extract_preview::serve_media(request));
                     });
@@ -785,6 +796,14 @@ pub fn run() {
                 responder.respond(workshop_preview::serve(preview, request));
             });
         })
+        .register_asynchronous_uri_scheme_protocol("web-background", |context, request, responder| {
+            let host = context.app_handle().state::<web_background::WebBackground>().inner().clone();
+            if context.webview_label() == "main" {
+                tauri::async_runtime::spawn_blocking(move || responder.respond(web_background::serve(&host, request)));
+            } else {
+                responder.respond(tauri::http::Response::builder().status(404).body(Vec::new()).unwrap());
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -794,7 +813,10 @@ pub fn run() {
             select_folder,
             discover_workshop_paths,
             read_workshop_directories,
+            extracted_index::read_extracted_index,
+            extracted_index::record_extracted_wallpaper,
             resolve_workshop_preview,
+            workshop_author::resolve_workshop_author,
             check_file_exists,
             open_folder,
             open_shell,
@@ -808,6 +830,7 @@ pub fn run() {
             unmaximize_window,
             refresh_background_webview,
             window_backdrop::set_window_backdrop,
+            window_backdrop::get_system_theme_dark,
             has_active_tasks,
             close_window,
             is_window_maximized,
@@ -817,6 +840,8 @@ pub fn run() {
             retry_extract_recovery,
             collect_extract_files,
             extract_preview::render_extract_preview,
+            extract_preview::open_tex_preview,
+            extract_preview::close_tex_preview,
             extract_preview::list_resources,
             extract_preview::open_resource_media,
             extract_preview::close_resource_media,
@@ -827,9 +852,18 @@ pub fn run() {
             resolve_background_file,
             scene_host::open_dynamic_scene,
             scene_host::close_dynamic_scene,
+            web_background::open_web_background,
+            web_background::close_web_background,
             wallpaper_background::inspect_background,
             wallpaper_background::cache_wallpaper_background,
+            wallpaper_background::cache_resource_background,
             select_background_file,
+            pack_host::inspect_pack_directory,
+            pack_host::collect_pack_media,
+            pack_host::pack_tex_files,
+            pack_host::pack_package_directory,
+            pack_host::repack_package,
+            pack_host::cancel_pack,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

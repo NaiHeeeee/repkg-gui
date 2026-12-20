@@ -142,7 +142,7 @@ import VideoPoster from './VideoPoster.vue';
 import WallpaperPickerThumb from './WallpaperPickerThumb.vue';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
-import type { BackgroundCandidate } from '../lib/desktop';
+import { convertFileSrc, type BackgroundCandidate } from '../lib/desktop';
 import { loadWallpaperPreview, wallpapers } from '../lib/workshop';
 import { applyCandidate, back, busy, candidates, closePicker, fromSettings, inspect, pickerOpen, problem, saving, useCandidatePreviews, wallpaper } from '../lib/wallpaper-background';
 
@@ -162,14 +162,14 @@ const filtered = computed(() => {
 const previews = useCandidatePreviews();
 
 const firstVideoPreview = computed(() => {
-  const index = candidates.value.findIndex(item => item.kind !== 'scene' && !item.thumbnail.length);
+  const index = candidates.value.findIndex(item => item.kind === 'video' && !item.source && !item.thumbnail.length);
   return index >= 0 ? previews.value[index] ?? '' : '';
 });
 
 const candidatePreviews = computed<CandidatePreview[]>(() =>
   candidates.value.map((item, index) => {
     const direct = previews.value[index] ?? '';
-    if (item.kind === 'scene') {
+    if (item.kind === 'scene' || item.kind === 'web') {
       if (direct) return { kind: 'image', url: direct };
       if (firstVideoPreview.value) return { kind: 'video', url: firstVideoPreview.value };
       const cover = wallpaperCover.value;
@@ -178,7 +178,7 @@ const candidatePreviews = computed<CandidatePreview[]>(() =>
       }
       return { kind: 'empty', url: '' };
     }
-    return { kind: item.thumbnail.length ? 'image' : 'video', url: direct };
+    return { kind: item.thumbnail.length ? 'image' : 'video', url: item.source ? convertFileSrc(item.source.filePath) : direct };
   })
 );
 
@@ -195,6 +195,7 @@ const selectedMeta = computed(() => {
 
 function candidateTypeKey(item: BackgroundCandidate): TranslationKey {
   if (item.kind === 'scene') return 'background.scene';
+  if (item.kind === 'web') return 'library.type_web';
   if (item.extension === 'gif') return 'background.gif';
   return item.thumbnail.length ? 'background.image' : 'background.video';
 }

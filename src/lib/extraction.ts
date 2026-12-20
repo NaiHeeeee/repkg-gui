@@ -6,6 +6,7 @@ import type { ExtractProgressEvent, ExtractionRecovery, ExtractionResult } from 
 import { computeOverallExtractionPercent, isExtractionCancelledError } from './extraction-progress';
 import type { ExtractionCardState } from './extraction-progress';
 import { notify } from './notifications';
+import { recordExtractedWallpaper, refreshExtractedIndex, extractedPath } from './extracted-index';
 import { defaultExtractPath, saveSetting, settings } from './settings';
 import type { Wallpaper } from './workshop';
 import { joinPath, normalizePath, steamappsFromPath } from './workshop';
@@ -193,6 +194,21 @@ export async function openExtractPath(path: string) {
   return notify(t('messages.set_extract_path_first'));
 }
 
+export async function openLastExtraction(wallpaper: Wallpaper) {
+  await refreshExtractedIndex();
+  const path = extractedPath(wallpaper);
+  if (path) await openFolder(path);
+}
+
+async function trackExtraction(wallpaper: Wallpaper, output: string, warnings: string[]) {
+  if (!wallpaper.key || !wallpaper.path) return;
+  try {
+    await recordExtractedWallpaper(wallpaper, output);
+  } catch (error) {
+    warnings.push(t('library.index_write_failed', { error: String(error) }));
+  }
+}
+
 async function openAfterExtraction(path: string | undefined) {
   if (path && settings['auto-open-extract-folder']) await openFolder(path, 3000);
 }
@@ -201,6 +217,7 @@ export async function extractWallpaper(wallpaper: Wallpaper, selection?: Resourc
   if (extractionBusy.value) return;
   if (!isDesktop()) return notify(t('messages.desktop_only'));
   if (!wallpaper.path) return notify(t('messages.no_wallpaper_selected'));
+  if (wallpaper.pkgSize === null) return notify(t('library.no_scene_package'));
   const path = settings['extract-path'].trim();
   if (!path) return notify(t('messages.set_extract_path_first'));
   extracting.value = true;
@@ -249,6 +266,7 @@ export async function extractWallpaper(wallpaper: Wallpaper, selection?: Resourc
     recordResourceExport(selection, extraction);
     const blocked = blockedByRecovery(extraction);
     const warnings = extractionWarnings(extraction, extraction.skippedPaths);
+    if (!blocked && !selection) await trackExtraction(wallpaper, extraction.output, warnings);
     const retryPath = needsRecovery(extraction) ? path : undefined;
     const summary = t(blocked ? 'messages.recovery_no_output' : 'messages.extract_success');
     extractionCard.value = {
@@ -285,14 +303,31 @@ export async function extractWallpaper(wallpaper: Wallpaper, selection?: Resourc
   }
 }
 
+export async function extractWallpapers(items: readonly Wallpaper[]) {
+  if (extractionBusy.value) return;
+  if (!isDesktop()) return notify(t('messages.desktop_only'));
+  if (items.length && items.every(wallpaper => wallpaper.pkgSize === null)) {
+    return notify(t('library.no_scene_package'));
+  }
+  const wallpapers = items.filter(wallpaper => wallpaper.path && wallpaper.pkgSize !== null);
+  await extractBatch(wallpapers.map(wallpaper => ({
+    path: joinPath(wallpaper.path!, 'scene.pkg'), name: wallpaper.name, size: wallpaper.pkgSize ?? 0,
+  })), undefined, wallpapers);
+}
+
 export async function extractPackages(files: readonly PackageFile[], selection?: ResourceSelection) {
+  await extractBatch(files, selection);
+}
+
+async function extractBatch(files: readonly PackageFile[], selection?: ResourceSelection, wallpapers?: readonly Wallpaper[]) {
   if (extractionBusy.value) return;
   if (!files.length) return notify(t('messages.select_pkg_files'));
-  const path = settings['extract-path-manual'].trim();
+  const path = settings[wallpapers ? 'extract-path' : 'extract-path-manual'].trim();
   if (!path) return notify(t('messages.set_extract_path_first'));
   if (!isDesktop()) return notify(t('messages.desktop_only'));
 
-  manualExtracting.value = true;
+  const busy = wallpapers ? extracting : manualExtracting;
+  busy.value = true;
   batchCancelled = false;
   let currentFileIndex = 1;
   syncTaskbar('indeterminate');
@@ -318,6 +353,7 @@ export async function extractPackages(files: readonly PackageFile[], selection?:
     const outputs = new Set<string>();
     const skippedPaths = new Set<string>();
     let latestRecovery: ExtractionRecovery | undefined;
+    const indexWarnings: string[] = [];
     let success = 0;
     let blocked = 0;
     let firstError: string | undefined;
@@ -346,7 +382,7 @@ export async function extractPackages(files: readonly PackageFile[], selection?:
 
       let folderName = null;
       if (separate) {
-        const stem = file.name.replace(/\.(pkg|mpkg|tex)$/i, '') || file.name;
+        const stem = wallpapers?.[index].id ?? (file.name.replace(/\.(pkg|mpkg|tex)$/i, '') || file.name);
         folderName = stem;
         for (let suffix = 1; options.overwrite && usedNames.has(folderName.toLowerCase()); suffix++) {
           folderName = stem + '_' + suffix;
@@ -367,6 +403,8 @@ export async function extractPackages(files: readonly PackageFile[], selection?:
         } else {
           outputs.add(extraction.output);
           success++;
+          const wallpaper = wallpapers?.[index];
+          if (wallpaper) await trackExtraction(wallpaper, extraction.output, indexWarnings);
         }
       } catch (error) {
         if (batchCancelled || isExtractionCancelledError(error)) {
@@ -377,7 +415,7 @@ export async function extractPackages(files: readonly PackageFile[], selection?:
       }
     }
 
-    const warnings = extractionWarnings(latestRecovery, skippedPaths);
+    const warnings = [...extractionWarnings(latestRecovery, skippedPaths), ...indexWarnings];
     const retryPath = latestRecovery && needsRecovery(latestRecovery) ? path : undefined;
     const outputTarget = outputs.size > 1 ? path : outputs.values().next().value;
     if (batchCancelled) {
@@ -414,7 +452,7 @@ export async function extractPackages(files: readonly PackageFile[], selection?:
     activeJobId = null;
     batchCancelled = false;
     syncTaskbar('none');
-    manualExtracting.value = false;
+    busy.value = false;
   }
 }
 

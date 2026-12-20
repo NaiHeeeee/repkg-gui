@@ -33,7 +33,7 @@
         "object-src": "'none'",
         "base-uri": "'none'",
         "frame-ancestors": "'none'",
-        "frame-src": "'none'",
+        "frame-src": "web-background: http://web-background.localhost https://web-background.localhost",
         "form-action": "'none'"
       },
       "assetProtocol": {

@@ -17,10 +17,17 @@ export interface ExtractFileEntry {
 interface ProjectInfo {
   title?: unknown;
   contentrating?: unknown;
+  type?: unknown;
+  tags?: unknown;
+  author?: string | null;
+  category?: string | null;
+  description?: string | null;
+  file?: string | null;
+  version?: string | null;
 }
 
 export interface BackgroundCandidate {
-  kind?: 'scene' | 'image' | 'video';
+  kind?: 'scene' | 'image' | 'video' | 'web';
   source?: BackgroundFile;
   version?: string;
   name: string;
@@ -44,6 +51,8 @@ interface WorkshopFolderEntry {
   workshopId: string | null;
   modified: string | null;
   project: ProjectInfo | null;
+  pkgSize?: number | null;
+  sizeBytes?: number | null;
 }
 
 export interface WorkshopPathError {
@@ -52,6 +61,7 @@ export interface WorkshopPathError {
 }
 
 interface WorkshopListing {
+  myProjectPaths?: string[];
   generation: number;
   folders: WorkshopFolderEntry[];
   errors: WorkshopPathError[];
@@ -100,7 +110,19 @@ export interface ExtractProgressEvent {
   stage: 'extracting' | 'publishing';
 }
 
+export interface ExtractedWallpaper {
+  name: string;
+  sourcePath: string;
+  outputPath: string;
+  extractedAt: string;
+  pkgSize?: number | null;
+  sizeBytes?: number | null;
+}
+export type ExtractedIndex = Record<string, ExtractedWallpaper>;
+
 interface CommandResults {
+  read_extracted_index: ExtractedIndex;
+  record_extracted_wallpaper: ExtractedIndex;
   read_settings_file: { status: 'missing' } | { status: 'ready'; value: Record<string, unknown> }
     | { status: 'invalid'; revision: string } | { status: 'migration_blocked'; path: string; message: string };
   write_settings_file: void;
@@ -108,6 +130,7 @@ interface CommandResults {
   select_folder: string | null;
   check_file_exists: boolean;
   discover_workshop_paths: string[];
+  resolve_workshop_author: string | null;
   read_workshop_directories: WorkshopListing;
   resolve_workshop_preview: boolean | null;
   get_file_info: FileInfo;
@@ -116,6 +139,8 @@ interface CommandResults {
   open_resource_media: boolean;
   close_resource_media: void;
   preview_resource: ArrayBuffer | number[];
+  open_tex_preview: boolean;
+  close_tex_preview: void;
   render_extract_preview: ArrayBuffer | number[];
   open_folder: void;
   open_shell: void;
@@ -128,10 +153,20 @@ interface CommandResults {
   import_to_wallpaper_editor: string;
   open_dynamic_scene: Record<string, unknown> | null;
   close_dynamic_scene: void;
+  collect_pack_media: { path: string; size: number }[];
+  inspect_pack_directory: { fileCount: number; totalBytes: number; hasSceneJson: boolean; hasProjectJson: boolean };
+  pack_tex_files: { completed: number; skipped: number; errors: string[]; cancelled: boolean };
+  pack_package_directory: { magic: string; entries: number };
+  repack_package: { magic: string; entries: number };
+  cancel_pack: void;
+  open_web_background: string;
+  close_web_background: void;
   inspect_background: BackgroundCandidate[];
   cache_wallpaper_background: BackgroundFile;
+  cache_resource_background: BackgroundFile;
   select_background_file: BackgroundFile | null;
   resolve_background_file: string | null;
+  get_system_theme_dark: boolean | null;
   set_window_backdrop: 'unsupported' | 'solid' | 'active';
   refresh_background_webview: boolean;
   has_active_tasks: boolean;

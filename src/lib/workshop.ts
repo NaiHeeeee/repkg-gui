@@ -14,6 +14,15 @@ export interface Wallpaper {
   workshopId?: string;
   contentRating?: string;
   modifiedDate?: string | null;
+  type?: string;
+  tags?: string[];
+  pkgSize?: number | null;
+  sizeBytes?: number | null;
+  author?: string | null;
+  category?: string | null;
+  description?: string | null;
+  file?: string | null;
+  version?: string | null;
 }
 
 export function normalizePath(value: string): string {
@@ -57,9 +66,9 @@ const workshopSuffix = 'steamapps\\workshop\\content\\431960';
 const defaultWorkshopPath = joinPath('C:\\Program Files (x86)\\Steam', workshopSuffix);
 const emptyPreview = 'https://placehold.co/600x400/6B7280/FFFFFF?text=No+Preview';
 const sampleWallpapers: Wallpaper[] = [
-  { key: '1', id: '1', name: 'Cyberpunk Cityscape', image: 'https://placehold.co/600x400/000000/FFFFFF?text=Cyberpunk' },
-  { key: '2', id: '2', name: 'Peaceful Lake', image: 'https://placehold.co/600x400/3B82F6/FFFFFF?text=Lake' },
-  { key: '3', id: '3', name: 'Anime Girl Reading', image: 'https://placehold.co/600x400/EC4899/FFFFFF?text=Anime' }
+  { key: '1', id: '1', name: 'Cyberpunk Cityscape', type: 'scene', image: 'https://placehold.co/600x400/000000/FFFFFF?text=Cyberpunk' },
+  { key: '2', id: '2', name: 'Peaceful Lake', type: 'scene', image: 'https://placehold.co/600x400/3B82F6/FFFFFF?text=Lake' },
+  { key: '3', id: '3', name: 'Anime Girl Reading', type: 'scene', image: 'https://placehold.co/600x400/EC4899/FFFFFF?text=Anime' }
 ];
 
 export const wallpapers = shallowRef<Wallpaper[]>([]);
@@ -67,6 +76,7 @@ export const status = ref<'loading' | 'ready' | 'error'>('loading');
 export const loadError = ref('');
 export const scanErrors = shallowRef<WorkshopPathError[]>([]);
 export const savingWorkshopPaths = ref(false);
+export const myProjectPaths = shallowRef<string[]>([]);
 let loadVersion = 0;
 
 const exists = (path: string) => call('check_file_exists', { path });
@@ -178,8 +188,9 @@ export async function loadWallpapers() {
       if (listing && !errors.length && changed && canSavePaths && pathRevision === getWorkshopPathRevision()) {
         void saveSetting('workshop-paths', paths, 'automatic');
       }
+      myProjectPaths.value = dedupePaths(listing?.myProjectPaths ?? []);
       const { generation, folders } = listing ?? { generation: 0, folders: [] };
-      entries = folders.map(({ key, name: id, path, modified, project, workshopId }, index) => ({
+      entries = folders.map(({ key, name: id, path, modified, project, workshopId, pkgSize, sizeBytes }, index) => ({
         key,
         id,
         name: typeof project?.title === 'string' && project.title ? project.title : t('wallpapers.untitled', { id }),
@@ -187,11 +198,15 @@ export async function loadWallpapers() {
         previewKey: generation + '-' + index,
         workshopId: workshopId ?? undefined,
         contentRating: typeof project?.contentrating === 'string' ? project.contentrating : undefined,
-        modifiedDate: modified
+        modifiedDate: modified,
+        type: typeof project?.type === 'string' ? project.type.toLowerCase() : pkgSize != null ? 'scene' : undefined,
+        author: project?.author, category: project?.category, description: project?.description, file: project?.file, version: project?.version,
+        tags: Array.isArray(project?.tags) ? project.tags.filter((tag): tag is string => typeof tag === 'string') : [],
+        pkgSize, sizeBytes
       }));
     }
     if (version === loadVersion) {
-      wallpapers.value = entries;
+      wallpapers.value = entries.filter(item => !['asset', 'assets'].includes(item.type ?? ''));
       scanErrors.value = errors;
       status.value = !entries.length && errors.length ? 'error' : 'ready';
     }
@@ -202,4 +217,20 @@ export async function loadWallpapers() {
       status.value = 'error';
     }
   }
+}
+
+
+const authors = new Map<string, Promise<string | null>>();
+export function loadWallpaperAuthor(wallpaper: Wallpaper): Promise<string | null> {
+  if (wallpaper.author?.trim()) return Promise.resolve(wallpaper.author.trim());
+  const id = wallpaper.workshopId;
+  if (!id || !isDesktop()) return Promise.resolve(null);
+  const previous = authors.get(id);
+  if (previous) return previous;
+  const request = call('resolve_workshop_author', { id }).catch(() => null).then(name => {
+    if (!name) authors.delete(id);
+    return name;
+  });
+  authors.set(id, request);
+  return request;
 }

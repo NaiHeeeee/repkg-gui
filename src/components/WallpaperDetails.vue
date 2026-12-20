@@ -35,6 +35,16 @@
               </div>
           </div>
       </div>
+      <dl v-if="selected" class="wallpaper-metadata mb-4 grid gap-2 rounded-lg settings-glass p-3 text-sm">
+          <div><dt>{{ t('library.type') }}</dt><dd>{{ typeText }}</dd></div>
+          <div><dt>{{ t('library.sort_size') }}</dt><dd>{{ formatSize(selected.sizeBytes ?? selected.pkgSize) }}</dd></div>
+          <div><dt>{{ t('library.author') }}</dt><dd>{{ authorName || (authorLoading ? t('resources.loading') : '—') }}</dd></div>
+          <div><dt>{{ t('library.category') }}</dt><dd>{{ [selected.category, ...(selected.tags ?? [])].filter(Boolean).join(' · ') || '—' }}</dd></div>
+          <div><dt>{{ t('library.entry_file') }}</dt><dd>{{ selected.file || '—' }}</dd></div>
+          <div v-if="selected.version"><dt>{{ t('library.version') }}</dt><dd>{{ selected.version }}</dd></div>
+          <div><dt>{{ t('library.modified') }}</dt><dd>{{ selected.modifiedDate ? new Date(selected.modifiedDate).toLocaleString() : '—' }}</dd></div>
+          <details v-if="selected.description"><summary>{{ t('library.description') }}</summary><p class="mt-2 whitespace-pre-wrap break-words">{{ selected.description }}</p></details>
+      </dl>
       <div class="grid gap-2">
           <div class="p-4 settings-glass rounded-lg border border-[var(--border-color)]">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -55,13 +65,14 @@
           <button id="open-folder-btn" @click="openFolder(selected?.path)"
               class="glass-control w-full py-3 text-[var(--text-primary)] rounded-lg font-semibold transition-colors"
               >{{ t('buttons.open_wallpaper_folder') }}</button>
+          <button v-if="selected && extractedPath(selected)" type="button" class="w-full py-3 rounded-lg glass-effect" @click="openLastExtraction(selected)">{{ t('library.open_last') }}</button>
           <button v-if="selected?.previewKey" type="button" class="w-full py-3 rounded-lg glass-effect" @click="openPicker(selected)">{{ t('background.set') }}</button>
-          <button v-if="selected" class="w-full py-3 rounded-lg glass-effect" @click="resourceSource = selected">{{ t('resources.browse') }}</button>
-          <button id="extract-btn" :disabled="extractionBusy" @click="selected && extractWallpaper(selected)" class="w-full py-3 rounded-lg btn-blue"
+          <button v-if="selected && selected.pkgSize !== null" class="w-full py-3 rounded-lg glass-effect" @click="resourceSource = selected">{{ t('resources.browse') }}</button>
+          <button v-if="selected && selected.pkgSize !== null" id="extract-btn" :disabled="extractionBusy" @click="selected && extractWallpaper(selected)" class="w-full py-3 rounded-lg btn-blue"
               >{{ t(extracting ? 'messages.extracting' : 'buttons.extract_start') }}</button>
           <button id="open-extract-folder-btn" @click="openExtractPath(settings['extract-path'])" class="w-full py-3 rounded-lg btn-green"
               >{{ t('buttons.open_extract_folder') }}</button>
-          <button id="import-wallpaper-editor-btn" :disabled="importing" @click="selected && importWallpaper(selected)" class="w-full py-3 rounded-lg btn-purple"
+          <button v-if="selected && selected.pkgSize !== null" id="import-wallpaper-editor-btn" :disabled="importing" @click="selected && importWallpaper(selected)" class="w-full py-3 rounded-lg btn-purple"
               >{{ t(importing ? 'messages.importing' : 'buttons.import_wallpaper_editor') }}</button>
       </div>
   </div>
@@ -73,10 +84,27 @@ import { openPicker } from '../lib/wallpaper-background';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
 import { drawerOpen, detailsAnchor, closeDetails, selected } from '../lib/details';
-import { resourceSource, chooseExtractPath, restoreExtractPaths, extractWallpaper, extracting, extractionBusy, importWallpaper, importing, openExtractPath, openFolder } from '../lib/extraction';
+import { resourceSource, chooseExtractPath, restoreExtractPaths, extractWallpaper, extracting, extractionBusy, importWallpaper, importing, openExtractPath, openFolder, openLastExtraction } from '../lib/extraction';
 import { saveSetting, settings } from '../lib/settings';
-import { loadWallpaperPreview } from '../lib/workshop';
+import { extractedPath } from '../lib/extracted-index';
+import { formatSize } from '../lib/format-size';
+import { loadWallpaperPreview, loadWallpaperAuthor } from '../lib/workshop';
 
+const typeText = computed(() => {
+  const type = selected.value?.type;
+  return type === 'scene' || type === 'video' || type === 'web' ? t(`library.type_${type}`) : type || '—';
+});
+const authorName = ref('');
+const authorLoading = ref(false);
+watch(() => drawerOpen.value ? selected.value : undefined, async (item, _, cleanup) => {
+  authorName.value = item?.author?.trim() ?? '';
+  authorLoading.value = !!item?.workshopId && !authorName.value;
+  let cancelled = false;
+  cleanup(() => { cancelled = true; });
+  if (!item || !authorLoading.value) return;
+  const name = await loadWallpaperAuthor(item);
+  if (!cancelled) { authorName.value = name ?? ''; authorLoading.value = false; }
+});
 const drawer = ref<HTMLElement>();
 const closeButton = ref<HTMLButtonElement>();
 const previewVideo = ref<HTMLVideoElement>();

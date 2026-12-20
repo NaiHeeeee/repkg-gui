@@ -77,7 +77,7 @@ test('native backdrop follows media visibility, theme and opt-out and ignores la
   const active = () => classes.has('native-backdrop');
   const settle = async () => { await nextTick(); await new Promise(resolve => setImmediate(resolve)); };
   assert.equal(settings['glass-strength'], 'subtle');
-  assert.deepEqual(calls.at(-1), { backdrop: 'acrylic', dark: false });
+  assert.deepEqual(calls.at(-1), { backdrop: 'acrylic', dark: false, followSystem: true });
   wallpaperState.value = 'visible';
   assert.equal(wallpaperVisible.value, true);
   await settle();
@@ -93,7 +93,13 @@ test('native backdrop follows media visibility, theme and opt-out and ignores la
   assert.equal(active(), true);
   dark.value = true;
   await settle();
-  assert.deepEqual(calls.at(-1), { backdrop: 'mica', dark: true });
+  assert.deepEqual(calls.at(-1), { backdrop: 'mica', dark: true, followSystem: true });
+  settings.theme = 'dark';
+  await settle();
+  assert.deepEqual(calls.at(-1), { backdrop: 'mica', dark: true, followSystem: false });
+  settings.theme = 'system';
+  await settle();
+  assert.deepEqual(calls.at(-1), { backdrop: 'mica', dark: true, followSystem: true });
   settings['window-backdrop'] = 'mica_alt';
   await settle();
   assert.equal(unsupported.value, true);
@@ -106,7 +112,7 @@ test('native backdrop follows media visibility, theme and opt-out and ignores la
   assert.equal(active(), true);
   settings['glass-effect'] = false;
   await settle();
-  assert.deepEqual(calls.at(-1), { backdrop: 'none', dark: true });
+  assert.deepEqual(calls.at(-1), { backdrop: 'none', dark: true, followSystem: true });
   assert.equal(active(), false);
 });
 
@@ -144,4 +150,50 @@ test('startup reserves a solid base through local resolution and first frame, th
   wallpaper.value = 'inactive';
   await settle();
   assert.deepEqual(calls, ['none', 'mica', 'none', 'mica']);
+});
+
+
+test('system mode reads the native preference even when the WebView color scheme is pinned', async t => {
+  const { server, api: { settings } } = await setup(t, { theme: 'system' }, () => 'solid');
+  const originalMatchMedia = globalThis.matchMedia;
+  const originalWindow = globalThis.window;
+  const media = new EventTarget();
+  media.matches = false;
+  globalThis.matchMedia = () => media;
+  let nativeDark = true;
+  let refresh;
+  const events = new EventTarget();
+  const invoke = originalWindow.__TAURI_INTERNALS__.invoke;
+  globalThis.window = {
+    __TAURI_INTERNALS__: { invoke(command, args) {
+      if (command === 'get_system_theme_dark') return Promise.resolve(nativeDark);
+      return invoke(command, args);
+    } },
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    setInterval(callback) { refresh = callback; return 1; },
+    clearInterval() { refresh = undefined; }
+  };
+  const { useSystemTheme } = await server.ssrLoadModule('/lib/window-backdrop.ts');
+  const scope = effectScope();
+  t.after(() => { scope.stop(); globalThis.window = originalWindow; globalThis.matchMedia = originalMatchMedia; });
+  const dark = scope.run(useSystemTheme);
+  const settle = async () => { await nextTick(); await new Promise(resolve => setImmediate(resolve)); };
+  await settle();
+  assert.equal(dark.value, true);
+  assert.equal(media.matches, false);
+  nativeDark = false;
+  await refresh();
+  assert.equal(dark.value, false);
+  settings.theme = 'dark';
+  await settle();
+  assert.equal(dark.value, true);
+  assert.equal(refresh, undefined);
+  settings.theme = 'system';
+  await settle();
+  assert.equal(dark.value, false);
+  nativeDark = true;
+  events.dispatchEvent(new Event('focus'));
+  await settle();
+  assert.equal(dark.value, true);
 });

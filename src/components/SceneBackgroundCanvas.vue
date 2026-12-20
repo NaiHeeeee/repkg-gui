@@ -9,7 +9,7 @@ import { call, convertFileSrc } from '../lib/desktop';
 import { sceneSource } from '../lib/scene-source';
 
 const props = withDefaults(
-  defineProps<{ path: string; version?: string; fps: 30 | 60; paused: boolean; pauseOnBlur?: boolean }>(),
+  defineProps<{ path: string; version?: string; fps: 30 | 60; paused: boolean; pauseOnBlur?: boolean; soundEnabled?: boolean }>(),
   { pauseOnBlur: true }
 );
 const emit = defineEmits<{ ready: []; error: [unknown] }>();
@@ -96,7 +96,7 @@ onMounted(async () => {
       videoTexScale: 1,
       pointer: null,
       localAssets: 'off',
-      volume: 0,
+      volume: props.soundEnabled ? 1 : 0,
       audio: null,
       fadeIn: false,
       media: null
@@ -105,6 +105,7 @@ onMounted(async () => {
     source.clearCache();
     if (stopped) return;
     player.setFps(props.fps);
+    player.setVolume(props.soundEnabled ? 1 : 0);
     blurred = !document.hasFocus();
     wallpaperMode = document.documentElement.classList.contains('wallpaper-mode');
     syncPlayback();
@@ -125,5 +126,6 @@ onMounted(async () => {
 });
 watch([() => props.paused, () => props.pauseOnBlur], syncPlayback);
 watch(() => props.fps, fps => player?.setFps(fps));
+watch(() => props.soundEnabled, enabled => player?.setVolume(enabled ? 1 : 0));
 onBeforeUnmount(stop);
 </script>

@@ -1,6 +1,6 @@
 import { ref, shallowRef, watch } from 'vue';
 import { t } from '../i18n';
-import { call, convertFileSrc } from './desktop';
+import { call, convertFileSrc, isDesktop } from './desktop';
 import type { BackgroundCandidate, BackgroundFile } from './desktop';
 import { backgroundImported, initializeSettings, saveSetting, settings } from './settings';
 import type { BackgroundSettings } from './settings';
@@ -23,7 +23,7 @@ export function useCandidatePreviews() {
   watch(candidates, (items, _, onCleanup) => {
     const blobs: string[] = [];
     previews.value = items.map((item, index) => {
-      if (item.kind === 'scene') return '';
+      if (item.kind === 'scene' || item.kind === 'web') return '';
       if (!item.thumbnail.length) return convertFileSrc('background-' + token.value + '-' + index, 'workshop-preview');
       const url = URL.createObjectURL(new Blob([new Uint8Array(item.thumbnail)], { type: 'image/jpeg' }));
       blobs.push(url);
@@ -45,7 +45,7 @@ export function wallpaperState(file: BackgroundFile, name: string, previous: Bac
   const type = ['mp4', 'avi', 'mov', 'webm'].includes(ext) ? 'video' : 'image';
   const mime: Record<string, string> = { jpg: 'jpeg', avi: 'x-msvideo', mov: 'quicktime' };
   return {
-    ...file, enabled: true, opacity: previous?.opacity || 0.3,
+    ...file, enabled: true, ...(previous?.soundEnabled ? { soundEnabled: true } : {}), opacity: previous?.opacity || 0.3,
     type, fileType: type + '/' + (mime[ext] ?? ext), isLocalFile: true, url: null, wallpaperName: name
   };
 }
@@ -121,6 +121,10 @@ export async function applyCandidate(index: number) {
     saving.value = true;
     const previous = settings['custom-background'];
     const state = wallpaperState(file, item.name, previous);
+    if (choice?.kind === 'web') {
+      state.type = 'web';
+      state.fileType = 'text/html';
+    }
     if (choice?.kind === 'scene') {
       state.type = 'scene';
       state.fileType = 'application/x-repkg-scene';
@@ -136,12 +140,40 @@ export async function applyCandidate(index: number) {
     }
     saving.value = false;
     closePicker();
-    clearTimeout(timer);
-    success.value = true;
-    timer = setTimeout(() => { success.value = false; }, 2700);
+    showSuccess();
   } catch (error) {
     if (request === version) failed(error);
   } finally {
     if (request === version) saving.value = busy.value = false;
+  }
+}
+
+function showSuccess() {
+  clearTimeout(timer);
+  success.value = true;
+  timer = setTimeout(() => { success.value = false; }, 2700);
+}
+
+export async function applyResourceBackground(path: string, version: string, index: number, name: string) {
+  if (!isDesktop() || saving.value || busy.value) return false;
+  saving.value = true;
+  problem.value = '';
+  try {
+    await initializeSettings();
+    const file = await call('cache_resource_background', { path, version, index });
+    const state = wallpaperState(file, name, settings['custom-background']);
+    const saved = saveSetting('custom-background', state);
+    backgroundImported.value++;
+    if (!await saved) {
+      problem.value = t('background.failed');
+      return false;
+    }
+    showSuccess();
+    return true;
+  } catch (error) {
+    failed(error);
+    return false;
+  } finally {
+    saving.value = false;
   }
 }

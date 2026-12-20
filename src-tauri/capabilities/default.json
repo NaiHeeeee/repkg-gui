@@ -22,6 +22,7 @@
         { "url": "https://github.com/notscuffed/repkg/releases/tag/v0.4.0-alpha" }
       ]
     },
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "dialog:allow-save"
   ]
 }

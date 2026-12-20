@@ -1,4 +1,4 @@
-export const librarySortKeys = ['date', 'name'] as const;
+export const librarySortKeys = ['date', 'name', 'size'] as const;
 export type LibrarySortKey = typeof librarySortKeys[number];
 
 export const librarySortOrders = ['asc', 'desc'] as const;
@@ -9,6 +9,8 @@ export interface SortableWallpaper {
   id: string;
   name: string;
   modifiedDate?: string | null;
+  pkgSize?: number | null;
+  sizeBytes?: number | null;
 }
 
 export function isLibrarySortKey(value: unknown): value is LibrarySortKey {
@@ -68,8 +70,8 @@ export function sortWallpapers<T extends SortableWallpaper>(
       return compareStableId(a, b, collator);
     }
 
-    const aTime = Date.parse(a.modifiedDate ?? '');
-    const bTime = Date.parse(b.modifiedDate ?? '');
+    const aTime = key === 'size' ? (a.sizeBytes ?? a.pkgSize ?? NaN) : Date.parse(a.modifiedDate ?? '');
+    const bTime = key === 'size' ? (b.sizeBytes ?? b.pkgSize ?? NaN) : Date.parse(b.modifiedDate ?? '');
     const aValid = Number.isFinite(aTime);
     const bValid = Number.isFinite(bTime);
     if (aValid !== bValid) return aValid ? -1 : 1;

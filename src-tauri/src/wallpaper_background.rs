@@ -65,6 +65,18 @@ pub(crate) async fn inspect_background(
     token: String,
 ) -> Result<serde_json::Value, String> {
     static SCAN: Mutex<()> = Mutex::new(());
+    if let Some(entry) = key.as_deref().and_then(|key| library.lookup(key)) {
+        if let Some((kind, path)) = super::web_background::entry(&entry.folder) {
+            let info = super::web_background::info(&path).ok_or("Invalid wallpaper entry")?;
+            if kind == "video" {
+                let directory = background_dir()?;
+                let info = tauri::async_runtime::spawn_blocking(move || { fs::create_dir_all(&directory)?; super::cache_background_file(&path, &directory) })
+                    .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+                return Ok(serde_json::json!([{"kind":"video","source":info,"name":info.file_name,"extension":"mp4","width":0,"height":0,"size":info.file_size,"thumbnail":[]}]));
+            }
+            return Ok(serde_json::json!([{"kind":"web","source":info,"name":info.file_name,"extension":"html","width":0,"height":0,"size":info.file_size,"thumbnail":[]}]));
+        }
+    }
     let (path, external) = match (key.as_deref(), path) {
         (Some(k), None) => (
             library
@@ -166,6 +178,43 @@ pub(crate) async fn cache_wallpaper_background(
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn cache_resource_background(
+    path: String,
+    version: String,
+    index: usize,
+) -> Result<BackgroundFileInfo, String> {
+    let directory = background_dir()?;
+    tauri::async_runtime::spawn_blocking(move || cache_resource(Path::new(&path), &version, index, &directory))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+fn cache_resource(
+    path: &Path, version: &str, index: usize, directory: &Path,
+) -> std::io::Result<BackgroundFileInfo> {
+    repkg_core::browser::with_resource_background(path, version, index, |stem, extension, input| {
+        for ancestor in directory.ancestors() {
+            match fs::symlink_metadata(ancestor) {
+                Ok(metadata) if !metadata.is_dir() || crate::repkg::is_reparse_point(&metadata) => {
+                    return Err(std::io::Error::other("Linked background directory"));
+                }
+                Ok(_) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error),
+            }
+        }
+        fs::create_dir_all(directory)?;
+        cache_background_stream(
+            input,
+            directory,
+            &format!("{stem}.{extension}"),
+            extension,
+        )
+    })
 }
 
 pub(super) fn cleanup(directory: &Path, keep: Option<&Path>) {
@@ -277,6 +326,7 @@ fn background_video_ranges_expire_with_library() {
             .unwrap(),
     );
     assert_eq!(response.status(), 206);
+    assert_eq!(response.headers()["Access-Control-Allow-Origin"], "*");
     assert_eq!(response.body(), b"ftyp");
     assert!(library
         .backgrounds
@@ -284,4 +334,64 @@ fn background_video_ranges_expire_with_library() {
         .is_none());
     library.publish(2, Vec::new()).unwrap();
     assert!(video().is_none());
+}
+
+#[test]
+fn resource_background_cache_writes_only_verified_selected_asset() {
+    use repkg_core::{
+        pack::video_bytes_to_tex,
+        package::{write_package, Package, PackageEntry},
+        tex_writer::write_tex,
+        tex_converter::convert_tex,
+        tex_types::{FreeImageFormat, MipmapFormat, Tex, TexFlags, TexFormat, TexHeader, TexImage, TexImageContainerVersion, TexMipmap},
+    };
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("assets.pkg");
+    let cache = root.path().join("backgrounds");
+    let video = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00".to_vec();
+    let texture = video_bytes_to_tex(video.clone(), Some(640), Some(360)).unwrap();
+    let mut encoded = Vec::new();
+    write_tex(&mut encoded, &texture).unwrap();
+    let raw = Tex {
+        header: TexHeader {
+            format: TexFormat::Rgba8888, flags: TexFlags::NONE,
+            texture_width: 1, texture_height: 1, image_width: 1, image_height: 1, unknown: 0,
+        },
+        version: TexImageContainerVersion::V2,
+        image_format: FreeImageFormat::Unknown,
+        images: vec![TexImage { mipmaps: vec![TexMipmap {
+            width: 1, height: 1, format: MipmapFormat::from_tex(TexFormat::Rgba8888, FreeImageFormat::Unknown),
+            lz4: false, decompressed_length: 0, stored_length: 4, condition_json: None, bytes: Some(vec![10, 20, 30, 100]),
+        }] }],
+        animation: None,
+    };
+    let png = convert_tex(&raw).unwrap().bytes.into_owned();
+    let mut package = Package {
+        magic: "PKGV0001".into(),
+        entries: vec![
+            PackageEntry::new("textures/movie.tex".into(), encoded),
+            PackageEntry::new("other.mp4".into(), video.clone()),
+            PackageEntry::new("notes.txt".into(), b"text".to_vec()),
+            PackageEntry::new("images/picture.png".into(), png.clone()),
+        ],
+        data_start: 0,
+    };
+    write_package(&mut fs::File::create(&source).unwrap(), &mut package).unwrap();
+    let version = repkg_core::browser::list(&source).unwrap().version;
+    assert!(cache_resource(&source, "stale", 0, &cache).is_err());
+    assert!(cache_resource(&source, &version, 2, &cache).is_err());
+    assert!(!cache.exists());
+    let texture = cache_resource(&source, &version, 0, &cache).unwrap();
+    assert_eq!(texture.file_name, "movie.mp4");
+    assert_eq!(texture.file_size, video.len() as u64);
+    assert_eq!(fs::read(&texture.file_path).unwrap(), video);
+    let native = cache_resource(&source, &version, 1, &cache).unwrap();
+    assert_eq!(native.file_name, "other.mp4");
+    assert_eq!(native.file_path, texture.file_path);
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+    let image = cache_resource(&source, &version, 3, &cache).unwrap();
+    assert_eq!(image.file_name, "picture.png");
+    assert_eq!(image.file_size, png.len() as u64);
+    assert_eq!(fs::read(&image.file_path).unwrap(), png);
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 2);
 }

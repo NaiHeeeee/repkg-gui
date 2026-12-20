@@ -1,8 +1,8 @@
 <template>
-  <dialog ref="dialog" class="browser m-auto w-[94vw] max-w-7xl rounded-2xl shadow-2xl" :class="{ loaded: version }" aria-labelledby="resource-title" @close="resourceSource = undefined">
+  <dialog ref="dialog" class="browser m-auto w-[94vw] max-w-7xl rounded-2xl shadow-2xl" :class="{ loaded: version }" aria-labelledby="resource-title" @close="resourceSource = undefined" @cancel.prevent="closeBrowser" @keydown="onKeydown">
     <div class="flex items-center gap-3">
       <h2 id="resource-title" class="truncate grow font-semibold" :title="source.name">{{ t('resources.browse') }} · {{ source.name }}</h2>
-      <button type="button" class="btn-close grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]" :aria-label="t('resources.close')" :title="t('resources.close')" @click="dialog?.close()">
+      <button type="button" class="btn-close grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]" :aria-label="t('resources.close')" :title="t('resources.close')" @click="closeBrowser">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
@@ -49,11 +49,12 @@
             <p v-if="!results.length" class="muted p-4 text-center">{{ t('resources.empty') }}</p>
             <div v-for="item in results.slice(page*100, page*100+100)" :key="item.index" class="file-line flex items-center">
               <input v-model="checked" type="checkbox" :value="item.index" :aria-label="item.path">
-              <button class="row flex items-center gap-2" :aria-pressed="current === item.index" :title="item.path" @click="current = item.index">
+              <button class="row flex items-center gap-2" :data-entry-index="item.index" :aria-pressed="current === item.index" :title="item.path" @click="current = item.index">
                 <span class="min-w-0 grow">
                   <span class="block truncate">{{ item.name }}</span>
                   <small v-if="item.parent !== folder" class="block truncate muted">{{ item.parent.slice(folder.length) }}</small>
                 </span>
+                <small v-if="replacements.has(item.index)" class="text-[var(--accent-fg)]">✓</small>
                 <small class="shrink-0 muted tabular-nums">{{ sizeLabel(item.size) }}</small>
               </button>
             </div>
@@ -73,13 +74,15 @@
             <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 16l5-5 5 5 3-3 5 5"/><circle cx="15" cy="9" r="1.5"/></svg>
             {{ t('resources.preview') }}
           </div>
-          <div v-else class="scroll preview">
-          <p class="break-all font-medium" :title="active.path">{{ active.name }}</p>
-          <p class="muted break-all text-xs mt-1 mb-3">{{ active.parent || '/' }}</p>
-          <video v-if="url && player === 'video'" :key="url" :src="url" class="w-full max-h-[35vh] rounded-lg bg-black" controls playsinline preload="metadata" @error="mediaFailed" />
-          <audio v-else-if="url && player === 'audio'" :key="url" :src="url" class="w-full" controls preload="metadata" @error="mediaFailed" />
-          <img v-else-if="url" :src="url" :alt="active?.path" class="w-full object-contain">
-          <pre v-else class="whitespace-pre-wrap break-all text-xs">{{ message }}</pre>
+          <ResourcePreview v-else :entry="active" :path="path" :version="version" :source-name="source.name" />
+          <div v-if="active" class="flex flex-wrap justify-center gap-2 p-2">
+            <template v-if="replacement && replacement.encode">
+              <GlassDropdown v-model="replacementFormat" :label="t('pack.pixel_format')" :options="replacementFormats" />
+              <label class="flex items-center gap-1 text-xs"><input type="checkbox" v-model="replacement.options.lz4">{{ t('pack.lz4') }}</label>
+              <label v-if="/\.gif$/i.test(replacement.source)" class="flex items-center gap-1 text-xs"><input type="checkbox" v-model="replacement.options.noGif">{{ t('pack.first_frame') }}</label>
+            </template>
+            <button type="button" class="glass-effect rounded-md px-3 py-2" :disabled="!!packJob" @click="replaceResource">{{ t('pack.replace') }}</button>
+            <button v-if="replacements.has(active.index)" type="button" class="glass-effect rounded-md px-3 py-2" @click="replacements.delete(active.index)">{{ t('pack.undo') }}</button>
           </div>
           <button v-if="active?.kind === 'tex'" class="btn-blue h-9 px-4 rounded-lg self-center my-2" :disabled="extractionBusy" @click="extract([active.index])">{{ t('resources.convert') }}</button>
         </aside>
@@ -88,6 +91,9 @@
         <button class="h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm transition-colors" :disabled="!results.length || selectedCount === results.length" @click="toggleResults">{{ t('resources.select') }} ({{ results.length }})</button>
         <button class="h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm transition-colors" :disabled="!checked.size" @click="checked.clear()">{{ t('resources.clear') }}</button>
         <button v-if="lastOutput" class="h-9 px-3 rounded-lg btn-green" @click="openExtractPath(lastOutput)">{{ t('buttons.open_extract_folder') }}</button>
+        <span v-if="replacements.size" class="text-xs">{{ t('pack.replacements', { count: replacements.size }) }}</span>
+        <button v-if="replacements.size" class="btn-blue rounded-md px-3 py-2" :disabled="!!packJob" @click="saveReplacements">{{ t('pack.save_as') }}</button>
+        <button v-if="packJob" class="glass-effect rounded-md px-3 py-2" @click="cancelPack">{{ t('buttons.cancel') }}</button>
         <div class="ml-auto flex gap-2">
           <button v-if="textures.length" class="btn-purple h-9 px-3 rounded-lg" :disabled="extractionBusy" @click="extract(textures)">{{ t('resources.batch') }} ({{ textures.length }})</button>
           <button class="btn-blue rounded-lg px-4 h-9" :disabled="!checked.size || extractionBusy" @click="extract()">{{ t('resources.export') }} ({{ checked.size }})</button>
@@ -100,8 +106,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
 import { t, type TranslationKey } from '../i18n';
-import { call, convertFileSrc } from '../lib/desktop';
-import { previewMime } from '../lib/extract-preview';
+import { call, selectFiles } from '../lib/desktop';
+import { invoke } from '@tauri-apps/api/core';
+import { notify } from '../lib/notifications';
+import { cancelPack, mediaExtensions, packJob, runPack, selectPackOutput } from '../lib/packing';
+import { type ResourceEntry } from '../lib/resource-preview';
+import ResourcePreview from './ResourcePreview.vue';
+import GlassDropdown from './GlassDropdown.vue';
 import { openExtractPath, resourceSource, extractionBusy, extractWallpaper, extractPackages, type PackageFile } from '../lib/extraction';
 import { joinPath, type Wallpaper } from '../lib/workshop';
 
@@ -115,7 +126,7 @@ function sizeLabel(bytes: number) {
   return bytes < 1048576 ? (bytes/1024).toFixed(1) + ' KiB' : (bytes/1048576).toFixed(1) + ' MiB';
 }
 const types = ['all','image','tex','audio','video','text','other'];
-const entries = shallowRef<{ index: number; name: string; parent: string; path: string; kind: string; size: number }[]>([]);
+const entries = shallowRef<ResourceEntry[]>([]);
 const version = ref('');
 const lastOutput = ref('');
 const error = ref('');
@@ -125,12 +136,39 @@ const kind = ref('all');
 const page = ref(0);
 const current = ref(-1);
 const active = computed(() => entries.value[current.value]);
+const replacements = ref(new Map<number, { index: number; source: string; encode: boolean; options: { format:number; lz4:boolean; noGif:boolean } }>());
+const replacement = computed(()=>replacements.value.get(current.value));
+const replacementFormats=['RGBA8888','RGB888','RG88','R8'].map((label,i)=>({label,value:['0','1','8','9'][i]}));
+const replacementFormat=computed({
+  get:()=>String(replacement.value?.options.format ?? 0),
+  set:(value:string)=>{if(replacement.value) replacement.value.options.format=Number(value);}
+});
+async function replaceResource() {
+  if (!active.value) return;
+  const index = active.value.index;
+  const source = active.value.kind === 'tex' ? await selectFiles(['tex', ...mediaExtensions]) :
+    await invoke<string | null>('plugin:dialog|open', { options: { multiple: false } });
+  if (typeof source !== 'string') return;
+  replacements.value.set(index, { index, source, encode: entries.value[index].kind === 'tex' && !/\.tex$/i.test(source), options: { format:0, lz4:true, noGif:false } });
+}
+function closeBrowser() {
+  if (packJob.value) return;
+  if (replacements.value.size && !window.confirm(t('pack.discard_replacements'))) return;
+  dialog.value?.close();
+}
+async function saveReplacements() {
+  const ext = /\.mpkg$/i.test(path) ? 'mpkg' : 'pkg';
+  const outputPath = await selectPackOutput(ext, path.replace(/\.m?pkg$/i, '.edited.' + ext));
+  if (!outputPath) return;
+  try {
+    const response = await runPack(jobId=>call('repack_package',{sourcePath:path,version:version.value,outputPath,jobId,replacements:[...replacements.value.values()]}));
+    replacements.value.clear();
+    void notify(response.magic + ' · ' + response.entries + ' ' + t('resources.files'));
+  } catch(error) { void notify(String(error)); }
+}
 const checked = ref(new Set<number>());
 const textures = computed(() => [...checked.value].filter(i => entries.value[i]?.kind === 'tex'));
 const onlyChecked = ref(false);
-const player = ref('');
-const url = ref('');
-const message = ref(t('resources.preview'));
 const folders = computed(() => {
   const dirs = new Set(['']);
   for (const entry of entries.value) {
@@ -168,19 +206,46 @@ function toggleResults() {
 }
 watch([results, page], () => { if (list.value) list.value.scrollTop = 0; });
 watch(results, () => {
-  page.value = 0;
-  if (!results.value.some(e => e.index === current.value)) current.value = -1;
+  const position = results.value.findIndex(e => e.index === current.value);
+  page.value = position < 0 ? 0 : Math.floor(position / 100);
+  if (position < 0) current.value = -1;
 });
+async function onKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  const target = event.target;
+  if (target instanceof Element && target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"], video, audio')) return;
+  if (event.key === ' ' && active.value &&
+      !(target instanceof Element && target.closest('button:not([data-entry-index]), input[type="checkbox"], a[href]'))) {
+    event.preventDefault();
+    const index = active.value.index;
+    if (checked.value.has(index)) checked.value.delete(index);
+    else checked.value.add(index);
+    return;
+  }
+  if (event.key === 'Enter' && active.value && target instanceof Element && target.closest('[data-entry-index]')) {
+    event.preventDefault();
+    (dialog.value?.querySelector('aside.pane button') as HTMLButtonElement | null)?.focus();
+    return;
+  }
+  if (!['ArrowUp', 'ArrowDown'].includes(event.key) || !results.value.length) return;
+  event.preventDefault();
+  const position = results.value.findIndex(e => e.index === current.value);
+  const direction = event.key === 'ArrowDown' ? 1 : -1;
+  const next = position < 0
+    ? Math.min(results.value.length - 1, direction > 0 ? page.value * 100 : (page.value + 1) * 100 - 1)
+    : Math.max(0, Math.min(results.value.length - 1, position + direction));
+  current.value = results.value[next].index;
+  page.value = Math.floor(next / 100);
+  await nextTick();
+  const row = list.value?.querySelector<HTMLButtonElement>('[data-entry-index="' + current.value + '"]');
+  row?.focus({ preventScroll: true });
+  row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 function reset() {
   kind.value = 'all';
   query.value = '';
   onlyChecked.value = false;
-}
-function mediaFailed(event: Event) {
-  if ((event.target as HTMLMediaElement).src !== url.value) return;
-  message.value = t('resources.unsupported');
-  if (url.value.startsWith('blob:')) URL.revokeObjectURL(url.value);
-  url.value = '';
 }
 onMounted(async () => {
   dialog.value?.showModal();
@@ -198,51 +263,9 @@ onMounted(async () => {
   } catch (e) { error.value = String(e); }
 });
 
-let pending = Promise.resolve();
-watch(active, (entry, _, cleanup) => {
-  if (!entry) return;
-  const token = crypto.randomUUID();
-  let opened = false;
-  const release = () => call('close_resource_media', { token }).catch(() => {});
-  const controller = new AbortController();
-  const signal = controller.signal;
-  cleanup(() => {
-    controller.abort();
-    if (opened) void release();
-    if (url.value.startsWith('blob:')) URL.revokeObjectURL(url.value);
-    player.value = '';
-    url.value = '';
-  });
-  message.value = t('resources.loading');
-  pending = pending.then(async () => {
-    if (signal.aborted) return;
-    const args = { path, version: version.value, index: entry.index };
-    if (['tex', 'video', 'audio'].includes(entry.kind)) {
-      opened = await call('open_resource_media', { ...args, token });
-      if (opened) {
-        if (signal.aborted) return release();
-        player.value = entry.kind === 'audio' ? 'audio' : 'video';
-        url.value = convertFileSrc('resource-' + token, 'workshop-preview');
-        return;
-      }
-    }
-    const response = await call('preview_resource', args);
-    if (signal.aborted) return;
-    const bytes = new Uint8Array(response);
-    if (entry.kind === 'text') {
-      message.value = new TextDecoder().decode(bytes) + (entry.size > bytes.length ? '\n… ' + t('resources.truncated') : '');
-      return;
-    }
-    const type = previewMime(bytes);
-    if (!type) throw Error();
-    const blob = new Blob([bytes], { type });
-    if (type === 'video/mp4') player.value = 'video';
-    url.value = URL.createObjectURL(blob);
-  }).catch(() => { if (!signal.aborted) message.value = t('resources.unavailable'); });
-});
-
 function extract(media?: number[]) {
   const selection = { version: version.value, indices: media ?? [...checked.value], mediaOnly: !!media };
+  if (replacements.value.size && !window.confirm(t('pack.discard_replacements'))) return;
   dialog.value?.close();
   if ('id' in source) void extractWallpaper(source, selection);
   else void extractPackages([source], selection);

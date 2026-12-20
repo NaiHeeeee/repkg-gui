@@ -8,8 +8,8 @@
           <button id="wallpaper-mode-btn" type="button" @click="setWallpaperMode(true)" :title="t('window.wallpaper_mode')"
               :aria-label="t('window.wallpaper_mode')" aria-keyshortcuts="F11"
               class="w-8 h-6 flex items-center justify-center hover:bg-[var(--bg-tertiary)] rounded text-[var(--text-secondary)] transition-colors">
-              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                  <path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>
+              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/>
               </svg>
           </button>
           <button id="minimize-btn" @click="windowAction('minimize')" :title="t('window.minimize')" :aria-label="t('window.minimize')"

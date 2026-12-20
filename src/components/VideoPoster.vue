@@ -14,17 +14,36 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { t } from '../i18n';
-import { drawVideoFrame } from '../lib/extract-preview';
+import { drawVideoFrame, paintVideoFrame } from '../lib/extract-preview';
 
-const props = withDefaults(defineProps<{ src: string; maxEdge?: number; fit?: 'cover' | 'contain' }>(), {
+const props = withDefaults(defineProps<{ src: string; maxEdge?: number; fit?: 'cover' | 'contain'; playingVideo?: HTMLVideoElement; animate?: boolean }>(), {
   fit: 'cover'
 });
 const canvas = ref<HTMLCanvasElement>();
 const status = ref<'loading' | 'ready' | 'failed'>('loading');
 
-watch(() => props.src, () => { status.value = 'loading'; });
-watch([canvas, () => props.src], ([target, url], _, cleanup) => {
+watch([() => props.src, () => props.playingVideo], () => { status.value = 'loading'; });
+watch([canvas, () => props.src, () => props.playingVideo, () => !!props.playingVideo && props.animate], ([target, url, playing, animate], _, cleanup) => {
   if (!target || !url) return;
+  if (playing) {
+    let frame = 0;
+    const paint = () => {
+      if (playing.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      if (paintVideoFrame(playing, target, props.maxEdge)) status.value = 'ready';
+      if (animate) frame = requestAnimationFrame(paint);
+    };
+    const ready = () => { cancelAnimationFrame(frame); paint(); };
+    const fail = () => { status.value = 'failed'; cancelAnimationFrame(frame); };
+    playing.addEventListener('loadeddata', ready);
+    playing.addEventListener('error', fail);
+    playing.error ? fail() : ready();
+    cleanup(() => {
+      cancelAnimationFrame(frame);
+      playing.removeEventListener('loadeddata', ready);
+      playing.removeEventListener('error', fail);
+    });
+    return;
+  }
   status.value = 'loading';
   target.width = 16;
   target.height = 9;

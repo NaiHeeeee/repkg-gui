@@ -2,7 +2,7 @@
   <div id="home" ref="home" class="page">
       <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
           <h2 class="page-heading h-9 inline-flex items-center text-2xl font-bold leading-none"><span>{{ t('extract.local_wallpapers') }}</span></h2>
-          <div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 min-[800px]:flex-nowrap">
+          <div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
               <button id="refresh-wallpapers" @click="refresh" :disabled="refreshing" :title="t('buttons.reload')" :aria-label="t('buttons.reload')"
                   class="inline-grid size-9 shrink-0 place-items-center glass-effect hover:bg-[var(--bg-tertiary)] rounded-md transition-colors">
                   <svg :class="{ 'refresh-icon-spinning': refreshing }" class="w-4 h-4 text-[var(--text-primary)]" xmlns="http://www.w3.org/2000/svg"
@@ -40,7 +40,7 @@
                       </svg>
                   </button>
                   <div id="content-rating-dropdown" v-show="filterOpen" @click.stop
-                      class="absolute right-0 top-full mt-1 min-w-full rounded-md shadow-lg z-10">
+                      class="glass-dropdown-menu absolute right-0 top-full mt-1 min-w-full rounded-lg shadow-xl z-30">
                       <div class="p-2 space-y-1">
                           <label
                               class="flex items-center space-x-2 p-2 hover:bg-[var(--bg-tertiary)] rounded cursor-pointer">
@@ -60,6 +60,10 @@
                       </div>
                   </div>
               </div>
+              <GlassDropdown v-model="typeFilter" :label="t('library.type')" :options="typeOptions" />
+              <button type="button" @click="toggleSelectionMode" :aria-pressed="multiSelect" class="sort-btn h-9 px-3 glass-effect rounded-md text-sm">
+                  {{ t('library.multi_select') }}
+              </button>
               <div class="flex shrink-0 items-center gap-2">
                   <button id="sort-by-name" type="button" @click="sort('name')"
                       :aria-pressed="sortKey === 'name'"
@@ -72,6 +76,11 @@
                       class="sort-btn h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm inline-flex items-center gap-1.5">
                       <span>{{ t('buttons.sort_by_date') }}</span>
                       <span v-if="sortKey === 'date'" id="date-sort-arrow" aria-hidden="true" class="sort-arrow text-sm leading-none">{{ sortOrder === 'asc' ? '↑' : '↓' }}</span>
+                  </button>
+                  <button type="button" @click="sort('size')" :aria-pressed="sortKey === 'size'"
+                      class="sort-btn h-9 px-3 glass-effect rounded-md text-sm inline-flex items-center gap-1.5">
+                      {{ t('library.sort_size') }}
+                      <span v-if="sortKey === 'size'" aria-hidden="true">{{ sortOrder === 'asc' ? '↑' : '↓' }}</span>
                   </button>
               </div>
           </div>
@@ -100,7 +109,7 @@
               <p v-if="!wallpapers.length" class="mt-1 text-sm text-[var(--text-secondary)]">{{ t('extract.ensure_path') }}</p>
           </div>
           <WallpaperCard v-for="wallpaper in visibleWallpapers" v-else :key="wallpaper.key" :wallpaper="wallpaper"
-              @select="showDetails" @menu="showMenu" />
+              @select="selectCard" @menu="showMenu" :show-size="sortKey === 'size'" :multi-select="multiSelect" :selected="selectedKeys.has(wallpaper.key)" />
       </div>
       <div id="wallpaper-pagination" :hidden="status !== 'ready' || pageCount < 2" class="mt-6">
           <div class="flex items-center justify-center gap-2 text-sm">
@@ -140,6 +149,14 @@
               </button>
           </div>
       </div>
+      <div v-if="multiSelect" class="library-selection-bar settings-glass rounded-xl shadow-lg" role="group" :aria-label="t('library.multi_select')">
+          <span role="status" class="text-sm">{{ t('library.selected_count', { count: selectedKeys.size }) }}</span>
+          <span v-if="selectedWallpapers.length>1 && !settings['create-folder-per-wallpaper'] && !settings['overwrite-files']" class="text-xs text-[var(--text-secondary)]">{{ t('library.batch_shared_folder') }}</span>
+          <button type="button" class="glass-effect rounded-md px-3 py-2 text-sm" @click="selectAll">{{ t('library.select_all') }}</button>
+          <button type="button" class="glass-effect rounded-md px-3 py-2 text-sm" @click="clearSelection">{{ t('library.clear') }}</button>
+          <button type="button" class="btn-blue rounded-md px-3 py-2 text-sm" :disabled="extractionBusy || !selectedWallpapers.length"
+              @click="extractWallpapers(selectedWallpapers)">{{ t('library.batch_extract') }}</button>
+      </div>
       <WallpaperMenu v-if="menu" :selection="menu" @close="menu = null" />
   </div>
 </template>
@@ -150,14 +167,23 @@ import { language, t } from '../i18n';
 import { showDetails } from '../lib/details';
 import type { CardSelection } from '../lib/details';
 import { nextSortState, sortWallpapers, type LibrarySortKey } from '../lib/library-sort';
+import { filterWallpapers, wallpaperTypes, type WallpaperType } from '../lib/library-filter';
+import { extractionBusy, extractWallpapers } from '../lib/extraction';
+import { refreshExtractedIndex } from '../lib/extracted-index';
 import { saveSetting, settings } from '../lib/settings';
 import { loadWallpapers as load, status, loadError, scanErrors, wallpapers } from '../lib/workshop';
 import SpinnerIcon from './SpinnerIcon.vue';
+import GlassDropdown from './GlassDropdown.vue';
 import WallpaperCard from './WallpaperCard.vue';
 import WallpaperMenu from './WallpaperMenu.vue';
 
 const home = ref<HTMLElement>();
 const search = ref('');
+const typeFilter = ref<WallpaperType>('scene');
+const typeOptions = computed(() => wallpaperTypes.map(value => ({ value, label: t(`library.type_${value}`) })));
+const multiSelect = ref(false);
+const selectedKeys = ref(new Set<string>());
+let anchorKey: string | undefined;
 const allRatings = ['everyone', 'questionable', 'mature'];
 const ratings = ref([...allRatings]);
 const filterOpen = ref(false);
@@ -169,18 +195,55 @@ const page = ref(1);
 const perPage = 24;
 let refreshTimer: number | undefined;
 
-const matching = computed(() => {
-  const term = search.value.trim().toLowerCase();
-  const filterRating = ratings.value.length > 0 && ratings.value.length < allRatings.length;
-  const filtered = wallpapers.value.filter(wallpaper => {
-    const matchesSearch = wallpaper.name.toLowerCase().includes(term) ||
-      wallpaper.id.toLowerCase().includes(term) ||
-      wallpaper.workshopId?.includes(term);
-    const matchesRating = !filterRating || ratings.value.includes(wallpaper.contentRating?.toLowerCase() ?? '');
-    return matchesSearch && matchesRating;
-  });
-  return sortWallpapers(filtered, sortKey.value, sortOrder.value, language.value);
-});
+const matching = computed(() => sortWallpapers(
+  filterWallpapers(wallpapers.value, search.value, typeFilter.value, ratings.value),
+  sortKey.value, sortOrder.value, language.value,
+));
+const selectedWallpapers = computed(() => wallpapers.value.filter(wallpaper => selectedKeys.value.has(wallpaper.key)));
+
+function clearSelection() {
+  selectedKeys.value.clear();
+  anchorKey = undefined;
+}
+
+function toggleSelectionMode() {
+  multiSelect.value = !multiSelect.value;
+  if (!multiSelect.value) clearSelection();
+}
+
+function selectAll() {
+  selectedKeys.value = new Set([...selectedKeys.value, ...matching.value.map(wallpaper => wallpaper.key)]);
+}
+
+function selectCard(selection: CardSelection, event: MouseEvent) {
+  if (!multiSelect.value && !event.ctrlKey && !event.shiftKey) {
+    anchorKey = selection.wallpaper.key;
+    showDetails(selection);
+    return;
+  }
+  multiSelect.value = true;
+  const key = selection.wallpaper.key;
+  const keys = matching.value.map(wallpaper => wallpaper.key);
+  const start = anchorKey ? keys.indexOf(anchorKey) : -1;
+  const end = keys.indexOf(key);
+  if (event.shiftKey && start !== -1 && end !== -1) {
+    for (const rangeKey of keys.slice(Math.min(start, end), Math.max(start, end) + 1)) {
+      selectedKeys.value.add(rangeKey);
+    }
+  } else {
+    if (selectedKeys.value.has(key)) selectedKeys.value.delete(key);
+    else selectedKeys.value.add(key);
+    anchorKey = key;
+  }
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && multiSelect.value && home.value?.classList.contains('active') &&
+      !document.querySelector('dialog:modal')) {
+    toggleSelectionMode();
+  }
+}
+
 const pageCount = computed(() => Math.ceil(matching.value.length / perPage));
 const visibleWallpapers = computed(() => matching.value.slice((page.value - 1) * perPage, page.value * perPage));
 
@@ -199,7 +262,7 @@ function sort(key: LibrarySortKey) {
 async function refresh() {
   if (refreshing.value) return;
   refreshing.value = true;
-  await load();
+  await Promise.all([load(), refreshExtractedIndex()]);
   refreshTimer = window.setTimeout(() => { refreshing.value = false; }, 1000);
 }
 
@@ -213,13 +276,25 @@ function closeFilter() {
   filterOpen.value = false;
 }
 
-watch([search, ratings, wallpapers], resetPage);
+watch([search, ratings, typeFilter, wallpapers], resetPage);
+watch(wallpapers, items => {
+  const keys = new Set(items.map(wallpaper => wallpaper.key));
+  selectedKeys.value = new Set([...selectedKeys.value].filter(key => keys.has(key)));
+  if (anchorKey && !keys.has(anchorKey)) anchorKey = undefined;
+});
 watch(page, () => {
   if (home.value) home.value.scrollTop = 0;
 });
-onMounted(() => document.addEventListener('click', closeFilter));
+onMounted(() => {
+  document.addEventListener('click', closeFilter);
+  document.addEventListener('keydown', onKeydown);
+  window.addEventListener('focus', refreshExtractedIndex);
+  void refreshExtractedIndex();
+});
 onUnmounted(() => {
   document.removeEventListener('click', closeFilter);
+  document.removeEventListener('keydown', onKeydown);
+  window.removeEventListener('focus', refreshExtractedIndex);
   window.clearTimeout(refreshTimer);
 });
 </script>

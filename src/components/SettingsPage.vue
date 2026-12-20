@@ -81,6 +81,14 @@
                           </div>
                       </div>
                       <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('workshop.hint') }}</p>
+                      <div v-if="isDesktop()" class="mt-3 border-t border-[var(--border-subtle)] pt-3">
+                        <p class="text-sm font-medium mb-2">{{ t('workshop.myprojects') }}</p>
+                        <p v-if="!myProjectPaths.length" class="text-xs text-[var(--text-secondary)]">{{ t('workshop.myprojects_missing') }}</p>
+                        <div v-for="path in myProjectPaths" :key="path" class="flex items-center gap-2 mb-1">
+                          <input :value="path" readonly class="workshop-path-input min-w-0 flex-1 rounded-md glass-effect border border-[var(--border-color)] text-sm" :aria-label="t('workshop.myprojects')">
+                          <button type="button" class="glass-effect rounded-md px-3 py-2 shrink-0" @click="openFolder(path)">{{ t('buttons.open_wallpaper_folder') }}</button>
+                        </div>
+                      </div>
                   </div>
               </div>
           </div>
@@ -284,12 +292,12 @@ import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue';
 import { language, languages, t } from '../i18n';
 import type { Language } from '../i18n';
 import { isDesktop } from '../lib/desktop';
-import { chooseFolder } from '../lib/extraction';
+import { chooseFolder, openFolder } from '../lib/extraction';
 import { notify } from '../lib/notifications';
 import { extractFilterModes, getWorkshopPathRevision, importLegacySettings, resetSettingsToDefaults, saveSetting, settings } from '../lib/settings';
 import { canDownloadInstaller, downloadInstaller, checkForUpdates, checking, openRelease, openUpdateDialog, releaseUrl, updateRelease, updateStatus, version } from '../lib/updates';
-import { completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
-import { useWindowBackdrop } from '../lib/window-backdrop';
+import { myProjectPaths, completeWorkshopPath, dedupePaths, discoverWorkshopPaths, loadWallpapers, saveWorkshopPaths, savingWorkshopPaths } from '../lib/workshop';
+import { useSystemTheme, useWindowBackdrop } from '../lib/window-backdrop';
 import GlassSettings from './GlassSettings.vue';
 import BackgroundSettings from './BackgroundSettings.vue';
 import repkgNotices from '../../src-tauri/crates/repkg-core/THIRD-PARTY-NOTICES.txt?raw';
@@ -351,9 +359,7 @@ const makeWorkshopRow = (value = '') => ({ id: nextWorkshopRowId++, value });
 const toWorkshopRows = (paths: readonly string[]) => (paths.length ? paths : ['']).map(makeWorkshopRow);
 const workshopPaths = ref(toWorkshopRows(settings['workshop-paths']));
 const scanning = ref(false);
-const systemTheme = matchMedia('(prefers-color-scheme: dark)');
-const systemDark = ref(systemTheme.matches);
-const dark = computed(() => settings.theme === 'dark' || (settings.theme === 'system' && systemDark.value));
+const dark = useSystemTheme();
 
 const { unsupported: backdropUnsupported, wallpaperState, wallpaperVisible } = useWindowBackdrop(dark);
 
@@ -367,10 +373,6 @@ watchEffect(() => {
 watch(() => settings['workshop-paths'], value => {
   workshopPaths.value = toWorkshopRows(value);
 }, { deep: true });
-
-function updateSystemTheme(event: MediaQueryListEvent) {
-  systemDark.value = event.matches;
-}
 
 function closeLanguage() {
   languageOpen.value = false;
@@ -430,11 +432,9 @@ async function saveWorkshop() {
 }
 
 onMounted(() => {
-  systemTheme.addEventListener('change', updateSystemTheme);
   document.addEventListener('click', closeLanguage);
 });
 onUnmounted(() => {
-  systemTheme.removeEventListener('change', updateSystemTheme);
   document.removeEventListener('click', closeLanguage);
 });
 </script>

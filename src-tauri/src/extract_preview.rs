@@ -10,6 +10,22 @@ use std::path::Path;
 use std::sync::Mutex;
 use tauri::http::{Request, Response};
 
+static TEX_PREVIEW: Mutex<Option<(String, repkg_core::browser::Media)>> = Mutex::new(None);
+
+#[tauri::command]
+pub(crate) async fn open_tex_preview(path: String, token: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(media) = repkg_core::browser::open_tex_video(Path::new(&path)).map_err(|e| e.to_string())? else { return Ok(false) };
+        *TEX_PREVIEW.lock().map_err(|e| e.to_string())? = Some((token, media));
+        Ok(true)
+    }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub(crate) fn close_tex_preview(token: String) {
+    if let Ok(mut session) = TEX_PREVIEW.lock() {
+        if session.as_ref().is_some_and(|(key, _)| key == &token) { *session = None; }
+    }
+}
 static PLAYBACK: Mutex<Option<(String, repkg_core::browser::Media)>> = Mutex::new(None);
 
 #[tauri::command]
@@ -33,12 +49,16 @@ pub(crate) fn close_resource_media(token: String) {
 
 pub(crate) fn serve_media(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let missing = || Response::builder().status(404).body(Vec::new()).unwrap();
-    let Ok(mut session) = PLAYBACK.lock() else { return missing() };
+    let (storage, prefix) = if request.uri().path().starts_with("/tex-preview-") { (&TEX_PREVIEW, "/tex-preview-") } else { (&PLAYBACK, "/resource-") };
+    let Ok(mut session) = storage.lock() else { return missing() };
     let Some((token, media)) = session.as_mut() else { return missing() };
-    if request.uri().path().strip_prefix("/resource-") != Some(token.as_str()) { return missing() }
+    if request.uri().path().strip_prefix(prefix) != Some(token.as_str()) { return missing() }
     let (length, mime) = (media.length, media.mime);
-    media.read(|file| crate::workshop_preview::serve_media(request, file, length, mime))
-        .unwrap_or_else(|_| missing())
+    let mut response = media.read(|file| crate::workshop_preview::serve_media(request, file, length, mime))
+        .unwrap_or_else(|_| missing());
+    // The private token is checked above. Allow the app to copy a decoded video TEX frame to canvas.
+    response.headers_mut().insert("Access-Control-Allow-Origin", "*".parse().unwrap());
+    response
 }
 
 const PREVIEW_EDGE: u32 = 720;
@@ -75,6 +95,7 @@ fn preview(path: &Path) -> Option<PreviewImage> {
     match extension.as_str() {
         "tex" => render_tex_preview(&mut BufReader::new(File::open(path).ok()?), PREVIEW_EDGE).ok(),
         "pkg" | "mpkg" => package_preview(path, extension == "mpkg"),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => render_image_preview(read_bounded(path, MAX_PREVIEW_BYTES)?, &extension, PREVIEW_EDGE).ok(),
         _ => None,
     }
 }
@@ -231,8 +252,37 @@ mod tests {
         let expected =
             render_tex_preview(&mut File::open(&texture).unwrap(), PREVIEW_EDGE).unwrap();
         assert_eq!(preview(&texture).unwrap().bytes, expected.bytes);
-        assert!(preview(&source).is_none());
+        assert!(preview(&source).is_some());
         fs::write(&texture, b"broken texture").unwrap();
         assert!(preview(&texture).is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn resource_media_allows_canvas_only_for_current_token() {
+    use repkg_core::package::{write_package, Package, PackageEntry};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("video.pkg");
+    let bytes = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00".to_vec();
+    let mut package = Package {
+        magic: "PKGV0001".into(),
+        entries: vec![PackageEntry::new("movie.mp4".into(), bytes.clone())],
+        data_start: 0,
+    };
+    write_package(&mut File::create(&path).unwrap(), &mut package).unwrap();
+    let version = repkg_core::browser::list(&path).unwrap().version;
+    let media = repkg_core::browser::open_media(&path, &version, 0).unwrap().unwrap();
+    let token = "canvas-test";
+    *PLAYBACK.lock().unwrap() = Some((token.into(), media));
+    let request = |path: &str| Request::builder().uri(path).header("Range", "bytes=0-3").body(Vec::new()).unwrap();
+    let response = serve_media(request("/resource-other"));
+    assert_eq!(response.status(), 404);
+    assert!(response.headers().get("Access-Control-Allow-Origin").is_none());
+    let response = serve_media(request("/resource-canvas-test"));
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers()["Access-Control-Allow-Origin"], "*");
+    assert_eq!(response.body().as_slice(), &bytes[..4]);
+    close_resource_media(token.into());
+    assert_eq!(serve_media(request("/resource-canvas-test")).status(), 404);
 }

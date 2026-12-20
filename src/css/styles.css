@@ -1202,3 +1202,90 @@ button,
   opacity: 0;
   transform: translateY(10px) scale(0.97);
 }
+
+.library-selection-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 16px auto 0;
+  padding: 10px 14px;
+}
+.wallpaper-extracted-badge, .wallpaper-selection-mark {
+  position: absolute;
+  top: 8px;
+  z-index: 1;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+}
+.wallpaper-extracted-badge {
+  left: 8px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.wallpaper-selection-mark {
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.wallpaper-selection-mark.checked {
+  background: var(--accent-fg);
+  color: var(--bg-primary);
+}
+.wallpaper-card[aria-pressed="true"] > div {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: 2px;
+}
+
+#home select option {
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+}
+
+.resource-inspection-viewport {
+  max-height: 35vh;
+  overflow: auto;
+}
+.resource-inspection-media {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 35vh;
+  object-fit: contain;
+  margin-inline: auto;
+}
+.resource-actual-size .resource-inspection-media {
+  max-width: none;
+  max-height: none;
+  margin-inline: 0;
+}
+.resource-checker {
+  --checker-base: #fff;
+  --checker-square: #d8dde3;
+  background-color: var(--checker-base);
+  background-image: conic-gradient(var(--checker-square) 25%, transparent 0 50%, var(--checker-square) 0 75%, transparent 0);
+  background-size: 20px 20px;
+}
+html.dark .resource-checker {
+  --checker-base: #252830;
+  --checker-square: #414650;
+}
+
+.wallpaper-size-badge { position: absolute; bottom: 4rem; right: .5rem; background: rgba(0,0,0,.7); color: white; padding: .22rem .48rem; border-radius: .4rem; font-size: .75rem; font-variant-numeric: tabular-nums; }
+.wallpaper-metadata > div { display: grid; grid-template-columns: minmax(4.5rem, 30%) 1fr; gap: .5rem; }
+.wallpaper-metadata dt { color: var(--text-secondary); }
+.wallpaper-metadata dd { margin: 0; overflow-wrap: anywhere; }
+.glass-dropdown-menu { background: var(--bg-secondary); border: 1px solid var(--border-color); }
+.glass-dropdown-menu button[aria-selected="true"] { background: var(--accent-wash); color: var(--accent-fg); }

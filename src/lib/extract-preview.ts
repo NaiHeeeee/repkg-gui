@@ -1,4 +1,4 @@
-import { call } from './desktop';
+import { call, convertFileSrc } from './desktop';
 
 let pending = Promise.resolve();
 
@@ -6,6 +6,18 @@ export function loadExtractPreview(path: string, signal: AbortSignal): Promise<B
   // Serialize decoding so a large drop cannot load several video textures at once.
   const preview = pending.then(async () => {
     if (signal.aborted) return null;
+    if (/\.tex$/i.test(path)) {
+      const token = crypto.randomUUID();
+      const opened = await call('open_tex_preview', { path, token }).catch(() => false);
+      if (opened === true) {
+        try {
+          if (signal.aborted) return null;
+          const canvas = document.createElement('canvas');
+          if (!await drawVideoFrame(convertFileSrc('tex-preview-' + token, 'workshop-preview'), canvas, signal)) return null;
+          return await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+        } finally { await call('close_tex_preview', { token }).catch(() => {}); }
+      }
+    }
     const response = await call('render_extract_preview', { path });
     if (signal.aborted) return null;
     const bytes = Array.isArray(response) ? Uint8Array.from(response) : new Uint8Array(response);
@@ -41,6 +53,23 @@ export async function videoThumbnail(source: Blob, signal: AbortSignal): Promise
 
 let frameQueue = Promise.resolve();
 
+export function paintVideoFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement, maxEdge = 720) {
+  if (!video.videoWidth || !video.videoHeight) return false;
+  const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+  const width = Math.max(1, Math.round(video.videoWidth * scale));
+  const height = Math.max(1, Math.round(video.videoHeight * scale));
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (!context) return false;
+  try {
+    context.drawImage(video, 0, 0, width, height);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function drawVideoFrame(url: string, canvas: HTMLCanvasElement, signal: AbortSignal, maxEdge = 720) {
   const frame = frameQueue.then(() => signal.aborted ? false : decodeFrame(url, canvas, signal, maxEdge));
   frameQueue = frame.then(() => {}, () => {});
@@ -51,6 +80,7 @@ async function decodeFrame(url: string, canvas: HTMLCanvasElement, signal: Abort
   const video = document.createElement('video');
   video.preload = 'auto';
   video.muted = true;
+  if (/^https?:\/\/workshop-preview\.localhost\//.test(url)) video.crossOrigin = 'anonymous';
   try {
     const hasFrame = await new Promise<boolean>(resolve => {
       const finish = (ready: boolean) => {
@@ -66,14 +96,7 @@ async function decodeFrame(url: string, canvas: HTMLCanvasElement, signal: Abort
       signal.addEventListener('abort', fail, { once: true });
       video.src = url;
     });
-    if (!hasFrame || signal.aborted || !video.videoWidth || !video.videoHeight) return false;
-    const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    const context = canvas.getContext('2d');
-    if (!context) return false;
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    return true;
+    return hasFrame && !signal.aborted && paintVideoFrame(video, canvas, maxEdge);
   } finally {
     video.removeAttribute('src');
     video.load();

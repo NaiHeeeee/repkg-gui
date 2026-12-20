@@ -1,5 +1,5 @@
 <template>
-  <button ref="card" type="button" class="wallpaper-card cursor-pointer text-left" :aria-label="wallpaper.name"
+  <button ref="card" type="button" class="wallpaper-card cursor-pointer text-left" :aria-label="extractedPath(wallpaper) ? wallpaper.name + ' · ' + t('library.extracted') : wallpaper.name" :aria-pressed="multiSelect ? selected : undefined"
     @click="select" @contextmenu.prevent="openMenu" @mouseenter="hovering = true" @mouseleave="hovering = false"
     @keydown.shift.f10.prevent="openMenu">
     <div class="aspect-square bg-[var(--bg-tertiary)] rounded-lg overflow-hidden relative">
@@ -18,6 +18,11 @@
       <div v-else class="w-full h-full flex items-center justify-center text-[var(--text-secondary)]">
         <SpinnerIcon class="w-12 h-12" />
       </div>
+      <span v-if="extractedPath(wallpaper)" class="wallpaper-extracted-badge">{{ t('library.extracted') }}</span>
+      <span v-if="showSize" class="wallpaper-size-badge">{{ formatSize(wallpaper.sizeBytes ?? wallpaper.pkgSize) }}</span>
+      <span v-if="multiSelect" class="wallpaper-selection-mark" :class="{ checked: selected }" aria-hidden="true">
+        <svg v-if="selected" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12 4 4L19 6" /></svg>
+      </span>
       <div class="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-black/80 via-black/50 to-transparent flex items-center justify-center px-3 pb-1">
         <p class="text-white text-sm leading-5 font-medium text-center line-clamp-2 break-words w-full">{{ wallpaper.name }}</p>
       </div>
@@ -28,14 +33,17 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { loadWallpaperPreview } from '../lib/workshop';
+import { formatSize } from '../lib/format-size';
+import { extractedPath } from '../lib/extracted-index';
+import { t } from '../i18n';
 import type { Wallpaper } from '../lib/workshop';
 import type { CardSelection } from '../lib/details';
 import VideoPoster from './VideoPoster.vue';
 import SpinnerIcon from './SpinnerIcon.vue';
 
-const { wallpaper } = defineProps<{ wallpaper: Wallpaper }>();
+const { wallpaper } = defineProps<{ wallpaper: Wallpaper; multiSelect?: boolean; selected?: boolean; showSize?: boolean }>();
 const emit = defineEmits<{
-  select: [selection: CardSelection];
+  select: [selection: CardSelection, event: MouseEvent];
   menu: [selection: CardSelection, event: MouseEvent | KeyboardEvent];
 }>();
 const card = ref<HTMLButtonElement>();
@@ -45,8 +53,8 @@ const preview = shallowRef<Awaited<ReturnType<typeof loadWallpaperPreview>>>();
 const failed = ref(false);
 let observer: IntersectionObserver | undefined;
 
-function select() {
-  if (card.value) emit('select', { wallpaper, anchor: card.value });
+function select(event: MouseEvent) {
+  if (card.value) emit('select', { wallpaper, anchor: card.value }, event);
 }
 
 function openMenu(event: MouseEvent | KeyboardEvent) {
