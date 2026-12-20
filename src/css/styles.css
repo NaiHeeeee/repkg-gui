@@ -565,8 +565,10 @@ html[data-glass-strength="strong"] {
 
 /* L0 navigation */
 html:not(.glass-disabled) {
-  --sidebar-width: 5.5rem;
-  --rail-gap: 0.75rem;
+  --rail-width: 4.5rem;
+  --rail-gap: clamp(1rem, 2vw, 1.5rem);
+  --sidebar-width: calc(var(--rail-width) + var(--rail-gap));
+  --workspace-inset-block: calc(var(--titlebar-height) + 0.25rem);
 }
 
 html:not(.glass-disabled) #titlebar > :first-child {
@@ -574,7 +576,7 @@ html:not(.glass-disabled) #titlebar > :first-child {
 }
 
 html:not(.glass-disabled) .app-layout > aside {
-  margin-block: calc(var(--titlebar-height) + 0.25rem);
+  margin-block: var(--workspace-inset-block);
   margin-left: var(--rail-gap);
   padding: 0.75rem;
   border: 1px solid var(--glass-border);
@@ -585,6 +587,17 @@ html:not(.glass-disabled) .app-layout > aside {
   background-image: var(--glass-gloss);
   backdrop-filter: blur(calc(var(--glass-blur) * 0.8)) saturate(1.3);
   box-shadow: inset 0 1px var(--glass-edge-highlight), var(--glass-shadow);
+}
+
+html:not(.glass-disabled) .app-layout > main {
+  margin-block: var(--workspace-inset-block);
+}
+
+html:not(.glass-disabled) .app-layout .page {
+  padding-block: 0.75rem;
+  padding-left: var(--rail-gap);
+  padding-right: calc(var(--rail-gap) - 6px);
+  scrollbar-gutter: stable;
 }
 
 html:not(.glass-disabled) .app-layout > aside .nav-link {
@@ -663,6 +676,13 @@ html:not(.glass-disabled) :is(.sort-btn, .language-option, #settings .theme-btn)
   border-color: transparent;
   color: var(--accent-text);
   box-shadow: inset 0 1px var(--glass-highlight), 0 1px 4px var(--glass-shadow-ink);
+}
+
+#background-picker .picker-candidate[aria-pressed="true"],
+html:not(.glass-disabled) #background-picker .picker-candidate[aria-pressed="true"] {
+  border-color: var(--accent-fg);
+  background-color: var(--accent-wash);
+  box-shadow: inset 0 0 0 1px var(--accent-fg);
 }
 
 #settings .toggle-switch {

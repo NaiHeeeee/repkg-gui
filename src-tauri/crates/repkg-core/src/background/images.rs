@@ -489,10 +489,12 @@ fn rgba_to_rgb(raw: &[u8]) -> Vec<u8> {
 
 fn thumbnail_rgba(rgba: &RgbaImage) -> io::Result<Vec<u8>> {
     let (w, h) = rgba.dimensions();
-    let scale = (240.0 / w as f64).min(135.0 / h as f64);
+    let scale = (640.0 / w as f64).min(360.0 / h as f64).min(1.0);
     let tw = (w as f64 * scale).round().max(1.) as u32;
     let th = (h as f64 * scale).round().max(1.) as u32;
-    let rgb = if w > tw && h > th {
+    let rgb = if w == tw && h == th {
+        rgba_to_rgb(rgba.as_raw())
+    } else if w > tw && h > th {
         let raw = rgba.as_raw();
         let step_x = (w / (tw * 4)).max(1) as usize;
         let step_y = (h / (th * 4)).max(1) as usize;
@@ -532,7 +534,7 @@ fn thumbnail_rgba(rgba: &RgbaImage) -> io::Result<Vec<u8>> {
         rgba_to_rgb(thumb.as_raw())
     };
     let mut bytes = Vec::new();
-    JpegEncoder::new_with_quality(&mut bytes, 82)
+    JpegEncoder::new_with_quality(&mut bytes, 86)
         .write_image(&rgb, tw, th, ExtendedColorType::Rgb8)
         .map_err(io::Error::other)?;
     Ok(bytes)
