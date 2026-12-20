@@ -80,6 +80,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val extractedStore = ExtractedWallpaperStore.getInstance(appContext)
     private val taskHistory = com.naihe.repkggui.core.TaskHistory(appContext)
     val taskRecords = taskHistory.records
+    val wallpaperCollections = com.naihe.repkggui.core.WallpaperCollections(appContext)
 
     val settings: StateFlow<AppSettings> = settingsStore.settingsFlow.stateIn(
         scope = viewModelScope,

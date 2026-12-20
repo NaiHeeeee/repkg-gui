@@ -12,7 +12,7 @@
               <path d="m6 6 12 12M18 6 6 18"/>
           </svg>
       </button>
-      <div class="flex items-start gap-4 mb-4">
+      <div class="flex shrink-0 items-start gap-4 pb-3 border-b border-[var(--border-subtle)]">
           <video v-if="preview?.video" ref="previewVideo" id="details-video" :src="preview.url" class="w-24 h-24 shrink-0 object-cover rounded-xl" muted loop playsinline />
           <img v-else-if="preview" id="details-img" :src="preview.url" alt=""
               class="w-24 h-24 shrink-0 object-cover rounded-xl bg-[var(--bg-tertiary)]">
@@ -29,13 +29,14 @@
                       <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>
                   </svg>
               </button>
-              <p id="details-copy-status" :data-error="copyStatus === 'failed' ? '' : undefined" class="text-xs min-h-4 mt-1" role="status">{{ copyStatus ? t(copyStatus === 'failed' ? 'wallpapers.id_copy_failed' : 'wallpapers.id_copied') : '' }}</p>
+              <p v-if="copyStatus" id="details-copy-status" :data-error="copyStatus === 'failed' ? '' : undefined" class="text-xs mt-1" role="status">{{ t(copyStatus === 'failed' ? 'wallpapers.id_copy_failed' : 'wallpapers.id_copied') }}</p>
               <div id="details-contentrating" :hidden="!ratingText"
-                  class="text-xs text-[var(--text-secondary)] settings-glass rounded-xl px-2 py-0.5 inline-block">{{ ratingText }}
+                  class="mt-2 text-xs text-[var(--text-secondary)] settings-glass rounded-xl px-2 py-0.5 inline-block">{{ ratingText }}
               </div>
           </div>
       </div>
-      <dl v-if="selected" class="wallpaper-metadata mb-4 grid gap-2 rounded-lg settings-glass p-3 text-sm">
+      <div ref="drawerContent" class="details-content flex-1 min-h-0 overflow-y-auto overscroll-contain pt-3 pr-1">
+      <dl v-if="selected" class="wallpaper-metadata mb-3 grid gap-2 rounded-lg settings-glass p-3 text-sm">
           <div><dt>{{ t('library.type') }}</dt><dd>{{ typeText }}</dd></div>
           <div><dt>{{ t('library.sort_size') }}</dt><dd>{{ formatSize(selected.sizeBytes ?? selected.pkgSize) }}</dd></div>
           <div><dt>{{ t('library.author') }}</dt><dd>{{ authorName || (authorLoading ? t('resources.loading') : '—') }}</dd></div>
@@ -45,6 +46,16 @@
           <div><dt>{{ t('library.modified') }}</dt><dd>{{ selected.modifiedDate ? new Date(selected.modifiedDate).toLocaleString() : '—' }}</dd></div>
           <details v-if="selected.description"><summary>{{ t('library.description') }}</summary><p class="mt-2 whitespace-pre-wrap break-words">{{ selected.description }}</p></details>
       </dl>
+      <div v-if="selected" class="settings-glass rounded-lg p-3 mb-4 space-y-2">
+          <button type="button" class="glass-effect w-full rounded-md p-2 text-sm" :aria-pressed="!!collections[selected.key]?.favorite" @click="toggleFavorite(selected.key)">
+              {{ collections[selected.key]?.favorite ? '★ ' + t('collections.unfavorite') : '☆ ' + t('collections.favorite') }}
+          </button>
+          <form class="flex items-center gap-2" @submit.prevent="setCollectionGroup(selected.key, groupInput)">
+              <input v-model="groupInput" type="text" maxlength="80" :placeholder="t('collections.group')" :aria-label="t('collections.group')" class="glass-effect min-w-0 grow rounded-md p-2 text-sm" list="wallpaper-groups">
+              <datalist id="wallpaper-groups"><option v-for="group in groups" :key="group" :value="group" /></datalist>
+              <button type="submit" class="glass-effect rounded-md px-3 py-2 text-sm">{{ t('buttons.save') }}</button>
+          </form>
+      </div>
       <div class="grid gap-2">
           <div class="p-4 settings-glass rounded-lg border border-[var(--border-color)]">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -75,6 +86,7 @@
           <button v-if="selected && selected.pkgSize !== null" id="import-wallpaper-editor-btn" :disabled="importing" @click="selected && importWallpaper(selected)" class="w-full py-3 rounded-lg btn-purple"
               >{{ t(importing ? 'messages.importing' : 'buttons.import_wallpaper_editor') }}</button>
       </div>
+      </div>
   </div>
 </template>
 
@@ -83,12 +95,16 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import { openPicker } from '../lib/wallpaper-background';
 import { t } from '../i18n';
 import type { TranslationKey } from '../i18n';
-import { drawerOpen, detailsAnchor, closeDetails, selected } from '../lib/details';
+import { drawerOpen, detailsAnchor, closeDetails, selected, fitDetailsPanel } from '../lib/details';
 import { resourceSource, chooseExtractPath, restoreExtractPaths, extractWallpaper, extracting, extractionBusy, importWallpaper, importing, openExtractPath, openFolder, openLastExtraction } from '../lib/extraction';
 import { saveSetting, settings } from '../lib/settings';
 import { extractedPath } from '../lib/extracted-index';
 import { formatSize } from '../lib/format-size';
 import { loadWallpaperPreview, loadWallpaperAuthor } from '../lib/workshop';
+import { collections, toggleFavorite, setCollectionGroup } from '../lib/library-collections';
+const groupInput = ref('');
+const groups = computed(() => [...new Set(Object.values(collections.value).flatMap(entry => entry.group ? [entry.group] : []))]);
+watch(selected, item => { groupInput.value = item ? collections.value[item.key]?.group ?? '' : ''; });
 
 const typeText = computed(() => {
   const type = selected.value?.type;
@@ -106,6 +122,7 @@ watch(() => drawerOpen.value ? selected.value : undefined, async (item, _, clean
   if (!cancelled) { authorName.value = name ?? ''; authorLoading.value = false; }
 });
 const drawer = ref<HTMLElement>();
+const drawerContent = ref<HTMLElement>();
 const closeButton = ref<HTMLButtonElement>();
 const previewVideo = ref<HTMLVideoElement>();
 const preview = shallowRef<Awaited<ReturnType<typeof loadWallpaperPreview>>>();
@@ -170,31 +187,13 @@ async function positionDrawer() {
   const topLimit = titlebar?.getBoundingClientRect().bottom ?? 0;
   const bottomLimit = clientHeight - gap;
   const rect = anchor.getBoundingClientRect();
-  const rows = cards.filter((_, index) => index % columns === 0)
-    .map(card => card.getBoundingClientRect());
-  const anchorRow = Math.floor(index / columns);
-  const close = closeButton.value;
-  const minimumHeight = close ? close.offsetHeight + 2 * close.offsetTop : 0;
-  let top = Math.max(topLimit, Math.min(rect.top, bottomLimit - minimumHeight));
   const sideWidth = openOnLeft ? rect.left - 2 * gap : clientWidth - rect.right - 2 * gap;
 
   panel.style.setProperty('--details-side-width', sideWidth + 'px');
   panel.style.height = 'auto';
   const contentHeight = panel.getBoundingClientRect().height;
-  const lowerRow = rows.slice(anchorRow).find(row => row.bottom >= top + contentHeight);
-  let bottom = Math.min(bottomLimit, (lowerRow ?? rows[rows.length - 1]).bottom);
-
-  if (!lowerRow || lowerRow.bottom > bottomLimit) {
-    const upperBottom = Math.min(bottomLimit, rect.bottom);
-    const upperRow = rows.slice(0, anchorRow + 1).reverse().find(row => row.top <= upperBottom - contentHeight);
-    const upperTop = Math.max(topLimit, (upperRow ?? rows[0]).top);
-    if (upperBottom - upperTop > bottom - top) {
-      top = upperTop;
-      bottom = upperBottom;
-    }
-  }
-
-  panel.style.height = Math.min(bottomLimit - top, Math.max(minimumHeight, bottom - top)) + 'px';
+  const { top, height } = fitDetailsPanel(rect.top, contentHeight, topLimit + gap, bottomLimit);
+  panel.style.height = height + 'px';
   const { offsetWidth } = panel;
   const left = openOnLeft ? rect.left - gap - offsetWidth : rect.right + gap;
   panel.style.left = Math.max(gap, Math.min(left, clientWidth - gap - offsetWidth)) + 'px';
@@ -224,7 +223,7 @@ watch(drawerOpen, async open => {
   copyStatus.value = undefined;
   await positionDrawer();
   if (!drawerOpen.value) return;
-  if (drawer.value) drawer.value.scrollTop = 0;
+  if (drawerContent.value) drawerContent.value.scrollTop = 0;
   closeButton.value?.focus({ preventScroll: true });
 });
 

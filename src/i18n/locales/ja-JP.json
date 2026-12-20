@@ -1,4 +1,15 @@
 {
+  "collections": {
+    "title": "コレクション",
+    "all": "すべての壁紙",
+    "favorite": "お気に入り",
+    "unfavorite": "お気に入りを解除",
+    "recent": "最近使った壁紙",
+    "group": "グループ",
+    "tags": "タグ",
+    "all_tags": "すべてのタグ",
+    "save": "保存"
+  },
   "tasks": {
     "title": "タスクセンター",
     "empty": "タスク履歴がありません",

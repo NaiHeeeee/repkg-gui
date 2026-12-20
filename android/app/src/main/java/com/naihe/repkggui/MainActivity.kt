@@ -379,6 +379,7 @@ private fun RePkgAppScaffold(
     val allWallpapers by viewModel.allWallpapers.collectAsStateWithLifecycle()
     val isScanningLibrary by viewModel.isScanningLibrary.collectAsStateWithLifecycle()
     val extractionState by viewModel.extractionState.collectAsStateWithLifecycle()
+    val wallpaperCollections by viewModel.wallpaperCollections.entries.collectAsStateWithLifecycle()
     val libraryImportState by viewModel.libraryImportState.collectAsStateWithLifecycle()
     val extractedRecords by viewModel.extractedRecords.collectAsStateWithLifecycle()
     val managedStorageBusy by viewModel.managedStorageBusy.collectAsStateWithLifecycle()
@@ -997,6 +998,9 @@ private fun RePkgAppScaffold(
                                 },
                                 isImportBusy = managedStorageBusy,
                                 deleteSourceOnImport = settings.deleteSourceOnLibraryImport,
+                                collection = wallpaperCollections[session.origin.item.id] ?: com.naihe.repkggui.core.WallpaperCollection(),
+                                onToggleFavorite = { viewModel.wallpaperCollections.toggleFavorite(session.origin.item.id) },
+                                onSetGroup = { group -> viewModel.wallpaperCollections.setGroup(session.origin.item.id, group) },
                                 onImportToManaged = { item, deleteSource ->
                                     onEnsureNotificationPermission()
                                     viewModel.importLibraryWallpapers(

@@ -233,7 +233,7 @@ html.dark {
   --details-ease: ease-in-out;
   display: none;
   width: min(28rem, max(18rem, var(--details-side-width, 18rem)), calc(100% - 2rem));
-  overflow-y: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   opacity: 0;
   transform: translateX(var(--details-slide-x, 0));
@@ -248,7 +248,8 @@ html.dark {
 }
 
 #details-drawer.open {
-  display: block;
+  display: flex;
+  flex-direction: column;
   opacity: 1;
   transform: translateX(0);
 }

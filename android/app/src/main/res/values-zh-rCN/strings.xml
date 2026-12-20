@@ -411,4 +411,13 @@
     <string name="task_center_error">失败</string>
     <string name="task_center_cancelled">已取消</string>
     <string name="task_center_interrupted">已中断</string>
+    <string name="collection_title">收藏管理</string>
+    <string name="collection_all">全部壁纸</string>
+    <string name="collection_favorite">收藏</string>
+    <string name="collection_unfavorite">取消收藏</string>
+    <string name="collection_recent">最近使用</string>
+    <string name="collection_group">自定义分组</string>
+    <string name="collection_tags">标签</string>
+    <string name="collection_all_tags">全部标签</string>
+    <string name="collection_save">保存</string>
 </resources>

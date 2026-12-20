@@ -1,4 +1,15 @@
 {
+  "collections": {
+    "title": "收藏管理",
+    "all": "全部桌布",
+    "favorite": "收藏",
+    "unfavorite": "取消收藏",
+    "recent": "最近使用",
+    "group": "自訂分組",
+    "tags": "標籤",
+    "all_tags": "全部標籤",
+    "save": "儲存"
+  },
   "tasks": {
     "title": "任務中心",
     "empty": "暫無任務記錄",

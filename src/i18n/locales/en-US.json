@@ -1,4 +1,15 @@
 {
+  "collections": {
+    "title": "Collections",
+    "all": "All wallpapers",
+    "favorite": "Favorites",
+    "unfavorite": "Remove favorite",
+    "recent": "Recently used",
+    "group": "Custom group",
+    "tags": "Tags",
+    "all_tags": "All tags",
+    "save": "Save"
+  },
   "tasks": {
     "title": "Task center",
     "empty": "No tasks yet",

@@ -412,4 +412,13 @@
     <string name="task_center_error">Failed</string>
     <string name="task_center_cancelled">Cancelled</string>
     <string name="task_center_interrupted">Interrupted</string>
+    <string name="collection_title">Collections</string>
+    <string name="collection_all">All wallpapers</string>
+    <string name="collection_favorite">Favorites</string>
+    <string name="collection_unfavorite">Remove favorite</string>
+    <string name="collection_recent">Recently used</string>
+    <string name="collection_group">Custom group</string>
+    <string name="collection_tags">Tags</string>
+    <string name="collection_all_tags">All tags</string>
+    <string name="collection_save">Save</string>
 </resources>

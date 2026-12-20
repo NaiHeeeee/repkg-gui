@@ -10,6 +10,11 @@ export const selected = shallowRef<Wallpaper>();
 export const detailsAnchor = shallowRef<HTMLElement>();
 export const drawerOpen = ref(false);
 
+export function fitDetailsPanel(anchorTop: number, contentHeight: number, topLimit: number, bottomLimit: number) {
+  const height = Math.min(contentHeight, Math.max(0, bottomLimit - topLimit));
+  return { height, top: Math.max(topLimit, Math.min(anchorTop, bottomLimit - height)) };
+}
+
 export function showDetails({ wallpaper, anchor }: CardSelection) {
   selected.value = wallpaper;
   detailsAnchor.value = anchor;

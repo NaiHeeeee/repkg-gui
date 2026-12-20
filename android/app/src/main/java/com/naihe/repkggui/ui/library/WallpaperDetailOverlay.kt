@@ -179,6 +179,9 @@ fun WallpaperDetailOverlay(
     isImportBusy: Boolean = false,
     deleteSourceOnImport: Boolean = false,
     onImportToManaged: (WallpaperItem, Boolean) -> Unit = { _, _ -> },
+    collection: com.naihe.repkggui.core.WallpaperCollection = com.naihe.repkggui.core.WallpaperCollection(),
+    onToggleFavorite: () -> Unit = {},
+    onSetGroup: (String) -> Unit = {},
     onDepthProgressChange: (Float) -> Unit = {}
 ) {
     val item = origin.item
@@ -732,6 +735,22 @@ fun WallpaperDetailOverlay(
                         Spacer(Modifier.height(16.dp))
 
                         SettingsGroupCard {
+                            var groupName by remember(item.id, collection.group) { mutableStateOf(collection.group) }
+                            var editGroup by remember(item.id) { mutableStateOf(false) }
+                            androidx.compose.material3.TextButton(onClick = onToggleFavorite, enabled = isOpen, modifier = Modifier.fillMaxWidth()) {
+                                Text((if (collection.favorite) "★ " else "☆ ") + stringResource(if (collection.favorite) R.string.collection_unfavorite else R.string.collection_favorite))
+                            }
+                            androidx.compose.material3.TextButton(onClick = { groupName = collection.group; editGroup = true }, enabled = isOpen, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.collection_group) + if (collection.group.isBlank()) "" else " · ${collection.group}")
+                            }
+                            if (editGroup) androidx.compose.material3.AlertDialog(
+                                onDismissRequest = { editGroup = false },
+                                title = { Text(stringResource(R.string.collection_group)) },
+                                text = { androidx.compose.material3.OutlinedTextField(value = groupName, onValueChange = { groupName = it.take(80) }, singleLine = true) },
+                                confirmButton = { androidx.compose.material3.TextButton(onClick = { onSetGroup(groupName); editGroup = false }) { Text(stringResource(R.string.collection_save)) } },
+                                dismissButton = { androidx.compose.material3.TextButton(onClick = { editGroup = false }) { Text(stringResource(R.string.action_cancel)) } }
+                            )
+                            SettingsGroupDivider(hasIcon = false)
                             DetailSpecRow(
                                 label = stringResource(R.string.detail_extracted_status),
                                 value = stringResource(

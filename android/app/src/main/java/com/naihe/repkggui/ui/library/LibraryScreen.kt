@@ -72,6 +72,9 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -159,7 +162,26 @@ fun LibraryScreen(
     val haptic = LocalHapticFeedback.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val allWallpapers by viewModel.allWallpapers.collectAsStateWithLifecycle()
-    val wallpapers by viewModel.filteredWallpapers.collectAsStateWithLifecycle()
+    val filteredWallpapers by viewModel.filteredWallpapers.collectAsStateWithLifecycle()
+    val collections by viewModel.wallpaperCollections.entries.collectAsStateWithLifecycle()
+    var collectionFilter by remember { mutableStateOf("all") }
+    var tagFilter by remember { mutableStateOf("") }
+    LaunchedEffect(collections) {
+        if (collectionFilter.startsWith("group:") && collections.values.none { it.group == collectionFilter.substringAfter(':') }) collectionFilter = "all"
+    }
+    val wallpapers = remember(filteredWallpapers, collections, collectionFilter, tagFilter) {
+        val matches = filteredWallpapers.filter { item ->
+            val collection = collections[item.id]
+            val inCollection = when {
+                collectionFilter == "favorite" -> collection?.favorite == true
+                collectionFilter == "recent" -> (collection?.recent ?: 0L) > 0L
+                collectionFilter.startsWith("group:") -> collection?.group == collectionFilter.substringAfter(':')
+                else -> true
+            }
+            inCollection && (tagFilter.isEmpty() || tagFilter in item.tags)
+        }
+        if (collectionFilter == "recent") matches.sortedByDescending { collections[it.id]?.recent ?: 0L } else matches
+    }
     val extractedRecords by viewModel.extractedRecords.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanningLibrary.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -349,6 +371,16 @@ fun LibraryScreen(
                         onOpenFilterSheet = { showFilterSheet = true }
                     )
                 }
+                item(span = { GridItemSpan(2) }) {
+                    val groups = collections.values.map { it.group }.filter { it.isNotBlank() }.distinct().sorted()
+                    val tags = allWallpapers.flatMap { it.tags }.distinct().sorted()
+                    val selectionOptions = listOf("all" to stringResource(R.string.collection_all), "favorite" to stringResource(R.string.collection_favorite), "recent" to stringResource(R.string.collection_recent)) + groups.map { "group:$it" to it }
+                    val tagOptions = listOf("" to stringResource(R.string.collection_all_tags)) + tags.map { it to it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CollectionDropdown(collectionFilter, selectionOptions, Modifier.weight(1f)) { collectionFilter = it }
+                        CollectionDropdown(tagFilter, tagOptions, Modifier.weight(1f)) { tagFilter = it }
+                    }
+                }
 
                 if (isScanning && !isPullRefreshing) {
                     item(span = { GridItemSpan(2) }) {
@@ -468,7 +500,10 @@ fun LibraryScreen(
                             selectionBackProgress = { selectionBackProgress.value },
                             canQuickExtract = !extractionState.isRunning,
                             viewport = { gridCoordinates },
-                            onCardClick = { bounds, liveBounds -> onOpenWallpaperDetail(item, bounds, liveBounds) },
+                            onCardClick = { bounds, liveBounds ->
+                                viewModel.wallpaperCollections.openRecent(item.id)
+                                onOpenWallpaperDetail(item, bounds, liveBounds)
+                            },
                             onQuickExtract = { pendingExtractItem = item },
                             onToggleSelect = {
                                 selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
@@ -696,6 +731,17 @@ fun LibraryScreen(
                     viewModel.resetLibrarySortAndFilter()
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun CollectionDropdown(selected: String, options: List<Pair<String, String>>, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) { Text(options.firstOrNull { it.first == selected }?.second ?: options.first().second, maxLines = 1) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (value, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { onSelect(value); expanded = false }) }
         }
     }
 }

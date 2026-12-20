@@ -1,8 +1,8 @@
 <template>
   <div id="home" ref="home" class="page">
-      <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
-          <h2 class="page-heading h-9 inline-flex items-center text-2xl font-bold leading-none"><span>{{ t('extract.local_wallpapers') }}</span></h2>
-          <div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+      <div class="flex flex-wrap justify-between items-center gap-x-4 gap-y-2 mb-6">
+          <h2 class="page-heading h-9 inline-flex shrink-0 items-center text-2xl font-bold leading-none"><span>{{ t('extract.local_wallpapers') }}</span></h2>
+          <div class="ml-auto flex min-w-0 max-w-full flex-[1_1_44rem] flex-wrap items-center justify-end gap-2">
               <button id="refresh-wallpapers" @click="refresh" :disabled="refreshing" :title="t('buttons.reload')" :aria-label="t('buttons.reload')"
                   class="inline-grid size-9 shrink-0 place-items-center glass-effect hover:bg-[var(--bg-tertiary)] rounded-md transition-colors">
                   <svg :class="{ 'refresh-icon-spinning': refreshing }" class="w-4 h-4 text-[var(--text-primary)]" xmlns="http://www.w3.org/2000/svg"
@@ -11,7 +11,7 @@
                           d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
                   </svg>
               </button>
-              <div class="relative w-40 min-w-24 lg:w-56">
+              <div class="relative min-w-28 flex-[1_1_10rem] max-w-56">
                   <svg class="search-icon absolute left-2 top-1/2 transform -translate-y-1/2 w-4 h-4 text-[var(--text-secondary)]"
                       xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
                       stroke="currentColor">
@@ -61,6 +61,8 @@
                   </div>
               </div>
               <GlassDropdown v-model="typeFilter" :label="t('library.type')" :options="typeOptions" />
+              <GlassDropdown v-model="collectionFilter" :label="t('collections.title')" :options="collectionOptions" />
+              <GlassDropdown v-model="tagFilter" :label="t('collections.tags')" :options="tagOptions" />
               <button type="button" @click="toggleSelectionMode" :aria-pressed="multiSelect" class="sort-btn h-9 px-3 glass-effect rounded-md text-sm">
                   {{ t('library.multi_select') }}
               </button>
@@ -176,10 +178,18 @@ import SpinnerIcon from './SpinnerIcon.vue';
 import GlassDropdown from './GlassDropdown.vue';
 import WallpaperCard from './WallpaperCard.vue';
 import WallpaperMenu from './WallpaperMenu.vue';
+import { collections, matchesCollection, recordRecent } from '../lib/library-collections';
 
 const home = ref<HTMLElement>();
 const search = ref('');
 const typeFilter = ref<WallpaperType>('scene');
+const collectionFilter = ref('all');
+const tagFilter = ref('');
+const collectionOptions = computed(() => [
+  { value: 'all', label: t('collections.all') }, { value: 'favorite', label: t('collections.favorite') }, { value: 'recent', label: t('collections.recent') },
+  ...[...new Set(Object.values(collections.value).flatMap(entry => entry.group ? [entry.group] : []))].sort().map(group => ({ value: 'group:' + group, label: group }))
+]);
+const tagOptions = computed(() => [{ value: '', label: t('collections.all_tags') }, ...[...new Set(wallpapers.value.flatMap(wallpaper => wallpaper.tags ?? []))].sort().map(tag => ({ value: tag, label: tag }))]);
 const typeOptions = computed(() => wallpaperTypes.map(value => ({ value, label: t(`library.type_${value}`) })));
 const multiSelect = ref(false);
 const selectedKeys = ref(new Set<string>());
@@ -195,10 +205,12 @@ const page = ref(1);
 const perPage = 24;
 let refreshTimer: number | undefined;
 
-const matching = computed(() => sortWallpapers(
-  filterWallpapers(wallpapers.value, search.value, typeFilter.value, ratings.value),
-  sortKey.value, sortOrder.value, language.value,
-));
+const matching = computed(() => {
+  const items = filterWallpapers(wallpapers.value, search.value, typeFilter.value, ratings.value)
+    .filter(wallpaper => matchesCollection(wallpaper.key, collectionFilter.value) && (!tagFilter.value || wallpaper.tags?.includes(tagFilter.value)));
+  const sorted = sortWallpapers(items, sortKey.value, sortOrder.value, language.value);
+  return collectionFilter.value === 'recent' ? sorted.sort((a, b) => (collections.value[b.key]?.recent ?? 0) - (collections.value[a.key]?.recent ?? 0)) : sorted;
+});
 const selectedWallpapers = computed(() => wallpapers.value.filter(wallpaper => selectedKeys.value.has(wallpaper.key)));
 
 function clearSelection() {
@@ -218,6 +230,7 @@ function selectAll() {
 function selectCard(selection: CardSelection, event: MouseEvent) {
   if (!multiSelect.value && !event.ctrlKey && !event.shiftKey) {
     anchorKey = selection.wallpaper.key;
+    recordRecent(selection.wallpaper.key);
     showDetails(selection);
     return;
   }
@@ -276,7 +289,9 @@ function closeFilter() {
   filterOpen.value = false;
 }
 
-watch([search, ratings, typeFilter, wallpapers], resetPage);
+watch([search, ratings, typeFilter, collectionFilter, tagFilter, wallpapers], resetPage);
+watch(collectionOptions, options => { if (!options.some(item => item.value === collectionFilter.value)) collectionFilter.value = 'all'; });
+watch(tagOptions, options => { if (!options.some(item => item.value === tagFilter.value)) tagFilter.value = ''; });
 watch(wallpapers, items => {
   const keys = new Set(items.map(wallpaper => wallpaper.key));
   selectedKeys.value = new Set([...selectedKeys.value].filter(key => keys.has(key)));
