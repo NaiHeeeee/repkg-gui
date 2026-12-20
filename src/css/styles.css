@@ -937,6 +937,7 @@ html.wallpaper-mode body > :not(#custom-background) * {
 
 #custom-background {
   contain: layout style paint;
+  transform: translateZ(0);
 }
 
 html.wallpaper-mode #custom-background {

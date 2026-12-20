@@ -192,7 +192,7 @@
         :version="sceneVersion" :fps="fps" :quality="sceneQuality" :paused="opacity === 0" :pause-on-blur="pauseOnBlur" :sound-enabled="soundEnabled"
         @ready="sceneErrorKey = null; mediaState = 'visible'" @error="sceneError" />
       <WebBackgroundFrame v-else-if="current.type === 'web'" :key="current.url" :path="current.url" :sound-enabled="soundEnabled" @ready="mediaState = 'visible'" @error="sceneError" />
-      <img v-else-if="current.type === 'image'" :key="current.url" :src="current.url" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
+      <img v-else-if="current.type === 'image'" :key="current.url" :src="current.url" decoding="async" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
       <video v-else :key="current.url" ref="backgroundVideo" :src="current.url" @loadeddata="mediaState = 'visible'" @error="mediaState = 'inactive'"
         class="w-full h-full object-cover" :muted="!soundEnabled" loop autoplay playsinline />
     </div>

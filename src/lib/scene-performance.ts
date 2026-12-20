@@ -13,38 +13,48 @@ export interface SceneRenderConfig {
   quality: Required<QualityOptions>;
   videoTexScale: number;
   autoQuality: boolean;
+  powerPreference: WebGLPowerPreference;
 }
 
+// Emergency fallback only when WebGL2 loses context or fails shader/FBO allocation.
 export const SAFE_SCENE_CONFIG: SceneRenderConfig = {
   renderDpr: 1,
   quality: { antiAliasing: 'off', particles: 'off', postProcessing: 'off' },
   videoTexScale: 0.5,
-  autoQuality: true,
+  autoQuality: false,
+  powerPreference: 'low-power',
 };
 
-export function sceneRenderConfig(preset: SceneQualityPreset, deviceDpr = 1): SceneRenderConfig {
-  const safeDpr = Number.isFinite(deviceDpr) && deviceDpr > 0 ? deviceDpr : 1;
+// All user-selectable tiers keep 100% native display resolution (renderDpr: 0),
+// full-resolution video textures (videoTexScale: 1), and never silently blur via
+// autoQuality or 0.5x half-res postProcessing. Performance scales via particle
+// density, 1:1 screen-matched effect FBOs (medium) vs source-res FBOs (high),
+// and GPU power preference.
+export function sceneRenderConfig(preset: SceneQualityPreset): SceneRenderConfig {
   if (preset === 'eco') {
     return {
-      renderDpr: Math.min(safeDpr, 1),
-      quality: { antiAliasing: 'off', particles: 'low', postProcessing: 'off' },
-      videoTexScale: 0.5,
-      autoQuality: true,
+      renderDpr: 0,
+      quality: { antiAliasing: 'off', particles: 'low', postProcessing: 'medium' },
+      videoTexScale: 1,
+      autoQuality: false,
+      powerPreference: 'low-power',
     };
   }
   if (preset === 'high') {
     return {
       renderDpr: 0,
-      quality: { antiAliasing: 'off', particles: 'high', postProcessing: 'medium' },
+      quality: { antiAliasing: 'off', particles: 'high', postProcessing: 'high' },
       videoTexScale: 1,
-      autoQuality: true,
+      autoQuality: false,
+      powerPreference: 'default',
     };
   }
   return {
-    renderDpr: Math.min(safeDpr, 1.25),
-    quality: { antiAliasing: 'off', particles: 'medium', postProcessing: 'low' },
-    videoTexScale: 0,
-    autoQuality: true,
+    renderDpr: 0,
+    quality: { antiAliasing: 'off', particles: 'medium', postProcessing: 'medium' },
+    videoTexScale: 1,
+    autoQuality: false,
+    powerPreference: 'default',
   };
 }
 

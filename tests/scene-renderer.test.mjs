@@ -132,6 +132,11 @@ test('WebWallGL patch applies cleanly across Windows and Vite dev query paths', 
     assert.ok(patched.includes('lazySystemUtil'));
     assert.ok(patched.includes('pointerDisabled'));
     assert.ok(patched.includes('ResizeObserver'));
+    assert.ok(patched.includes('applyAniso'));
+    assert.ok(patched.includes('sampleCopyTex'));
+    assert.ok(patched.includes('u_MinFilter'));
+    assert.ok(patched.includes('fboStamp - entry.stamp < 30'));
+    assert.ok(patched.includes('rt.softwareRenderer === true ? 0.6 : 1'));
   }
 });
 
@@ -177,7 +182,7 @@ test('classifySceneError maps common scene failures and all locales define scene
   }
 });
 
-test('sceneRenderConfig scales DPR and quality by tier and classifies recoverable GPU failures', async t => {
+test('sceneRenderConfig preserves native clarity across all tiers and classifies recoverable GPU failures', async t => {
   const server = await createServer({
     configFile: false,
     root: 'src',
@@ -187,21 +192,26 @@ test('sceneRenderConfig scales DPR and quality by tier and classifies recoverabl
   t.after(() => server.close());
   const perf = await server.ssrLoadModule('/lib/scene-performance.ts');
 
-  const eco = perf.sceneRenderConfig('eco', 2);
-  assert.equal(eco.renderDpr, 1);
-  assert.deepEqual(eco.quality, { antiAliasing: 'off', particles: 'low', postProcessing: 'off' });
-  assert.equal(eco.videoTexScale, 0.5);
-  assert.equal(eco.autoQuality, true);
+  const eco = perf.sceneRenderConfig('eco');
+  assert.equal(eco.renderDpr, 0);
+  assert.deepEqual(eco.quality, { antiAliasing: 'off', particles: 'low', postProcessing: 'medium' });
+  assert.equal(eco.videoTexScale, 1);
+  assert.equal(eco.autoQuality, false);
+  assert.equal(eco.powerPreference, 'low-power');
 
-  const balanced = perf.sceneRenderConfig('balanced', 2);
-  assert.equal(balanced.renderDpr, 1.25);
-  assert.deepEqual(balanced.quality, { antiAliasing: 'off', particles: 'medium', postProcessing: 'low' });
-  assert.equal(balanced.videoTexScale, 0);
+  const balanced = perf.sceneRenderConfig('balanced');
+  assert.equal(balanced.renderDpr, 0);
+  assert.deepEqual(balanced.quality, { antiAliasing: 'off', particles: 'medium', postProcessing: 'medium' });
+  assert.equal(balanced.videoTexScale, 1);
+  assert.equal(balanced.autoQuality, false);
+  assert.equal(balanced.powerPreference, 'default');
 
-  const high = perf.sceneRenderConfig('high', 2);
+  const high = perf.sceneRenderConfig('high');
   assert.equal(high.renderDpr, 0);
-  assert.deepEqual(high.quality, { antiAliasing: 'off', particles: 'high', postProcessing: 'medium' });
+  assert.deepEqual(high.quality, { antiAliasing: 'off', particles: 'high', postProcessing: 'high' });
   assert.equal(high.videoTexScale, 1);
+  assert.equal(high.autoQuality, false);
+  assert.equal(high.powerPreference, 'default');
 
   assert.equal(perf.isRecoverableSceneFailure(new Error('WebGL2 context lost')), true);
   assert.equal(perf.isRecoverableSceneFailure(new Error('Fragment shader compile failed')), true);

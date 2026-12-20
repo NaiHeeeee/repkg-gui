@@ -1,7 +1,19 @@
-diff --git a/webwallgl.mjs b/webwallgl.mjs
---- a/webwallgl.mjs
-+++ b/webwallgl.mjs
-@@ -1282,8 +1282,10 @@
+Index: webwallgl.mjs
+===================================================================
+--- webwallgl.mjs
++++ webwallgl.mjs
+@@ -786,9 +786,7 @@
+   const raw = cfg?.renderDpr ?? rt.cfg?.renderDpr;
+   const n = Number(raw);
+   if (raw === void 0 || raw === null || raw === 0 || Number.isNaN(n)) {
+-    if (rt.softwareRenderer === true) return 0.6;
+-    const device = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+-    return Math.max(0.6, Math.min(1, device / RESOURCE_REF_DPR));
++    return rt.softwareRenderer === true ? 0.6 : 1;
+   }
+   if (n >= 1.5) return 1;
+   if (n >= 0.9) return 0.8;
+@@ -1282,8 +1280,10 @@
  }
  function syncCanvasSize(rt, canvas, cfg) {
    const dpr = effectiveDpr(rt, cfg);
@@ -14,7 +26,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    if (canvas.width === w && canvas.height === h) return false;
    canvas.width = w;
    canvas.height = h;
-@@ -1297,6 +1299,7 @@
+@@ -1297,6 +1297,7 @@
  function createLoopingVideo(src, opts) {
    const make = (assignSrc) => {
      const v = document.createElement("video");
@@ -22,7 +34,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      if (assignSrc) v.src = src;
      v.muted = opts.muted;
      v.playsInline = true;
-@@ -2345,7 +2348,17 @@
+@@ -2345,7 +2346,17 @@
        } while (b === 255);
      }
      const start = op - offset;
@@ -41,7 +53,96 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    }
    return out;
  }
-@@ -10404,8 +10417,17 @@
+@@ -9307,18 +9318,38 @@
+   v_UV = a_TexCoord;
+ }`;
+ const COPY_FRAG = `#version 300 es
+-precision mediump float;
++precision highp float;
+ in vec2 v_UV;
+ uniform sampler2D u_Tex;
+ uniform vec4 u_Color4;
+ uniform vec2 u_FrameOrigin;
+ uniform vec2 u_FrameU;
+ uniform vec2 u_FrameV;
++uniform vec3 u_MinFilter;
+ uniform int u_BlendPrep;
+ out vec4 fragColor;
++vec4 sampleCopyTex(vec2 uv) {
++  if (u_MinFilter.z > 0.5) {
++    vec2 dx = dFdx(uv);
++    vec2 dy = dFdy(uv);
++    float fp = max(length(dx * u_MinFilter.xy), length(dy * u_MinFilter.xy));
++    if (fp > 1.25) {
++      vec4 c0 = texture(u_Tex, uv + dx *  0.125 + dy *  0.375);
++      vec4 c1 = texture(u_Tex, uv + dx * -0.125 + dy * -0.375);
++      vec4 c2 = texture(u_Tex, uv + dx * -0.375 + dy *  0.125);
++      vec4 c3 = texture(u_Tex, uv + dx *  0.375 + dy * -0.125);
++      float aSum = c0.a + c1.a + c2.a + c3.a;
++      vec3 rgb = aSum > 1e-4
++        ? (c0.rgb * c0.a + c1.rgb * c1.a + c2.rgb * c2.a + c3.rgb * c3.a) / aSum
++        : (c0.rgb + c1.rgb + c2.rgb + c3.rgb) * 0.25;
++      return vec4(rgb, aSum * 0.25);
++    }
++  }
++  return texture(u_Tex, uv);
++}
+ void main() {
+   vec2 uv = u_FrameOrigin + v_UV.x * u_FrameU + v_UV.y * u_FrameV;
+-  vec4 c = texture(u_Tex, uv) * u_Color4;
++  vec4 c = sampleCopyTex(uv) * u_Color4;
+   if (u_BlendPrep == 1) c.rgb *= c.a;
+   else if (u_BlendPrep == 2) c.rgb = mix(vec3(1.0), c.rgb, c.a);
+   fragColor = c;
+@@ -9343,6 +9374,7 @@
+ uniform vec2 u_FrameOrigin;
+ uniform vec2 u_FrameU;
+ uniform vec2 u_FrameV;
++uniform vec3 u_MinFilter;
+ uniform int u_BlendPrep;
+ uniform mat4 u_Model;                                          
+ uniform int u_LightCount;
+@@ -9419,10 +9451,28 @@
+   return clamp(ambient + light, 0.0, 1.0) + light * overbright;
+ }
+ 
++vec4 sampleCopyTex(vec2 uv) {
++  if (u_MinFilter.z > 0.5) {
++    vec2 dx = dFdx(uv);
++    vec2 dy = dFdy(uv);
++    float fp = max(length(dx * u_MinFilter.xy), length(dy * u_MinFilter.xy));
++    if (fp > 1.25) {
++      vec4 c0 = texture(u_Tex, uv + dx *  0.125 + dy *  0.375);
++      vec4 c1 = texture(u_Tex, uv + dx * -0.125 + dy * -0.375);
++      vec4 c2 = texture(u_Tex, uv + dx * -0.375 + dy *  0.125);
++      vec4 c3 = texture(u_Tex, uv + dx *  0.375 + dy * -0.125);
++      float aSum = c0.a + c1.a + c2.a + c3.a;
++      vec3 rgb = aSum > 1e-4
++        ? (c0.rgb * c0.a + c1.rgb * c1.a + c2.rgb * c2.a + c3.rgb * c3.a) / aSum
++        : (c0.rgb + c1.rgb + c2.rgb + c3.rgb) * 0.25;
++      return vec4(rgb, aSum * 0.25);
++    }
++  }
++  return texture(u_Tex, uv);
++}
+ void main() {
+   vec2 uv = u_FrameOrigin + v_UV.x * u_FrameU + v_UV.y * u_FrameV;
+-                                                      
+-  vec4 c = texture(u_Tex, uv) * u_Color4;
++  vec4 c = sampleCopyTex(uv) * u_Color4;
+   vec3 albedo = c.rgb;
+                                                              
+                                    
+@@ -9446,7 +9496,7 @@
+   fragColor = c;
+ }`;
+ const COMPOSITE_FRAG = `#version 300 es
+-precision mediump float;
++precision highp float;
+ in vec2 v_UV;
+ uniform sampler2D u_Tex;
+ uniform int u_BlendPrep;
+@@ -10404,8 +10454,17 @@
    }
    throw new Error("着色器编译失败: " + first.log);
  }
@@ -59,7 +160,75 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    const p = String(s ?? "").trim().split(/\s+/).map(Number);
    return [p[0] || 0, p[1] || 0, p[2] || 0];
  }
-@@ -11395,6 +11417,16 @@
+@@ -10420,6 +10479,7 @@
+     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+     gl.generateMipmap(gl.TEXTURE_2D);
++    applyAniso(gl);
+   } else {
+     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+@@ -10427,6 +10487,21 @@
+   }
+   return tex2;
+ }
++const anisoCache = /* @__PURE__ */ new WeakMap();
++function applyAniso(gl) {
++  let info = anisoCache.get(gl);
++  if (info === void 0) {
++    const ext = gl.getExtension("EXT_texture_filter_anisotropic") ||
++      gl.getExtension("MOZ_EXT_texture_filter_anisotropic") ||
++      gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic");
++    info = ext ? {
++      param: ext.TEXTURE_MAX_ANISOTROPY_EXT,
++      max: Math.min(4, Number(gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 1)
++    } : null;
++    anisoCache.set(gl, info);
++  }
++  if (info && info.max > 1) gl.texParameterf(gl.TEXTURE_2D, info.param, info.max);
++}
+ function makeTextureMip(gl, levels, rg88 = false, opts = null) {
+   const tex2 = gl.createTexture();
+   gl.bindTexture(gl.TEXTURE_2D, tex2);
+@@ -10453,6 +10528,7 @@
+     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, lv.width, lv.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, lv.rgba);
+   }
+   gl.generateMipmap(gl.TEXTURE_2D);
++  applyAniso(gl);
+   return tex2;
+ }
+ function makeCompressedTextureMip(gl, levels, internalFormat, opts = null) {
+@@ -10461,13 +10537,20 @@
+   const wrap2 = opts && opts.wrap === "repeat" ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap2);
+   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap2);
+-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
++  const hasMipChain = levels.length > 1;
++  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, hasMipChain ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+   for (let i = 0; i < levels.length; i++) {
+     const lv = levels[i];
+     gl.compressedTexImage2D(gl.TEXTURE_2D, i, internalFormat, lv.width, lv.height, 0, lv.data);
+   }
+   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, Math.max(0, levels.length - 1));
++  if (hasMipChain) {
++    applyAniso(gl);
++  } else if (levels[0]) {
++    tex2.__noMipW = levels[0].width;
++    tex2.__noMipH = levels[0].height;
++  }
+   return tex2;
+ }
+ function compressedFormatFor(gl, format) {
+@@ -10506,6 +10589,7 @@
+   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, lv.width, lv.height, 0, gl.RED, gl.UNSIGNED_BYTE, lv.data);
+   gl.pixelStorei(gl.UNPACK_ALIGNMENT, prev);
+   gl.generateMipmap(gl.TEXTURE_2D);
++  applyAniso(gl);
+   return tex2;
+ }
+ function createGlRegistry(gl) {
+@@ -11395,6 +11479,16 @@
    const toUnit = mat4Scale(mat4Translate(mat4Identity(), -0.5, -0.5, 0), 1 / fboW, 1 / fboH, 1);
    return mat4Multiply(worldModel, toUnit);
  }
@@ -76,7 +245,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
  function collectSceneLights(layers, cam, lane = "v1") {
    const positions = new Float32Array(MAX_SCENE_LIGHTS * 3);
    const colors = new Float32Array(MAX_SCENE_LIGHTS * 3);
-@@ -11728,7 +11760,6 @@
+@@ -11728,13 +11822,13 @@
      gl.disable(gl.BLEND);
      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
      gl.viewport(0, 0, width, height);
@@ -84,7 +253,14 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      uploadQuad("pass", PASS_QUAD);
      gl.activeTexture(gl.TEXTURE0);
      gl.bindTexture(gl.TEXTURE_2D, dst.tex);
-@@ -11791,7 +11822,7 @@
+     gl.uniform1i(copyUni.tex, 0);
+     gl.uniform4f(copyUni.color, 1, 1, 1, 1);
+     setFrameBasis(copyUni, null);
++    setMinFilter(copyUni, dst.tex);
+     if (copyUni.blendPrep !== null && copyUni.blendPrep !== void 0) {
+       gl.uniform1i(copyUni.blendPrep, 0);
+     }
+@@ -11791,7 +11885,7 @@
    let containerDiagDone = false;
    let bloomDiagDone = false;
    let bloomFrameCount = 0;
@@ -93,7 +269,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    const copyProg = glReg.program(linkProgram(gl, COPY_VERT, COPY_FRAG));
    const copyLitProg = glReg.program(linkProgram(gl, COPY_LIT_VERT, COPY_LIT_FRAG));
    const compProg = glReg.program(linkProgram(gl, COPY_VERT, COMPOSITE_FRAG));
-@@ -11802,14 +11833,18 @@
+@@ -11802,14 +11896,18 @@
    const compBlendProg = glReg.program(linkProgram(gl, COPY_VERT, COMPOSITE_BLEND_FRAG));
    const fxaaProg = glReg.program(linkProgram(gl, COPY_VERT, FXAA_FRAG));
    const tonemapProg = glReg.program(linkProgram(gl, COPY_VERT, TONEMAP_FRAG));
@@ -120,7 +296,16 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    gl.bindVertexArray(null);
    const fboCache = /* @__PURE__ */ new Map();
    let fboStamp = 1;
-@@ -11911,6 +11946,26 @@
+@@ -11848,7 +11946,7 @@
+   }
+   function pruneUnusedFbos() {
+     for (const [key, entry] of fboCache) {
+-      if (entry.stamp === fboStamp) continue;
++      if (fboStamp - entry.stamp < 30) continue;
+       if (entry.fbo) gl.deleteFramebuffer(entry.fbo);
+       if (entry.tex) gl.deleteTexture(entry.tex);
+       glReg.release(entry.fbo);
+@@ -11911,6 +12009,26 @@
      for (let i = 0; i < keys.length; i++) s += "\0" + keys[i] + "=" + combos[keys[i]];
      return s;
    }
@@ -147,7 +332,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    async function getEffectProgram(shaderName, combos, providedTextures) {
      let src = shaderSrcCache.get(shaderName);
      if (src === void 0) {
-@@ -12144,8 +12199,17 @@
+@@ -12144,8 +12262,17 @@
      const u = uni.get(name);
      if (u && u.loc !== null) setter(u.loc, u.type, u.size);
    }
@@ -165,7 +350,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      const p = String(v).trim().split(/[\s,]+/).map(Number);
      return [p[0] || 0, p[1] || 0, p[2] || 0, p[3] || 0];
    }
-@@ -12153,30 +12217,29 @@
+@@ -12153,30 +12280,29 @@
      const u = uni.get(name);
      if (!u || u.loc === null) return;
      const raw = value && value.value !== void 0 ? value.value : value;
@@ -216,7 +401,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      }
    }
    const mat3Identity = () => new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
-@@ -12197,110 +12260,156 @@
+@@ -12197,110 +12323,156 @@
      }
      return legacyLightColorRadius;
    }
@@ -455,7 +640,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      }
    }
    function constShapeOk(val, isScalar) {
-@@ -12316,16 +12425,16 @@
+@@ -12316,16 +12488,16 @@
    let roiCullTotal = 0;
    let roiGateLastFrame = 0;
    function scriptedConstants(constants, cacheKey, time, layer) {
@@ -475,7 +660,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      const out = { ...constants };
      for (const [key, v] of Object.entries(constants)) {
        if (v === null || typeof v !== "object" || typeof v.script !== "string") continue;
-@@ -12444,7 +12553,8 @@
+@@ -12444,7 +12616,8 @@
    const constAnimByDef = /* @__PURE__ */ new WeakMap();
    function ensureConstAnimRecs(constants, cacheKey, time) {
      if (!constants) return;
@@ -485,7 +670,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        if (!v || typeof v !== "object" || !v.animation || !v.animation.options) continue;
        const sk = cacheKey + "|anim|" + key;
        let rec = constAnimCache.get(sk);
-@@ -12461,7 +12571,8 @@
+@@ -12461,7 +12634,8 @@
    function animatedConstants(constants, cacheKey, time, layer) {
      if (!constants) return constants;
      let hasAnim = false;
@@ -495,7 +680,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        if (v && typeof v === "object" && v.animation && v.animation.options) {
          hasAnim = true;
          break;
-@@ -12545,6 +12656,7 @@
+@@ -12545,6 +12719,7 @@
      const key = w + "x" + h;
      let q = layerQuadCache.get(key);
      if (q === void 0) {
@@ -503,7 +688,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        q = layerQuadVerts(w, h);
        layerQuadCache.set(key, q);
      }
-@@ -12555,6 +12667,7 @@
+@@ -12555,6 +12730,7 @@
      const key = w + "x" + h;
      let q = passQuadCache.get(key);
      if (q === void 0) {
@@ -511,7 +696,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        q = passQuadVertsYUp(w, h);
        passQuadCache.set(key, q);
      }
-@@ -12562,12 +12675,30 @@
+@@ -12562,12 +12738,30 @@
    }
    const effectVertSrcCache = /* @__PURE__ */ new Map();
    const effectFragSrcCache = /* @__PURE__ */ new Map();
@@ -547,7 +732,23 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    }
    const copyUni = {
      mvp: gl.getUniformLocation(copyProg, "u_MVP"),
-@@ -12888,7 +13019,6 @@
+@@ -12576,6 +12770,7 @@
+     frameOrigin: gl.getUniformLocation(copyProg, "u_FrameOrigin"),
+     frameU: gl.getUniformLocation(copyProg, "u_FrameU"),
+     frameV: gl.getUniformLocation(copyProg, "u_FrameV"),
++    minFilter: gl.getUniformLocation(copyProg, "u_MinFilter"),
+     blendPrep: gl.getUniformLocation(copyProg, "u_BlendPrep")
+   };
+   const compUni = {
+@@ -12590,6 +12785,7 @@
+     frameOrigin: gl.getUniformLocation(copyLitProg, "u_FrameOrigin"),
+     frameU: gl.getUniformLocation(copyLitProg, "u_FrameU"),
+     frameV: gl.getUniformLocation(copyLitProg, "u_FrameV"),
++    minFilter: gl.getUniformLocation(copyLitProg, "u_MinFilter"),
+     blendPrep: gl.getUniformLocation(copyLitProg, "u_BlendPrep"),
+     model: gl.getUniformLocation(copyLitProg, "u_Model"),
+     lightCount: gl.getUniformLocation(copyLitProg, "u_LightCount"),
+@@ -12888,7 +13084,6 @@
        gl.disable(gl.BLEND);
        bindFinal();
        gl.viewport(0, 0, width, height);
@@ -555,7 +756,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        {
          const [k, v] = localQuadForCam(cam);
          uploadQuad(k, v);
-@@ -12933,7 +13063,6 @@
+@@ -12933,7 +13128,6 @@
        bindFinal();
        gl.viewport(0, 0, width, height);
      }
@@ -563,7 +764,22 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      {
        const [k, v] = localQuadForCam(cam);
        uploadQuad(k, v);
-@@ -13197,9 +13326,10 @@
+@@ -12944,8 +13138,14 @@
+     gl.uniformMatrix4fv(uni.mvp, false, mvp);
+     if (uni.color !== null && uni.color !== void 0) gl.uniform4f(uni.color, color4[0], color4[1], color4[2], color4[3]);
+     setFrameBasis(uni, frameBasis);
++    setMinFilter(uni, inputTex);
+     gl.drawArrays(gl.TRIANGLES, 0, 6);
+   }
++  function setMinFilter(uni, tex) {
++    if (!uni || uni.minFilter === null || uni.minFilter === void 0) return;
++    if (tex && tex.__noMipW > 0) gl.uniform3f(uni.minFilter, tex.__noMipW, tex.__noMipH, 1);
++    else gl.uniform3f(uni.minFilter, 1, 1, 0);
++  }
+   function setFrameBasis(uni, basis) {
+     if (!uni || uni.frameOrigin === null || uni.frameOrigin === void 0) return;
+     if (basis) {
+@@ -13197,9 +13397,10 @@
        const per = layer.meshTextures && layer.meshTextures[i];
        const pickGl = (t) => (t && t.glTex ? t.glTex : t) || null;
        gl.bindVertexArray(vao2);
@@ -576,7 +792,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          const decl = spec.textures && spec.textures[s];
          let tx = null;
          let txEntry = null;
-@@ -13267,7 +13397,6 @@
+@@ -13267,7 +13468,6 @@
      const layerModel = puppetModelMatrix(layer, cam);
      const mvp = mat4Multiply(viewProj, layerModel);
      if (layer.meshMaterial && drawMeshMaterial(layer, cam, viewProj, mvp, layerModel, width, height, time)) {
@@ -584,7 +800,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        return;
      }
      puppetDrawFn(layer, mvp, {
-@@ -13302,9 +13431,19 @@
+@@ -13302,9 +13502,19 @@
        gl.bindTexture(gl.TEXTURE_2D, overrideTex);
        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
      }
@@ -605,7 +821,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    function captureBackdrop(width, height) {
      if (groupTarget) {
        return groupTarget.fbo.tex;
-@@ -13331,7 +13470,7 @@
+@@ -13331,7 +13541,7 @@
      }
      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
      gl.bindTexture(gl.TEXTURE_2D, backdropTex);
@@ -614,7 +830,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      return backdropTex;
    }
    function backdropForDraw(width, height) {
-@@ -13352,7 +13491,6 @@
+@@ -13352,7 +13562,6 @@
      const bufFmt = hdrActive ? "rgba161616f" : void 0;
      const bufA = getFBO(bw, bh, "bloomA", bufFmt);
      const bufB = getFBO(bw, bh, "bloomB", bufFmt);
@@ -622,7 +838,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      uploadQuad("pass", PASS_QUAD);
      gl.activeTexture(gl.TEXTURE0);
      gl.useProgram(bloomLightProg);
-@@ -13398,13 +13536,15 @@
+@@ -13398,13 +13607,15 @@
      gl.uniform3f(bloomApplyUni.tint, p.tint[0], p.tint[1], p.tint[2]);
      gl.drawArrays(gl.TRIANGLES, 0, 6);
      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -645,7 +861,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      }
    }
    function drawBackdropToFBO(layer, fbo, fboW, fboH, cam, viewProj, width, height) {
-@@ -13467,7 +13607,6 @@
+@@ -13467,7 +13678,6 @@
      gl.bindVertexArray(vao);
      gl.bindBuffer(gl.ARRAY_BUFFER, vbuf);
      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
@@ -653,7 +869,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      gl.activeTexture(gl.TEXTURE0);
      gl.bindTexture(gl.TEXTURE_2D, src);
      gl.uniform1i(backdropUni.tex, 0);
-@@ -13558,10 +13697,17 @@
+@@ -13558,10 +13768,17 @@
      }
      lastFrameTimeStamp = time;
      const cam = buildCamera(scene, width, height, fit, alignX, alignY);
@@ -673,7 +889,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      let viewProj = mat4Multiply(cam.projection, cam.view);
      ffbStamp++;
      sceneCanvasW = width;
-@@ -13655,15 +13801,24 @@
+@@ -13655,15 +13872,24 @@
          `containers total=${cs.length} canvasCandidates=${candidates2.length} passesResolved=${resolved.length} names=${candidates2.slice(0, 4).map((l) => l.name || "?").join("/")}`
        );
      }
@@ -702,7 +918,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        collectGroupDescendantIds(layer, layerById, groupChildIds);
      }
      if (particleAdvanceFn) {
-@@ -13686,7 +13841,7 @@
+@@ -13686,7 +13912,7 @@
        }
        if (layer.isPostProcess && !(layer.effects || []).some((e) => e.visible)) continue;
        if (!effectsEnabled && layer.isPostProcess) continue;
@@ -711,7 +927,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        if (layer.isContainer) {
          const hasVisibleEffects = (layer.effects || []).some((e) => e.visible);
          if (!hasVisibleEffects) {
-@@ -13703,13 +13858,15 @@
+@@ -13703,13 +13929,15 @@
        if (layer.particle) {
          if (particleRenderByLayer) {
            try {
@@ -728,7 +944,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        if (isLayerOffscreen(layer, cam)) continue;
        roiGateLastFrame++;
        if (roiRectsLocal && isLayerOutsideRoi(layer, cam, roiRectsLocal)) {
-@@ -13729,7 +13886,6 @@
+@@ -13729,13 +13957,13 @@
          gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
          bindFinal();
          gl.viewport(0, 0, width, height);
@@ -736,7 +952,14 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          uploadQuad("pass", PASS_QUAD);
          gl.activeTexture(gl.TEXTURE0);
          gl.bindTexture(gl.TEXTURE_2D, whiteTex);
-@@ -13751,7 +13907,6 @@
+         gl.uniform1i(copyUni.tex, 0);
+         gl.uniform4f(copyUni.color, cc[0], cc[1], cc[2], cover);
+         setFrameBasis(copyUni, null);
++        setMinFilter(copyUni, null);
+         if (copyUni.blendPrep !== null && copyUni.blendPrep !== void 0) {
+           gl.uniform1i(copyUni.blendPrep, 0);
+         }
+@@ -13751,13 +13979,13 @@
          gl.enable(gl.BLEND);
          gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
          bindFinal();
@@ -744,7 +967,14 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          uploadQuad("pass", PASS_QUAD);
          gl.activeTexture(gl.TEXTURE0);
          gl.bindTexture(gl.TEXTURE_2D, whiteTex);
-@@ -13785,7 +13940,6 @@
+         gl.uniform1i(copyUni.tex, 0);
+         gl.uniform4f(copyUni.color, cc[0], cc[1], cc[2], 1);
+         setFrameBasis(copyUni, null);
++        setMinFilter(copyUni, null);
+         if (copyUni.blendPrep !== null && copyUni.blendPrep !== void 0) {
+           gl.uniform1i(copyUni.blendPrep, 0);
+         }
+@@ -13785,7 +14013,6 @@
        gl.disable(gl.BLEND);
        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
        gl.viewport(0, 0, width, height);
@@ -752,7 +982,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        uploadQuad("pass", PASS_QUAD);
        gl.activeTexture(gl.TEXTURE0);
        gl.bindTexture(gl.TEXTURE_2D, hdrSceneFbo.tex);
-@@ -13806,7 +13960,7 @@
+@@ -13806,7 +14033,7 @@
          }
          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
          gl.bindTexture(gl.TEXTURE_2D, backdropTex);
@@ -761,7 +991,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          sceneTex = backdropTex;
        } else {
          sceneTex = captureBackdrop(width, height);
-@@ -13815,7 +13969,6 @@
+@@ -13815,7 +14042,6 @@
        gl.disable(gl.BLEND);
        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
        gl.viewport(0, 0, width, height);
@@ -769,7 +999,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        uploadQuad("pass", PASS_QUAD);
        gl.activeTexture(gl.TEXTURE0);
        gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-@@ -13838,6 +13991,26 @@
+@@ -13838,6 +14064,26 @@
      }
      return id;
    }
@@ -796,7 +1026,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    async function renderCompositeSources(scene, textures2, cam, width, height, time) {
      compositeFBOs.clear();
      pendingEmptyCompose.clear();
-@@ -13941,9 +14114,17 @@
+@@ -13941,9 +14187,17 @@
        if (swRaw <= 1 && shRaw <= 1) continue;
        if (maxTextureSize <= 0) maxTextureSize = Math.max(1, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 8192);
        const clamped = clampCompositeFboSize(swRaw, shRaw, maxTextureSize);
@@ -817,7 +1047,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        const fbo = getFBO(sw, sh, "lc:" + oid);
        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo.fbo);
        gl.viewport(0, 0, sw, sh);
-@@ -13991,8 +14172,8 @@
+@@ -13991,8 +14245,8 @@
      gl.viewport(0, 0, width, height);
    }
    async function renderContainerGroup(container, scene, textures2, cam, viewProj, width, height, time) {
@@ -828,7 +1058,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      const kids = container.childIds || [];
      if (kids.length === 0) return;
      const byId = /* @__PURE__ */ new Map();
-@@ -14000,6 +14181,17 @@
+@@ -14000,6 +14254,17 @@
      const idSet = collectGroupDescendantIds(container, byId);
      const children = scene.layers.filter((l) => idSet.has(l.id) && l.visible);
      if (children.length === 0) return;
@@ -846,7 +1076,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      const groupFBO = getFBO(gw, gh, "group");
      gl.bindFramebuffer(gl.FRAMEBUFFER, groupFBO.fbo);
      gl.viewport(0, 0, gw, gh);
-@@ -14007,18 +14199,16 @@
+@@ -14007,18 +14272,16 @@
      gl.clear(gl.COLOR_BUFFER_BIT);
      const groupCam = {
        view: cam.view,
@@ -870,7 +1100,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      const cang = container.angles[2] || 0;
      const cos = Math.cos(-cang);
      const sin = Math.sin(-cang);
-@@ -14034,7 +14224,7 @@
+@@ -14034,7 +14297,7 @@
          const dy = savedOrigin[1] - container.origin[1];
          const rx = (dx * cos - dy * sin) / csx;
          const ry = (dx * sin + dy * cos) / csy;
@@ -879,17 +1109,19 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          child.scale = [savedScale[0] / csx, savedScale[1] / csy, savedScale[2]];
          child.angles = [savedAngles[0], savedAngles[1], savedAngles[2] - cang];
          try {
-@@ -14057,6 +14247,9 @@
+@@ -14057,6 +14320,11 @@
        container.groupTex = null;
      }
    }
 +  const passResolutions = /* @__PURE__ */ new Map();
 +  const passResSlots = Array.from({ length: 16 }, () => [1, 1, 1, 1]);
 +  const whiteTexEntry = { glTex: whiteTex, width: 1, height: 1, tex: whiteTex };
++  const EMPTY_ARR = [];
++  const EMPTY_OBJ = {};
    async function renderLayer(layer, textures2, cam, viewProj, width, height, time) {
      if (layer.isLight && !layer.image && !layer.isText && !layer.particle && !layer.isComponent) return;
      const isPuppet = !!(layer.puppet && puppetDrawFn);
-@@ -14095,8 +14288,16 @@
+@@ -14095,8 +14363,16 @@
                src = videoCanvas;
              }
            }
@@ -907,7 +1139,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
            if (uploadT0 > 0) {
              const cost = performance.now() - uploadT0;
              videoUploadCostMs = videoUploadCostMs > 0 ? videoUploadCostMs * 0.8 + cost * 0.2 : cost;
-@@ -14126,6 +14327,8 @@
+@@ -14126,6 +14402,8 @@
                    vctx2.clearRect(0, 0, uw, uh);
                    vctx2.drawImage(v, 0, 0, uw, uh);
                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoCanvas);
@@ -916,7 +1148,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
                    for (let drain = 0; drain < 16; drain++) {
                      const glErr = gl.getError();
                      if (glErr === gl.NO_ERROR) break;
-@@ -14186,7 +14389,15 @@
+@@ -14186,7 +14464,15 @@
                src = videoCanvas;
              }
            }
@@ -933,8 +1165,18 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          } catch (e) {
            const gifKey = "gif:" + (layer && layer.id !== void 0 ? layer.id : "?");
            if (!oneShotDiag.has(gifKey)) {
-@@ -14232,16 +14443,15 @@
-     const effects = effectsEnabled ? (layer.effects || []).filter((e) => e.visible) : [];
+@@ -14229,19 +14515,24 @@
+       layer.color[2] * layer.brightness * amb[2],
+       layer.alpha
+     ];
+-    const effects = effectsEnabled ? (layer.effects || []).filter((e) => e.visible) : [];
++    const rawEffects = effectsEnabled ? layer.effects : null;
++    let effects = EMPTY_ARR;
++    if (rawEffects && rawEffects.length) {
++      let allVis = true;
++      for (let i = 0; i < rawEffects.length; i++) if (!rawEffects[i].visible) { allVis = false; break; }
++      effects = allVis ? rawEffects : rawEffects.filter((e) => e.visible);
++    }
      let fboW = w;
      let fboH = h;
 -    if (fboCapFactor > 0 && cam.projW > 0 && cam.projH > 0) {
@@ -958,19 +1200,17 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        }
      }
      let padPx = 0;
-@@ -14275,6 +14485,11 @@
+@@ -14275,6 +14566,9 @@
      const chainW = fboW + padPx * 2;
      const chainH = fboH + padPx * 2;
      if (effects.length === 0) {
-+      // An unlit transparent solid contributes nothing to the opaque scene.
-+      // Mode 4 uses a backdrop read, but at zero opacity returns that backdrop.
-+      if (layer.solid && color4[3] === 0 && !layer.lightingEnabled && !isPuppet &&
-+          !groupTarget && !layer.groupTex && !hdrActive && !msaaTarget &&
-+          layer.colorBlendMode === 4 && opaqueCanvas) return;
++      // A zero-opacity non-puppet layer contributes nothing to an opaque backbuffer.
++      if (color4[3] <= 0 && !isPuppet && !groupTarget && !layer.groupTex &&
++          !hdrActive && !msaaTarget && opaqueCanvas) return;
        if (isPuppet) drawPuppetDirect(layer, cam, viewProj, width, height, time);
        else {
          compositeLayer(
-@@ -14304,8 +14519,6 @@
+@@ -14304,14 +14598,13 @@
        gl.viewport(0, 0, chainW, chainH);
        gl.clearColor(0, 0, 0, 0);
        gl.clear(gl.COLOR_BUFFER_BIT);
@@ -979,7 +1219,14 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        uploadQuad("layer" + fboW + "x" + fboH, layerQuad(fboW, fboH));
        gl.activeTexture(gl.TEXTURE0);
        gl.bindTexture(gl.TEXTURE_2D, srcTex);
-@@ -14319,14 +14532,20 @@
+       gl.uniform1i(copyUni.tex, 0);
+       gl.uniform4f(copyUni.color, 1, 1, 1, 1);
+       setFrameBasis(copyUni, null);
++      setMinFilter(copyUni, srcTex);
+       if (copyUni.blendPrep !== null && copyUni.blendPrep !== void 0) {
+         gl.uniform1i(copyUni.blendPrep, 0);
+       }
+@@ -14319,14 +14612,20 @@
        gl.drawArrays(gl.TRIANGLES, 0, 6);
      } else if (usePassthrough) {
        drawBackdropToFBO(layer, fboA, fboW, fboH, cam, viewProj, width, height);
@@ -1004,7 +1251,15 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        uploadQuad("layer" + fboW + "x" + fboH, layerQuad(fboW, fboH));
        gl.activeTexture(gl.TEXTURE0);
        gl.bindTexture(gl.TEXTURE_2D, srcTex);
-@@ -14448,7 +14667,6 @@
+@@ -14340,6 +14639,7 @@
+       const copyColor = effects.some((e) => e && e.layerMaterial) ? [1, 1, 1, color4[3]] : color4;
+       gl.uniform4f(baseUni.color, copyColor[0], copyColor[1], copyColor[2], copyColor[3]);
+       setFrameBasis(baseUni, spriteFrameBasis(layer, texObj, time));
++      setMinFilter(baseUni, srcTex);
+       if (baseUni.blendPrep !== null && baseUni.blendPrep !== void 0) {
+         gl.uniform1i(baseUni.blendPrep, 0);
+       }
+@@ -14448,7 +14748,6 @@
            setBlend("normal");
            gl.bindFramebuffer(gl.FRAMEBUFFER, dstEntry.fbo);
            gl.viewport(0, 0, dstEntry.width, dstEntry.height);
@@ -1012,7 +1267,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
            uploadQuad("pass", PASS_QUAD);
            gl.activeTexture(gl.TEXTURE0);
            gl.bindTexture(gl.TEXTURE_2D, srcEntry.tex);
-@@ -14465,7 +14683,8 @@
+@@ -14465,7 +14764,8 @@
        if (!mp.shader) continue;
        let progEntry;
        try {
@@ -1022,7 +1277,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        } catch (e) {
          const msg = e && e.message || String(e);
          if (!/已缓存/.test(msg)) {
-@@ -14508,22 +14727,25 @@
+@@ -14508,22 +14808,25 @@
          gl.clearColor(0, 0, 0, 0);
          gl.clear(gl.COLOR_BUFFER_BIT);
        }
@@ -1051,7 +1306,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          let entry;
          let paintDefault = null;
          if (ti !== 0 && (name === null || name === void 0 || name === "") && progEntry.samplerPaintDefaults) {
-@@ -14548,22 +14770,33 @@
+@@ -14548,22 +14851,33 @@
                diag(`纹理缺失，回落白色：层 ${(layer && layer.id) ?? "?"} 槽 ${ti} 名 ${name}`);
              }
            }
@@ -1091,16 +1346,20 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          const base = layerModelMatrix(layer, cam);
          let em = mat4Scale(base.m, base.w, base.h, 1);
          em = usePixelQuad ? mat4Multiply(em, mat4Scale(
-@@ -14574,7 +14807,7 @@
+@@ -14574,9 +14888,10 @@
          )) : mat4Multiply(em, mat4Scale(mat4Identity(), 0.5, 0.5, 1));
          effectScreenMVP = mat4Transpose$1(mat4Multiply(viewProj, em));
        }
 -      bindSystemUniforms(uni, layer, time, cam.projW, cam.projH, passMVP, layerOrtho, IDENT_M4, resolutions, layerOrtho, cam, effectScreenMVP);
 +      bindSystemUniforms(uni, layer, time, cam.projW, cam.projH, passMVP, layerOrtho, IDENT_M4, passResolutions, layerOrtho, cam, effectScreenMVP);
        const constCacheKey = (layer.id || layer.name || "?") + "|" + (mp.shader || "?") + "|" + fi;
-       const constMerged = { ...mp.constants || {}, ...ov && ov.constantshadervalues || {} };
+-      const constMerged = { ...mp.constants || {}, ...ov && ov.constantshadervalues || {} };
++      const ovConsts = ov && ov.constantshadervalues;
++      const constMerged = ovConsts ? { ...mp.constants || EMPTY_OBJ, ...ovConsts } : mp.constants || EMPTY_OBJ;
        if (usePixelQuad && progEntry.vertexDisplace) {
-@@ -17274,14 +17507,24 @@
+         const insetNum = (k) => {
+           const raw = constMerged[k];
+@@ -17274,14 +17589,24 @@
     * （HLSL 行向量），转译后是 `transpose(M) * p`（F22），喂 viewProj 的转置才等价。
     * 返回值 false = 这一帧放弃材质路径（缺属性/缺程序），交给下面的内置路径。
     */
@@ -1131,7 +1390,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      let live = 0;
      for (let i = 0; i < pool.length; i++) if (pool[i].alive) live++;
      if (!live) return false;
-@@ -17293,8 +17536,10 @@
+@@ -17293,8 +17618,10 @@
      for (let i = 0; i < pool.length; i++) {
        const p = pool[i];
        if (!p.alive) continue;
@@ -1144,7 +1403,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        const rz = p.rot || 0;
        const rx = p.rotX || 0;
        const ry = p.rotY || 0;
-@@ -17304,8 +17549,8 @@
+@@ -17304,8 +17631,8 @@
        for (let v = 0; v < 6; v++) {
          const u = v === 1 || v === 3 || v === 4 ? 1 : 0;
          const vv = v === 2 || v === 4 || v === 5 ? 1 : 0;
@@ -1155,7 +1414,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          data[k++] = 0;
          data[k++] = u;
          data[k++] = vv;
-@@ -17320,44 +17565,48 @@
+@@ -17320,44 +17647,48 @@
        }
      }
      if (!this._matVbuf) this._matVbuf = gl.createBuffer();
@@ -1231,7 +1490,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      bindParticleMaterialConstants(gl, entry, this.matShader && this.matShader.constants || {});
      gl.enable(gl.BLEND);
      if (this.blend === "additive") gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-@@ -17398,7 +17647,6 @@
+@@ -17398,7 +17729,6 @@
      const bright = (this._ov.brightness || 1) * (this.overbright ?? 1);
      const ws = this.worldSpace;
      const sysScale = ws ? 1 : this.sysScale;
@@ -1239,7 +1498,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      const stretchX = (ws ? 1 : this.spriteStretchX) * (this.texAspectX || 1);
      const stretchY = (ws ? 1 : this.spriteStretchY) * (this.texAspectY || 1);
      const cos = ws ? 1 : Math.cos(this.angleZ);
-@@ -17407,30 +17655,29 @@
+@@ -17407,30 +17737,29 @@
      const oy = ws ? this.parallaxY || 0 : this.originY + (this.parallaxY || 0);
      const sx = ws ? 1 : this.scaleX;
      const sy = ws ? 1 : this.scaleY;
@@ -1282,7 +1541,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          data[k++] = 0;
          data[k++] = width2;
          data[k++] = Math.atan2(-dx, dy);
-@@ -17472,12 +17719,15 @@
+@@ -17472,12 +17801,15 @@
      for (let i = 0; i < pool.length && !rope; i++) {
        const p = pool[i];
        if (!p.alive) continue;
@@ -1302,7 +1561,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          const rot = spriteTrailRotation(dvx, dvy);
          const factor = spriteTrailLengthFactor(
            Math.hypot(p.vx, p.vy),
-@@ -17485,10 +17735,9 @@
+@@ -17485,10 +17817,9 @@
            cfg.minLength,
            cfg.maxLength
          );
@@ -1315,7 +1574,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        }
      }
      const prog = this._prog;
-@@ -17496,7 +17745,12 @@
+@@ -17496,7 +17827,12 @@
      gl.useProgram(prog.prog);
      gl.bindVertexArray(this._vao);
      gl.bindBuffer(gl.ARRAY_BUFFER, this._vbuf);
@@ -1329,7 +1588,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      gl.activeTexture(gl.TEXTURE0);
      gl.bindTexture(gl.TEXTURE_2D, this.texture.glTex);
      gl.uniform1i(prog.uniTex, 0);
-@@ -18522,13 +18776,6 @@
+@@ -18522,13 +18858,6 @@
      f *= 2;
      zf *= 2;
    }
@@ -1343,7 +1602,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    const layer = (l, u, v, z) => {
      const fx = (u + l.ox) * l.f;
      const fy = (v + l.oy) * l.f;
-@@ -18542,10 +18789,17 @@
+@@ -18542,10 +18871,17 @@
      const tx = smooth5(dx);
      const ty = smooth5(dy);
      const tz = smooth5(dz);
@@ -1365,7 +1624,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      return lerp(lerp(c00, c10, ty), lerp(c01, c11, ty), tz);
    };
    return function fbm32(u, v, w, octLimit) {
-@@ -25924,21 +26178,26 @@
+@@ -25924,21 +26260,26 @@
    systemfont_simhei: "SimHei, 'Heiti SC', sans-serif"
  };
  let cached = null;
@@ -1398,20 +1657,20 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        }
      }
    } catch {
-@@ -28775,8 +29034,11 @@
+@@ -28775,8 +29116,11 @@
  }
  function mountScene(rt, cfg) {
    clear(rt);
 -  rt.softwareRenderer = isSoftwareRenderer();
    const c = (cfg.canvas instanceof HTMLCanvasElement ? cfg.canvas : null) ?? document.createElement("canvas");
 +  const probeGl = cfg.canvas instanceof HTMLCanvasElement ? c.getContext("webgl2", {
-+    premultipliedAlpha: false, antialias: false, alpha: false, preserveDrawingBuffer: true
++    premultipliedAlpha: false, antialias: true, alpha: false, preserveDrawingBuffer: true
 +  }) : null;
 +  rt.softwareRenderer = isSoftwareRenderer(probeGl);
    const dpr = effectiveDpr(rt, cfg);
    const vw = c.clientWidth || window.innerWidth || 1;
    const vh = c.clientHeight || window.innerHeight || 1;
-@@ -28787,6 +29049,25 @@
+@@ -28787,6 +29131,25 @@
      rt.wrap?.appendChild(c);
    }
    rt.canvas = c;
@@ -1437,7 +1696,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
    let disposed = false;
    let fadeRestore = null;
    const hooksOn = () => (rt.debugHooks ?? rt.fullscreen) === true;
-@@ -28806,6 +29087,11 @@
+@@ -28806,6 +29169,11 @@
    let particleCleanup;
    rt.sceneCleanup = () => {
      disposed = true;
@@ -1449,7 +1708,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
      if (console.warn === myWarn) console.warn = prevWarn;
      pkgAbort.abort();
      rt.sceneTextUpdate = void 0;
-@@ -28858,7 +29144,7 @@
+@@ -28858,7 +29226,7 @@
    void (async () => {
      try {
        const source2 = cfg.source ?? httpSource(`${cfg.mediaBase}/${cfg.src}`);
@@ -1458,7 +1717,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        const bakeCache = bakeEnabled ? defaultBakeCache() : null;
        const bakeStats = {
          enabled: bakeEnabled,
-@@ -28931,6 +29217,18 @@
+@@ -28931,6 +29299,18 @@
        }
        const sceneJsonRaw = JSON.parse(readText(sceneEntry));
        const scene = scn.parseScene(sceneJsonRaw, project);
@@ -1477,7 +1736,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        const materialDocs = [];
        const noMaterialProps = hooksOn() && globalThis.__noMaterialProps === true;
        const applyUserShaderValues = (doc) => {
-@@ -29458,16 +29756,24 @@
+@@ -29458,16 +29838,24 @@
          media: "offline",
          window: "offline"
        });
@@ -1506,7 +1765,20 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        rt.pointerCtl = {
          push: (p) => pointerSrc.pushExternal(p),
          leave: () => pointerSrc.pushExternalLeave()
-@@ -29721,30 +30027,31 @@
+@@ -29536,8 +29924,10 @@
+         const viewH = Number(ortho?.height) || 0;
+         const explicitOrtho = viewW > 0 && viewH > 0 && ortho?.auto !== true;
+         const dpr2 = effectiveDpr(rt, cfg) || 1;
+-        const canvasDeviceW = (c.clientWidth || window.innerWidth || 1280) * dpr2;
+-        const canvasDeviceH = (c.clientHeight || window.innerHeight || 720) * dpr2;
++        const cssW = Math.max(c.clientWidth || window.innerWidth || 1280, window.screen?.width || 0);
++        const cssH = Math.max(c.clientHeight || window.innerHeight || 720, window.screen?.height || 0);
++        const canvasDeviceW = Math.min(MAX_BACKING_EDGE, cssW * dpr2);
++        const canvasDeviceH = Math.min(MAX_BACKING_EDGE, cssH * dpr2);
+         if (explicitOrtho) {
+           const ctx = { canvasDeviceW, canvasDeviceH, viewW, viewH, safety: FOOTPRINT_SAFETY };
+           for (const layer of scene.layers) {
+@@ -29721,30 +30111,31 @@
            );
          }
        }
@@ -1560,7 +1832,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
        const pendingInstanceMedia = [];
        const bindPendingInstanceMedia = () => {
          for (let i = pendingInstanceMedia.length - 1; i >= 0; i--) {
-@@ -29981,7 +30288,8 @@
+@@ -29981,7 +30372,8 @@
              rg88: false,
              generated: false
            };
@@ -1570,7 +1842,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
            return entry;
          } catch (e) {
            reportDiag(rt, cfg, `user file tex '${rel}' 失败：${e?.message}`, "warn");
-@@ -30025,10 +30333,11 @@
+@@ -30025,10 +30417,11 @@
                      rg88: false,
                      generated: false
                    };
@@ -1583,7 +1855,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
                      "info"
                    );
                    textures2.set(name, entry2);
-@@ -30093,7 +30402,8 @@
+@@ -30093,7 +30486,8 @@
            }
            return null;
          }
@@ -1593,7 +1865,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          if (!parsedTex.isVideo && parsedTex.images && parsedTex.images.length > 1) {
            const contentW = parsedTex.textureWidth || parsedTex.width;
            const contentH = parsedTex.textureHeight || parsedTex.height;
-@@ -30157,12 +30467,13 @@
+@@ -30157,12 +30551,13 @@
              }
            }
          }
@@ -1610,7 +1882,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
              muted: true,
              renderDpr: effectiveDpr(rt, cfg),
              maxW: c.clientWidth || window.innerWidth || 1,
-@@ -30173,7 +30484,7 @@
+@@ -30173,7 +30568,7 @@
              document.body.appendChild(v);
              (rt.videoTextures ??= []).push(v);
            }
@@ -1619,7 +1891,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
            (rt.videoPairs ??= []).push(pair);
            pair.active.addEventListener("loadedmetadata", () => {
              reportDiag(rt, cfg, `video tex '${name}': ${pair.active.videoWidth}x${pair.active.videoHeight}`, "info");
-@@ -30302,12 +30613,17 @@
+@@ -30302,12 +30697,17 @@
              if (bakeKey && bakeDecision.bake) {
                const key = bakeKey;
                const src = bmp;
@@ -1642,7 +1914,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
                });
              }
            }
-@@ -30325,6 +30641,7 @@
+@@ -30325,6 +30725,7 @@
              height: bmp.height,
              rg88
            };
@@ -1650,7 +1922,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
          } else if (m.image !== void 0) {
            return null;
          } else {
-@@ -30448,6 +30765,7 @@
+@@ -30448,6 +30849,7 @@
                packedNormal: ptex.isPackedNormalTexture(m0r),
                mipLevel: baseLevel
              };
@@ -1658,7 +1930,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
              mem.cpuDecoded += m0r.rgba.byteLength;
              if (!albedoLike) mem.cpuReleased += m0r.rgba.byteLength;
              if (how) {
-@@ -33360,8 +33678,8 @@
+@@ -33360,8 +33762,8 @@
            } else {
              syncCanvasSize(rt, c, rt.cfg);
            }
@@ -1669,7 +1941,7 @@ diff --git a/webwallgl.mjs b/webwallgl.mjs
            if (cssW !== lastResizeW || cssH !== lastResizeH) {
              lastResizeW = cssW;
              lastResizeH = cssH;
-@@ -36050,6 +36368,7 @@
+@@ -36050,6 +36452,7 @@
      // 渐显开关同样必须穿过白名单（#20 的同类坑：漏了 mountScene 就永远收不到）。
      fadeIn: o.fadeIn,
      scripts: o.scripts !== false,

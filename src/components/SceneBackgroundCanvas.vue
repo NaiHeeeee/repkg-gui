@@ -90,11 +90,21 @@ function onFocus() {
   syncPlayback();
 }
 
-function detachPlayer(releasePkgCache: boolean) {
-  if (telemetryTimer !== undefined) {
+function setTelemetryPolling(active: boolean) {
+  if (active) {
+    if (telemetryTimer === undefined && !stopped && player) {
+      telemetryTimer = setInterval(() => {
+        if (!document.hidden) publishTelemetry();
+      }, 1000);
+    }
+  } else if (telemetryTimer !== undefined) {
     clearInterval(telemetryTimer);
     telemetryTimer = undefined;
   }
+}
+
+function detachPlayer(releasePkgCache: boolean) {
+  setTelemetryPolling(false);
   boundCanvas?.removeEventListener('webglcontextlost', onContextLost);
   boundCanvas = undefined;
   player?.destroy({ releasePkgCache });
@@ -132,8 +142,13 @@ function stop() {
 }
 
 function syncPlayback() {
-  if (pausedReason()) player?.pause();
-  else player?.resume();
+  if (pausedReason()) {
+    player?.pause();
+    setTelemetryPolling(false);
+  } else {
+    player?.resume();
+    setTelemetryPolling(true);
+  }
   publishTelemetry();
 }
 
@@ -146,18 +161,17 @@ async function mountPlayer(useSafeMode: boolean) {
     if (stopped) return;
     const element = canvas.value;
     if (!element) throw new Error('WebGL2 canvas unavailable');
-    const config = useSafeMode
-      ? SAFE_SCENE_CONFIG
-      : sceneRenderConfig(props.quality, window.devicePixelRatio || 1);
+    const config = useSafeMode ? SAFE_SCENE_CONFIG : sceneRenderConfig(props.quality);
     currentRenderDpr = config.renderDpr;
     // The background is fully redrawn each frame and never read back for export.
+    // Hardware backbuffer MSAA smooths rotated quads, puppet meshes, and 3D models without blurring textures.
     const gl = element.getContext('webgl2', {
       depth,
       alpha: false,
-      antialias: false,
+      antialias: !useSafeMode,
       premultipliedAlpha: false,
       preserveDrawingBuffer: false,
-      powerPreference: useSafeMode || props.quality === 'eco' ? 'low-power' : 'default',
+      powerPreference: config.powerPreference,
     });
     if (!gl) throw new Error('WebGL2 context unavailable');
     boundCanvas = element;
@@ -193,9 +207,6 @@ async function mountPlayer(useSafeMode: boolean) {
     blurred = !document.hasFocus();
     wallpaperMode = document.documentElement.classList.contains('wallpaper-mode');
     syncPlayback();
-    telemetryTimer = setInterval(() => {
-      if (!document.hidden) publishTelemetry();
-    }, 1000);
     emit('ready');
   } catch (error) {
     if (stopped) return;
@@ -252,7 +263,7 @@ watch(() => props.quality, quality => {
   if (!player || stopped) return;
   safeMode = false;
   autoDegraded = false;
-  const config = sceneRenderConfig(quality, window.devicePixelRatio || 1);
+  const config = sceneRenderConfig(quality);
   player.setQuality(config.quality);
   player.setVideoTexScale(config.videoTexScale);
   if (config.renderDpr !== currentRenderDpr) {
