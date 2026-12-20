@@ -228,6 +228,11 @@
     "untitled": "壁紙 {id}"
   },
   "settings": {
+    "unsaved_changes": "未保存の変更",
+    "paths_saved": "未保存の変更はありません",
+    "paths_save_failed": "保存に失敗しました。再試行してください。",
+    "scanning_paths": "スキャン中…",
+    "saving_paths": "保存中…",
     "title": "設定",
     "appearance": "外観",
     "theme": "テーマ",
@@ -335,8 +340,8 @@
     "open_folder_error": "フォルダーを開けませんでした：{error}",
     "select_file_error": "ファイルの選択に失敗しました：{error}",
     "path_saved": "ワークショップのパスを保存しました。",
-    "scan_found_paths": "{count} 件のパスが見つかりました。確認して「保存」をクリックしてください。",
-    "scan_no_paths": "利用可能な Steam ワークショップのパスが見つかりませんでした。",
+    "scan_found_paths": "{count} 個のフォルダーを追加しました。保存して適用してください。",
+    "scan_no_paths": "利用可能な壁紙フォルダーが見つかりませんでした。",
     "no_wallpaper_selected": "壁紙が選択されていません。",
     "empty_path": "壁紙のパスまたは出力先パスが空です。",
     "extract_complete": "抽出が完了しました。成功：{success} 件、失敗：{error} 件",
@@ -387,17 +392,25 @@
   "nav": {
     "home": "ホーム",
     "manual": "手動抽出",
-    "settings": "設定",
-    "expand_sidebar": "サイドバーを展開",
-    "collapse_sidebar": "サイドバーを折りたたむ"
+    "settings": "設定"
   },
   "workshop": {
-    "myprojects": "Wallpaper Engine ローカルプロジェクト（myprojects）",
+    "myprojects": "自動検出されたローカルプロジェクト",
     "myprojects_missing": "ローカルプロジェクトフォルダーが見つかりません。",
     "title": "Steam ワークショップ",
-    "custom_path": "壁紙フォルダー",
-    "hint": "Steam ライブラリまたは 431960 のフルパスを入力できます。",
-    "placeholder": "例：D:\\SteamLibrary"
+    "custom_path": "スキャンフォルダー",
+    "hint": "Steam ライブラリ、ワークショップ（431960）、ローカルプロジェクト（myprojects）を指定できます。",
+    "placeholder": "例：D:\\SteamLibrary",
+    "settings_title": "壁紙のパス",
+    "new_folder": "新しいフォルダー",
+    "local_project": "ローカルプロジェクト",
+    "workshop_folder": "ワークショップ",
+    "custom_folder": "カスタムフォルダー",
+    "open_folder": "開く",
+    "add_folder": "フォルダーを追加",
+    "discard_changes": "変更を破棄",
+    "scan_no_new": "新しいフォルダーは見つかりませんでした。",
+    "myprojects_hint": "これらのフォルダーは壁紙ライブラリに自動追加されます。"
   },
   "glass": {
     "strength": "すりガラスの濃さ",
@@ -415,6 +428,7 @@
   "background": {
     "web_preview": "メインウィンドウでウェブ壁紙を再生中",
     "sound": "壁紙の音声",
+    "volume": "音量",
     "set": "背景に設定",
     "pick": "ローカル壁紙から選択",
     "source": "ローカル壁紙：{name}",
@@ -453,7 +467,7 @@
     "gif": "GIF",
     "title": "カスタム背景",
     "network_url": "画像または動画の URL",
-    "enter_url": "例：https://example.com/background.jpg",
+    "enter_url": "https://example.com/bg.jpg",
     "local_file": "ローカルファイル",
     "browse": "ファイルを選択",
     "no_file_selected": "ファイル未選択",

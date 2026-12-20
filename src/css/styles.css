@@ -8,22 +8,23 @@ body {
 /* 主题颜色变量 */
 :root {
   color-scheme: light;
-  --rail-collapsed-width: 4.5rem;
-  --rail-width: var(--rail-collapsed-width);
-  --sidebar-width: var(--rail-width);
+  --rail-width: 4.375rem;
+  --rail-gap: clamp(1rem, 2vw, 1.5rem);
   --titlebar-height: 2rem;
+  --workspace-inset-block: calc(var(--titlebar-height) + 0.25rem);
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-interaction: 180ms;
   --motion-panel: 220ms;
-  --motion-sidebar: 280ms;
   --default-transition-duration: var(--motion-interaction);
   --default-transition-timing-function: var(--motion-ease);
   --font-mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
   --bg-primary: #f5f3ec;
-  --bg-secondary: #fcfbf7;
-  --bg-tertiary: #ebe7dc;
-  --border-color: #dcd6c8;
-  --border-subtle: #e5e0d4;
+  --bg-secondary: #fdfcf9;
+  --bg-tertiary: #ebe7df;
+  --control-bg: #f4f1ec;
+  --input-bg: #f8f6f1;
+  --border-color: #dcd7ce;
+  --border-subtle: #e6e1d8;
   --text-primary: #1f1e1b;
   --text-secondary: #5c5850;
   --text-muted: #6f6a61;
@@ -43,18 +44,24 @@ body {
   --purple-button-hover: #e6ddf0;
   --purple-button-text: #583b75;
   --purple-button-border: #d5c7e3;
-  --toggle-track: #8c867a;
+  --toggle-track: #8c857a;
   --toggle-thumb: #fcfbf7;
   --glass-rim: rgb(255 255 255 / 67%);
-  --glass-tint: #fffefa;
   --glass-sheen: 15%;
   --glass-shadow-ink: rgb(67 48 24 / 9%);
   --glass-highlight: rgb(255 255 255 / 0.65);
   --glass-shadow: 0 3px 12px rgb(52 39 24 / 0.08);
   --glass-elevated-shadow: 0 18px 52px rgb(52 39 24 / 18%), 0 4px 12px rgb(52 39 24 / 8%);
-  --glass-secondary-text: #403a32;
-  --glass-chrome-text: #26221d;
+  --glass-secondary-text: var(--text-secondary);
+  --glass-chrome-text: var(--text-primary);
+  --surface-shadow: 0 2px 8px rgb(52 39 24 / 6%);
+  --menu-shadow: 0 12px 32px rgb(52 39 24 / 16%);
   --plain-glass-bg: var(--bg-secondary);
+  --selected-bg: color-mix(in srgb, var(--accent-color) 16%, var(--control-bg));
+  --selected-hover-bg: color-mix(in srgb, var(--accent-color) 24%, var(--control-bg));
+  --selected-border: color-mix(in srgb, var(--accent-color) 40%, var(--border-color));
+  --action-bg: var(--accent-color);
+  --action-hover-bg: var(--accent-hover);
   --accent-wash: color-mix(in srgb, var(--accent-color) 18%, transparent);
   --backdrop-bg: rgb(25 24 23 / 34%);
   accent-color: var(--accent-color);
@@ -63,13 +70,15 @@ body {
 html.dark {
   color-scheme: dark;
   --bg-primary: #191817;
-  --bg-secondary: #22211f;
-  --bg-tertiary: #2d2b28;
-  --border-color: #3a3733;
-  --border-subtle: #2e2c28;
+  --bg-secondary: #242220;
+  --bg-tertiary: #34312d;
+  --control-bg: #2c2926;
+  --input-bg: #1e1c1a;
+  --border-color: #433f39;
+  --border-subtle: #36332f;
   --text-primary: #ece9e2;
-  --text-secondary: #a8a39a;
-  --text-muted: #8f8a81;
+  --text-secondary: #b4aea5;
+  --text-muted: #958f85;
   --accent-color: #d97757;
   --accent-hover: #e4896b;
   --accent-fg: #e38b6d;
@@ -89,14 +98,13 @@ html.dark {
   --toggle-track: #706c63;
   --toggle-thumb: #ece9e2;
   --glass-rim: rgb(255 246 228 / 16%);
-  --glass-tint: #514b45;
   --glass-sheen: 6%;
   --glass-shadow-ink: rgb(0 0 0 / 22%);
   --glass-highlight: rgb(255 255 255 / 0.11);
   --glass-shadow: 0 4px 16px rgb(10 8 7 / 0.22);
   --glass-elevated-shadow: 0 20px 56px rgb(7 6 5 / 44%), 0 4px 12px rgb(7 6 5 / 22%);
-  --glass-secondary-text: #e1d9cc;
-  --glass-chrome-text: #fff9ef;
+  --surface-shadow: 0 2px 8px rgb(0 0 0 / 16%);
+  --menu-shadow: 0 12px 32px rgb(0 0 0 / 40%);
   --plain-glass-bg: var(--bg-secondary);
   --accent-wash: color-mix(in srgb, var(--accent-color) 22%, transparent);
   --backdrop-bg: rgb(10 9 8 / 68%);
@@ -119,26 +127,7 @@ html.dark {
 }
 
 #titlebar > :first-child {
-  width: var(--rail-collapsed-width);
-}
-
-#titlebar .titlebar-label {
-  transition:
-    opacity 160ms var(--motion-ease) 110ms,
-    transform 200ms var(--motion-ease) 90ms;
-}
-
-html.sidebar-expanded {
-  --rail-width: 12.25rem;
-}
-
-html.sidebar-expanded #titlebar .titlebar-label {
-  opacity: 0;
-  transform: translateY(-2px);
-  pointer-events: none;
-  transition:
-    opacity 110ms var(--motion-ease),
-    transform 140ms var(--motion-ease);
+  width: calc(var(--rail-width) + var(--rail-gap) * 2);
 }
 
 #titlebar button:not(:hover) {
@@ -147,15 +136,16 @@ html.sidebar-expanded #titlebar .titlebar-label {
 
 .app-layout > aside {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
+  top: var(--workspace-inset-block);
+  bottom: var(--workspace-inset-block);
+  left: var(--rail-gap);
   z-index: 5;
   width: var(--rail-width);
   overflow: visible;
-  padding: calc(var(--titlebar-height) + 0.75rem) 0.75rem 0.75rem;
-  box-shadow: inset -1px 0 0 var(--border-subtle);
-  transition: width var(--motion-sidebar) var(--motion-ease);
+  margin: 0;
+  padding: 0.625rem;
+  border: 1px solid var(--border-color);
+  border-radius: 1rem;
 }
 
 .app-layout > main {
@@ -163,7 +153,7 @@ html.sidebar-expanded #titlebar .titlebar-label {
   width: 100%;
   min-width: 0;
   min-height: 0;
-  margin-block: var(--titlebar-height);
+  margin-block: var(--workspace-inset-block);
 }
 
 /* 自定义滚动条 */
@@ -228,9 +218,17 @@ html.sidebar-expanded #titlebar .titlebar-label {
 }
 
 .app-layout .page {
-  --page-pad-inline: clamp(1.25rem, 2.5vw, 2rem);
-  padding: 1rem var(--page-pad-inline) 1rem calc(var(--rail-width) + var(--page-pad-inline));
-  scrollbar-gutter: stable both-edges;
+  padding-block: 0.75rem;
+  padding-left: calc(var(--rail-width) + 2 * var(--rail-gap));
+  padding-right: calc(var(--rail-gap) - 6px);
+  scrollbar-gutter: stable;
+}
+
+.workspace-shell {
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+  margin-inline: auto;
 }
 
 /* 页面只做位移，避免透明度过渡阻断子元素采样壁纸。 */
@@ -305,21 +303,21 @@ html.sidebar-expanded #titlebar .titlebar-label {
   pointer-events: auto;
 }
 
-html.glass-disabled #open-folder-btn {
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) #open-folder-btn {
   background-color: var(--bg-secondary);
 }
 
-html.glass-disabled #open-folder-btn:hover {
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) #open-folder-btn:hover {
   background-color: var(--bg-tertiary);
 }
 
-html.glass-disabled #copy-workshop-id {
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) #copy-workshop-id {
   border: 1px solid var(--border-color);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
 }
 
-html.glass-disabled #copy-workshop-id:not(:disabled):hover {
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) #copy-workshop-id:not(:disabled):hover {
   border-color: var(--accent-fg);
   background-color: var(--bg-tertiary);
 }
@@ -411,17 +409,17 @@ input:checked+.toggle-slider:before {
 /* 统一选中态切换按钮（排序、多选、主题、打包模式、语言、收藏） */
 :is(.sort-btn, .theme-btn, .language-option, #details-drawer button.glass-effect)[aria-pressed="true"] {
   color: var(--accent-fg);
-  background-color: var(--accent-wash);
-  border-color: color-mix(in srgb, var(--accent-color) 36%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 28%, transparent);
+  background-color: var(--selected-bg);
+  border-color: var(--selected-border);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 18%, transparent);
   font-weight: 500;
 }
 
 :is(.sort-btn, .theme-btn, .language-option, #details-drawer button.glass-effect)[aria-pressed="true"]:hover:not(:disabled) {
   color: var(--accent-fg);
-  background-color: color-mix(in srgb, var(--accent-color) 25%, transparent);
-  border-color: color-mix(in srgb, var(--accent-color) 48%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 38%, transparent);
+  background-color: var(--selected-hover-bg);
+  border-color: var(--selected-border);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 28%, transparent);
 }
 
 .sort-arrow {
@@ -443,17 +441,16 @@ input:checked+.toggle-slider:before {
 }
 
 .btn-blue {
-  color: var(--accent-fg);
-  background-color: var(--accent-wash);
-  border-color: color-mix(in srgb, var(--accent-color) 36%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 22%, transparent);
+  color: var(--accent-text);
+  background-color: var(--action-bg);
+  border-color: var(--accent-color);
+  box-shadow: none;
 }
 
 .btn-blue:hover:not(:disabled) {
-  color: var(--accent-fg);
-  background-color: color-mix(in srgb, var(--accent-color) 26%, transparent);
-  border-color: color-mix(in srgb, var(--accent-color) 50%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 32%, transparent);
+  color: var(--accent-text);
+  background-color: var(--action-hover-bg);
+  border-color: var(--accent-hover);
 }
 
 .btn-green {
@@ -481,7 +478,11 @@ input:checked+.toggle-slider:before {
 .btn-blue:disabled,
 .btn-green:disabled,
 .btn-purple:disabled {
-  opacity: 0.56;
+  opacity: 1;
+  color: var(--text-muted);
+  background-color: var(--control-bg);
+  border-color: var(--border-subtle);
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -560,8 +561,8 @@ dialog {
   color: var(--text-primary);
 }
 
-:where(html.glass-disabled) :is(.glass-effect, .settings-glass),
-:where(html.glass-disabled) :is(#details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) {
+:where(html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop))) :is(.glass-effect, .settings-glass),
+:where(html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop))) :is(.glass-dropdown-menu, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) {
   background-color: var(--plain-glass-bg);
   backdrop-filter: none;
   box-shadow: none;
@@ -581,7 +582,7 @@ html.native-backdrop:not(.glass-disabled) body {
 html.native-backdrop.dark { color-scheme: normal; }
 html.native-backdrop.dark body { color-scheme: dark; }
 
-html:not(.glass-disabled) {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) {
   --chrome-density: 43%;
   --panel-density: 63%;
   --control-density: 69%;
@@ -592,7 +593,7 @@ html:not(.glass-disabled) {
   --glass-border: color-mix(in srgb, var(--glass-rim) var(--rim-strength), transparent);
   --glass-edge-highlight: color-mix(in srgb, var(--glass-highlight) var(--rim-strength), transparent);
   --glass-gloss: linear-gradient(165deg, color-mix(in srgb, white var(--glass-sheen), transparent), transparent 60%);
-  --glass-hover-surface: color-mix(in srgb, var(--glass-tint) var(--control-density), transparent);
+  --glass-hover-surface: color-mix(in srgb, var(--bg-tertiary) var(--control-density), transparent);
   --glass-hover-text: color-mix(in srgb, var(--accent-fg) 88%, var(--text-primary));
   --glass-focus: 0 0 0 3px var(--accent-wash), 0 2px 10px var(--glass-shadow-ink);
 }
@@ -617,55 +618,28 @@ html[data-glass-strength="strong"] {
   --rim-strength: 100%;
 }
 
+/* Only a visible wallpaper or a native window material needs translucent colors. */
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) {
+  --glass-secondary-text: color-mix(in srgb, var(--text-secondary) 65%, var(--text-primary));
+  --selected-bg: color-mix(in srgb, var(--accent-color) 22%, color-mix(in srgb, var(--control-bg) var(--inner-density), transparent));
+  --selected-hover-bg: color-mix(in srgb, var(--accent-color) 30%, color-mix(in srgb, var(--control-bg) var(--inner-density), transparent));
+  --selected-border: color-mix(in srgb, var(--accent-color) 40%, var(--glass-border));
+  --action-bg: color-mix(in srgb, var(--accent-color) 96%, transparent);
+  --action-hover-bg: color-mix(in srgb, var(--accent-hover) 96%, transparent);
+}
+
 /* L0 navigation */
-html:not(.glass-disabled) {
-  --rail-collapsed-width: 4.375rem;
-  --rail-width: var(--rail-collapsed-width);
-  --rail-gap: clamp(1rem, 2vw, 1.5rem);
-  --sidebar-width: calc(var(--rail-width) + var(--rail-gap));
-  --workspace-inset-block: calc(var(--titlebar-height) + 0.25rem);
-}
-
-html.sidebar-expanded:not(.glass-disabled) {
-  --rail-width: 12.25rem;
-}
-
-html:not(.glass-disabled) #titlebar > :first-child {
-  width: calc(var(--rail-collapsed-width) + var(--rail-gap) * 2);
-}
-
-html:not(.glass-disabled) .app-layout > aside {
-  top: var(--workspace-inset-block);
-  bottom: var(--workspace-inset-block);
-  left: var(--rail-gap);
-  margin: 0;
-  padding: 0.625rem;
-  border: 1px solid var(--glass-border);
-  border-radius: 1rem;
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .app-layout > aside {
+  border-color: var(--glass-border);
   color: var(--glass-chrome-text);
   --text-secondary: color-mix(in srgb, var(--glass-chrome-text) 78%, transparent);
-  background-color: color-mix(in srgb, var(--bg-primary) var(--chrome-density), transparent);
+  background-color: color-mix(in srgb, var(--bg-secondary) var(--chrome-density), transparent);
   background-image: var(--glass-gloss);
   backdrop-filter: blur(calc(var(--glass-blur) * 0.8)) saturate(1.3);
   box-shadow: inset 0 1px var(--glass-edge-highlight), var(--glass-shadow);
 }
 
-html:not(.glass-disabled) .app-layout > main {
-  margin-block: var(--workspace-inset-block);
-}
-
-html:not(.glass-disabled) .app-layout .page {
-  padding-block: 0.75rem;
-  padding-left: calc(var(--sidebar-width) + var(--rail-gap));
-  padding-right: calc(var(--rail-gap) - 6px);
-  scrollbar-gutter: stable;
-}
-
-html:not(.glass-disabled) .app-sidebar .sidebar-brand-name {
-  color: var(--glass-chrome-text);
-}
-
-html:not(.glass-disabled) .app-sidebar .nav-link:not(.active):hover {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .app-sidebar .nav-link:not(.active):hover {
   color: var(--glass-chrome-text);
   background-color: var(--glass-hover-surface);
   box-shadow:
@@ -673,43 +647,27 @@ html:not(.glass-disabled) .app-sidebar .nav-link:not(.active):hover {
     inset 0 0 0 1px color-mix(in srgb, var(--glass-rim) 72%, transparent);
 }
 
-html:not(.glass-disabled) .app-sidebar .nav-link.active {
-  color: color-mix(in srgb, var(--accent-fg) 85%, var(--glass-chrome-text));
-  background-color: color-mix(in srgb, var(--accent-color) 20%, color-mix(in srgb, var(--bg-secondary) 28%, transparent));
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .app-sidebar .nav-link.active {
+  color: var(--accent-fg);
+  background-color: var(--selected-bg);
   box-shadow:
     inset 0 1px color-mix(in srgb, var(--glass-highlight) 85%, transparent),
     inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 32%, transparent);
 }
 
-html:not(.glass-disabled) .app-sidebar .nav-link.active:hover {
-  background-color: color-mix(in srgb, var(--accent-color) 25%, color-mix(in srgb, var(--bg-secondary) 32%, transparent));
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .app-sidebar .nav-link.active:hover {
+  background-color: var(--selected-hover-bg);
 }
 
-html:not(.glass-disabled) .app-sidebar .sidebar-toggle {
-  color: color-mix(in srgb, var(--glass-chrome-text) 72%, transparent);
-}
-
-html:not(.glass-disabled) .app-sidebar .nav-badge-compact {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .app-sidebar .nav-badge-compact {
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.28);
 }
 
-html:not(.glass-disabled) .app-sidebar .nav-dot-compact {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .app-sidebar .nav-dot-compact {
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bg-primary) 72%, transparent);
 }
 
-html:not(.glass-disabled) .app-sidebar .nav-badge-inline {
-  background-color: color-mix(in srgb, var(--accent-color) 24%, color-mix(in srgb, var(--bg-secondary) 35%, transparent));
-  color: color-mix(in srgb, var(--accent-fg) 85%, var(--glass-chrome-text));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 28%, transparent);
-}
-
-html:not(.glass-disabled) .app-sidebar .nav-link.active .nav-badge-inline {
-  background-color: var(--accent-color);
-  color: var(--accent-text);
-  box-shadow: none;
-}
-
-html:not(.glass-disabled) .nav-tooltip {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .nav-tooltip {
   color: var(--text-primary);
   background-color: color-mix(in srgb, var(--bg-secondary) 92%, transparent);
   background-image: var(--glass-gloss);
@@ -719,30 +677,41 @@ html:not(.glass-disabled) .nav-tooltip {
 }
 
 /* L1 panels and L2 standalone controls */
-html:not(.glass-disabled) :is(.glass-panel, .glass-control) {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.glass-panel, .glass-control) {
   border: 1px solid var(--glass-border);
 }
 
-html:not(.glass-disabled) :is(.settings-glass, .glass-effect, .glass-panel, .glass-control) {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.settings-glass, .glass-effect, .glass-panel, .glass-control) {
   --text-secondary: var(--glass-secondary-text);
-  --text-muted: var(--glass-secondary-text);
-  background-color: color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent);
+  background-color: color-mix(in srgb, var(--control-bg) var(--control-density), transparent);
   background-image: var(--glass-gloss);
   border-color: var(--glass-border);
   backdrop-filter: blur(calc(var(--glass-blur) * 0.85)) saturate(1.35);
   box-shadow: inset 0 1px var(--glass-edge-highlight), 0 2px 6px var(--glass-shadow-ink);
 }
 
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel) {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.settings-glass, .glass-panel) {
   background-color: color-mix(in srgb, var(--bg-secondary) var(--panel-density), transparent);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   box-shadow: inset 0 1px var(--glass-edge-highlight), var(--glass-shadow);
 }
 
+/* Adjacent workbench columns share one backdrop, preventing the blur samples
+   of neighboring cards from overlapping across an exposed seam. */
+.workbench-surface > .workbench-controls {
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+@container (min-width: 48rem) {
+  .workbench-surface > .workbench-controls {
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--border-subtle);
+  }
+}
+
 /* L3 overlays */
-html:not(.glass-disabled) :is(#details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.glass-dropdown-menu, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) {
   --text-secondary: var(--glass-secondary-text);
-  --text-muted: var(--glass-secondary-text);
   background-color: color-mix(in srgb, var(--bg-secondary) var(--popup-density), transparent);
   background-image: var(--glass-gloss);
   border-color: var(--glass-border);
@@ -754,200 +723,100 @@ dialog::backdrop {
   background-color: var(--backdrop-bg);
 }
 
-html:not(.glass-disabled) dialog::backdrop {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) dialog::backdrop {
   background-color: color-mix(in srgb, var(--backdrop-bg) 78%, transparent);
   backdrop-filter: blur(3px);
 }
 
 /* Sample the wallpaper only once per panel, including controls inside drawers. */
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog)
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog)
   :is(.glass-effect, .glass-control, .settings-glass) {
-  background-color: color-mix(in srgb, var(--bg-secondary) var(--inner-density), transparent);
+  background-color: color-mix(in srgb, var(--control-bg) var(--inner-density), transparent);
   border-color: color-mix(in srgb, var(--glass-border) 72%, var(--border-subtle));
   backdrop-filter: none;
   box-shadow: inset 0 1px var(--glass-edge-highlight);
 }
 
-html:not(.glass-disabled) :is(button.glass-effect, .glass-control, .file-row, #dropzone, .theme-btn,
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.settings-glass, .glass-panel, #details-drawer, dialog) .settings-glass {
+  background-color: color-mix(in srgb, var(--bg-secondary) var(--inner-density), transparent);
+}
+
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect {
+  background-color: color-mix(in srgb, var(--input-bg) var(--control-density), transparent);
+  color: var(--text-primary);
+}
+
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.settings-glass, .glass-panel, #details-drawer, dialog)
+  :is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect {
+  background-color: color-mix(in srgb, var(--input-bg) var(--inner-density), transparent);
+}
+
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(button.glass-effect, .glass-control, .file-row, #dropzone, .theme-btn,
   #content-rating-dropdown label, #wallpaper-context-menu button, dialog button:not([class*="btn-"])):not([aria-pressed="true"]):not(:disabled):hover {
   background-color: var(--glass-hover-surface);
   border-color: var(--glass-rim);
   box-shadow: inset 0 1px var(--glass-highlight), inset 0 0 0 1px var(--glass-rim), 0 2px 8px var(--glass-shadow-ink);
 }
 
-html:not(.glass-disabled) :is(.glass-effect, .glass-control, .theme-btn, #dropzone, #wallpaper-context-menu button, dialog button):focus-visible {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.glass-effect, .glass-control, .theme-btn, #dropzone, #wallpaper-context-menu button, dialog button):focus-visible {
   outline: 2px solid var(--accent-fg);
   outline-offset: 1px;
   box-shadow: var(--glass-focus);
 }
 
-html:not(.glass-disabled) :is(.glass-effect, .glass-control, .theme-btn):active:not(:disabled) {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.glass-effect, .glass-control, .theme-btn):active:not(:disabled) {
   box-shadow: inset 0 1px 4px var(--glass-shadow-ink), inset 0 0 0 1px var(--glass-rim);
 }
 
-html:not(.glass-disabled) :is(.btn-blue, .btn-green, .btn-purple) {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.btn-blue, .btn-green, .btn-purple) {
   background-image: var(--glass-gloss);
   backdrop-filter: blur(calc(var(--glass-blur) * 0.85)) saturate(1.35);
+  box-shadow: inset 0 1px var(--glass-edge-highlight), var(--glass-shadow);
 }
 
-html:not(.glass-disabled) .btn-blue {
-  color: color-mix(in srgb, var(--accent-fg) 76%, var(--glass-chrome-text));
-  background-color: color-mix(in srgb, var(--accent-color) 24%, color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent));
-  border-color: color-mix(in srgb, var(--accent-color) 42%, var(--glass-border));
-  box-shadow:
-    inset 0 1px color-mix(in srgb, var(--glass-highlight) 88%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 28%, transparent),
-    var(--glass-shadow);
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .btn-green {
+  background-color: color-mix(in srgb, var(--green-button) var(--control-density), transparent);
 }
 
-html:not(.glass-disabled) .btn-blue:hover:not(:disabled) {
-  color: color-mix(in srgb, var(--accent-fg) 68%, var(--glass-chrome-text));
-  background-color: color-mix(in srgb, var(--accent-color) 33%, color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent));
-  border-color: color-mix(in srgb, var(--accent-color) 56%, var(--glass-rim));
-  box-shadow:
-    inset 0 1px var(--glass-highlight),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 40%, transparent),
-    0 4px 14px var(--glass-shadow-ink);
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .btn-green:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--green-button-hover) var(--control-density), transparent);
 }
 
-html:not(.glass-disabled) .btn-green {
-  color: color-mix(in srgb, var(--green-button-text) 84%, var(--glass-chrome-text));
-  background-color: color-mix(in srgb, var(--green-button-text) 16%, color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent));
-  border-color: color-mix(in srgb, var(--green-button-text) 34%, var(--glass-border));
-  box-shadow:
-    inset 0 1px color-mix(in srgb, var(--glass-highlight) 85%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--green-button-text) 24%, transparent),
-    var(--glass-shadow);
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .btn-purple {
+  background-color: color-mix(in srgb, var(--purple-button) var(--control-density), transparent);
 }
 
-html:not(.glass-disabled) .btn-green:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--green-button-text) 24%, color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent));
-  border-color: color-mix(in srgb, var(--green-button-text) 48%, var(--glass-rim));
-  box-shadow:
-    inset 0 1px var(--glass-highlight),
-    inset 0 0 0 1px color-mix(in srgb, var(--green-button-text) 34%, transparent),
-    0 4px 14px var(--glass-shadow-ink);
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .btn-purple:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--purple-button-hover) var(--control-density), transparent);
 }
 
-html:not(.glass-disabled) .btn-purple {
-  color: color-mix(in srgb, var(--purple-button-text) 84%, var(--glass-chrome-text));
-  background-color: color-mix(in srgb, var(--purple-button-text) 18%, color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent));
-  border-color: color-mix(in srgb, var(--purple-button-text) 34%, var(--glass-border));
-  box-shadow:
-    inset 0 1px color-mix(in srgb, var(--glass-highlight) 85%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--purple-button-text) 24%, transparent),
-    var(--glass-shadow);
-}
-
-html:not(.glass-disabled) .btn-purple:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--purple-button-text) 26%, color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent));
-  border-color: color-mix(in srgb, var(--purple-button-text) 48%, var(--glass-rim));
-  box-shadow:
-    inset 0 1px var(--glass-highlight),
-    inset 0 0 0 1px color-mix(in srgb, var(--purple-button-text) 34%, transparent),
-    0 4px 14px var(--glass-shadow-ink);
-}
-
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog)
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog)
   :is(.btn-blue, .btn-green, .btn-purple) {
   backdrop-filter: none;
-  box-shadow:
-    inset 0 1px color-mix(in srgb, var(--glass-highlight) 80%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--glass-border) 40%, transparent);
+  box-shadow: inset 0 1px var(--glass-edge-highlight);
 }
 
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) .btn-blue {
-  background-color: color-mix(in srgb, var(--accent-color) 22%, color-mix(in srgb, var(--bg-secondary) 32%, transparent));
-  box-shadow:
-    inset 0 1px color-mix(in srgb, var(--glass-highlight) 82%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 32%, transparent);
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.btn-blue, .btn-green, .btn-purple):disabled {
+  color: var(--text-muted);
+  background-color: color-mix(in srgb, var(--control-bg) var(--inner-density), transparent);
+  border-color: var(--border-subtle);
+  box-shadow: none;
 }
 
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) .btn-blue:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--accent-color) 30%, color-mix(in srgb, var(--bg-secondary) 36%, transparent));
-  box-shadow:
-    inset 0 1px var(--glass-highlight),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 46%, transparent);
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.sort-btn, .language-option, .theme-btn, #details-drawer button.glass-effect)[aria-pressed="true"] {
+  color: var(--accent-fg);
+  background-color: var(--selected-bg);
+  border-color: var(--selected-border);
+  box-shadow: inset 0 1px var(--glass-edge-highlight);
 }
 
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) .btn-green {
-  background-color: color-mix(in srgb, var(--green-button-text) 16%, color-mix(in srgb, var(--bg-secondary) 30%, transparent));
-  border-color: color-mix(in srgb, var(--green-button-text) 32%, var(--glass-border));
-  box-shadow:
-    inset 0 1px color-mix(in srgb, var(--glass-highlight) 80%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--green-button-text) 22%, transparent);
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) :is(.sort-btn, .language-option, .theme-btn, #details-drawer button.glass-effect)[aria-pressed="true"]:hover:not(:disabled) {
+  background-color: var(--selected-hover-bg);
 }
 
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) .btn-green:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--green-button-text) 24%, color-mix(in srgb, var(--bg-secondary) 34%, transparent));
-}
-
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) .btn-purple {
-  background-color: color-mix(in srgb, var(--purple-button-text) 18%, color-mix(in srgb, var(--bg-secondary) 30%, transparent));
-  border-color: color-mix(in srgb, var(--purple-button-text) 32%, var(--glass-border));
-  box-shadow:
-    inset 0 1px color-mix(in srgb, var(--glass-highlight) 80%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--purple-button-text) 22%, transparent);
-}
-
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) .btn-purple:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--purple-button-text) 26%, color-mix(in srgb, var(--bg-secondary) 34%, transparent));
-}
-
-html:not(.glass-disabled) :is(.btn-blue, .btn-green, .btn-purple):active:not(:disabled) {
-  box-shadow: inset 0 1px 4px var(--glass-shadow-ink), inset 0 0 0 1px var(--glass-rim);
-}
-
-html:not(.glass-disabled) .btn-blue:disabled {
-  opacity: 1;
-  color: color-mix(in srgb, var(--text-muted) 86%, var(--accent-fg));
-  background-color: color-mix(in srgb, var(--accent-color) 6%, color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent));
-  border-color: color-mix(in srgb, var(--glass-border) 88%, transparent);
-  box-shadow: inset 0 1px color-mix(in srgb, var(--glass-edge-highlight) 65%, transparent);
-}
-
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) .btn-blue:disabled {
-  background-color: color-mix(in srgb, var(--accent-color) 6%, color-mix(in srgb, var(--bg-secondary) 24%, transparent));
-}
-
-html:not(.glass-disabled) :is(.sort-btn, .language-option, .theme-btn, #details-drawer button.glass-effect)[aria-pressed="true"] {
-  color: color-mix(in srgb, var(--accent-fg) 80%, var(--glass-chrome-text));
-  background-color: color-mix(in srgb, var(--accent-color) 22%, color-mix(in srgb, var(--bg-secondary) 34%, transparent));
-  border-color: color-mix(in srgb, var(--accent-color) 38%, var(--glass-border));
-  box-shadow:
-    inset 0 1px color-mix(in srgb, var(--glass-highlight) 85%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 32%, transparent);
-}
-
-html:not(.glass-disabled) .sort-btn.glass-effect[aria-pressed="true"] {
-  background-color: color-mix(in srgb, var(--accent-color) 24%, color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent));
-}
-
-html:not(.dark):not(.glass-disabled) .sort-btn.glass-effect[aria-pressed="true"] {
-  background-color: color-mix(in srgb, var(--accent-color) 16%, color-mix(in srgb, var(--bg-secondary) 84%, transparent));
-}
-
-html:not(.glass-disabled) :is(.settings-glass, .glass-panel, #details-drawer, dialog) .sort-btn.glass-effect[aria-pressed="true"] {
-  background-color: color-mix(in srgb, var(--accent-color) 22%, color-mix(in srgb, var(--bg-secondary) 34%, transparent));
-}
-
-html:not(.glass-disabled) :is(.sort-btn, .language-option, .theme-btn, #details-drawer button.glass-effect)[aria-pressed="true"]:hover:not(:disabled) {
-  color: color-mix(in srgb, var(--accent-fg) 72%, var(--glass-chrome-text));
-  background-color: color-mix(in srgb, var(--accent-color) 30%, color-mix(in srgb, var(--bg-secondary) 38%, transparent));
-  border-color: color-mix(in srgb, var(--accent-color) 52%, var(--glass-rim));
-  box-shadow:
-    inset 0 1px var(--glass-highlight),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 42%, transparent);
-}
-
-html:not(.glass-disabled) .sort-btn.glass-effect[aria-pressed="true"]:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--accent-color) 32%, color-mix(in srgb, var(--bg-secondary) var(--control-density), transparent));
-}
-
-#background-picker .picker-candidate[aria-pressed="true"],
-html:not(.glass-disabled) #background-picker .picker-candidate[aria-pressed="true"] {
+#background-picker .picker-candidate[aria-pressed="true"] {
   border-color: var(--accent-fg);
-  background-color: var(--accent-wash);
+  background-color: var(--selected-bg);
   box-shadow: inset 0 0 0 1px var(--accent-fg);
 }
 
@@ -998,7 +867,7 @@ html:not(.glass-disabled) #background-picker .picker-candidate[aria-pressed="tru
   -webkit-backdrop-filter: none !important;
 }
 
-/* 左侧栏：可折叠双态导航、柔和选中态、实时徽标与自定义悬浮提示 */
+/* 左侧栏：固定图标导航、选中态、实时徽标与悬浮提示 */
 .sidebar-brand {
   height: 2.5rem;
   margin-bottom: 1rem;
@@ -1008,64 +877,9 @@ html:not(.glass-disabled) #background-picker .picker-candidate[aria-pressed="tru
   position: relative;
   display: grid;
   place-items: center;
-  width: 3rem;
+  width: 100%;
   height: 100%;
   flex: none;
-}
-
-.nav-content-clip {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.sidebar-brand-name,
-.nav-label {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  padding-right: 0.5rem;
-  opacity: 0;
-  transform: translateX(-6px);
-  pointer-events: none;
-  transition:
-    opacity 110ms var(--motion-ease),
-    transform 170ms var(--motion-ease);
-}
-
-.sidebar-brand-name {
-  font-size: 0.875rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-}
-
-.nav-label {
-  font-size: 0.8125rem;
-  font-weight: inherit;
-  line-height: 1.25;
-}
-
-.app-sidebar.is-expanded .sidebar-brand-name,
-.app-sidebar.is-expanded .nav-label {
-  opacity: 1;
-  transform: translateX(0);
-  transition:
-    opacity 190ms var(--motion-ease) 55ms,
-    transform 240ms var(--motion-ease) 30ms;
-}
-
-.sidebar-toggle-chevron {
-  transform-box: fill-box;
-  transform-origin: center;
-  transition: transform var(--motion-sidebar) var(--motion-ease);
-}
-
-.app-sidebar.is-expanded .sidebar-toggle-chevron {
-  transform: rotate(180deg);
 }
 
 .nav-link {
@@ -1096,15 +910,16 @@ html:not(.glass-disabled) #background-picker .picker-candidate[aria-pressed="tru
   height: 1.125rem;
   border-radius: 999px;
   background-color: var(--accent-color);
-  transform: translateY(-50%) scaleY(0);
+  transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
-  transition:
-    transform var(--motion-interaction) var(--motion-ease),
-    opacity var(--motion-interaction) var(--motion-ease);
+  transition: opacity var(--motion-interaction) var(--motion-ease);
 }
 
-.nav-link svg,
+.nav-link svg {
+  transition: color var(--motion-interaction) var(--motion-ease);
+}
+
 #dropzone > svg {
   transition:
     color var(--motion-interaction) var(--motion-ease),
@@ -1125,21 +940,16 @@ html:not(.glass-disabled) #background-picker .picker-candidate[aria-pressed="tru
 
 .nav-link.active {
   color: var(--accent-fg);
-  background-color: var(--accent-wash);
+  background-color: var(--selected-bg);
   font-weight: 500;
 }
 
 .nav-link.active:hover {
-  background-color: color-mix(in srgb, var(--accent-color) 24%, transparent);
+  background-color: var(--selected-hover-bg);
 }
 
 .nav-link.active::before {
-  transform: translateY(-50%) scaleY(1);
   opacity: 1;
-}
-
-.sidebar-toggle {
-  color: var(--text-muted);
 }
 
 .nav-badge-compact {
@@ -1179,75 +989,13 @@ html:not(.glass-disabled) #background-picker .picker-candidate[aria-pressed="tru
     transform 120ms var(--motion-ease);
 }
 
-.app-sidebar.is-expanded .nav-badge-compact,
-.app-sidebar.is-expanded .nav-dot-compact {
-  opacity: 0;
-  transform: scale(0.7);
-  pointer-events: none;
-}
-
-.nav-badge-inline {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  margin-left: auto;
-  margin-right: 0.625rem;
-  min-width: 1.25rem;
-  height: 1.125rem;
-  padding: 0 0.375rem;
-  border-radius: 999px;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  background-color: var(--accent-wash);
-  color: var(--accent-fg);
-  opacity: 0;
-  transform: scale(0.84);
-  pointer-events: none;
-  transition:
-    opacity 95ms var(--motion-ease),
-    transform 140ms var(--motion-ease);
-}
-
-.nav-link.active .nav-badge-inline {
-  background-color: var(--accent-color);
-  color: var(--accent-text);
-}
-
-.nav-dot-inline {
-  display: block;
-  flex: none;
-  margin-left: auto;
-  margin-right: 0.75rem;
-  width: 0.4375rem;
-  height: 0.4375rem;
-  border-radius: 999px;
-  background-color: var(--accent-color);
-  opacity: 0;
-  transform: scale(0.75);
-  pointer-events: none;
-  transition:
-    opacity 95ms var(--motion-ease),
-    transform 140ms var(--motion-ease);
-}
-
-.app-sidebar.is-expanded .nav-badge-inline,
-.app-sidebar.is-expanded .nav-dot-inline {
-  opacity: 1;
-  transform: scale(1);
-  transition:
-    opacity 180ms var(--motion-ease) 80ms,
-    transform 220ms var(--motion-ease) 70ms;
-}
-
 .nav-tooltip {
   position: absolute;
   left: calc(100% + 1.125rem);
   top: 50%;
   z-index: 40;
-  transform: translateY(-50%) translateX(-4px);
+  transform: translateY(-50%);
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
   white-space: nowrap;
@@ -1260,19 +1008,13 @@ html:not(.glass-disabled) #background-picker .picker-candidate[aria-pressed="tru
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
   box-shadow: 0 8px 22px rgb(0 0 0 / 0.14);
-  transition:
-    opacity 120ms var(--motion-ease),
-    transform 120ms var(--motion-ease);
+  transition: opacity 120ms var(--motion-ease), visibility 120ms var(--motion-ease);
 }
 
-.app-sidebar:not(.is-expanded) .nav-link:is(:hover, :focus-visible) .nav-tooltip {
+.app-sidebar .nav-link:is(:hover, :focus-visible) .nav-tooltip {
+  visibility: visible;
   opacity: 1;
-  transform: translateY(-50%) translateX(0);
   transition-delay: 45ms;
-}
-
-.app-sidebar.is-expanded .nav-tooltip {
-  display: none;
 }
 
 .language-option[aria-pressed="false"] .check-icon {
@@ -1459,21 +1201,21 @@ html.wallpaper-visible:not(.glass-disabled) :is(button, input, .glass-effect) {
   text-shadow: none;
 }
 
-html:not(.glass-disabled) #titlebar .titlebar-label {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) #titlebar .titlebar-label {
   color: var(--glass-chrome-text);
   text-shadow: 0 1px 3px var(--bg-primary), 0 0 8px var(--bg-primary);
 }
 
-html:not(.glass-disabled) #titlebar button {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) #titlebar button {
   color: var(--glass-chrome-text);
 }
 
-html:not(.glass-disabled) #titlebar button:not(#close-btn):hover {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) #titlebar button:not(#close-btn):hover {
   background-color: var(--glass-hover-surface);
   box-shadow: inset 0 1px var(--glass-edge-highlight);
 }
 
-html:not(.glass-disabled) #titlebar #close-btn:hover {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) #titlebar #close-btn:hover {
   color: var(--danger-text-on-bg);
   background-color: var(--danger-bg);
 }
@@ -1502,7 +1244,7 @@ html.wallpaper-visible:not(.glass-disabled) .page :is(h2, h3:not(.glass-panel h3
     box-shadow: 0 0 0 2px var(--accent-wash);
 }
 
-:where(html:not(.glass-disabled)) :is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect:focus {
+:where(html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop)) :is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect:focus {
     box-shadow: inset 0 1px 0 var(--glass-edge-highlight), 0 0 0 2px var(--accent-wash);
 }
 
@@ -1550,17 +1292,8 @@ button,
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  button:not(:disabled):not(.nav-link):active,
-  .nav-link:active svg {
+  button:not(:disabled):not(.nav-link):active {
     scale: 0.97;
-  }
-
-  .nav-link:hover:not(:active) svg {
-    scale: 1.06;
-  }
-
-  .nav-link[data-page="settings"]:hover svg {
-    rotate: 30deg;
   }
 
   .wallpaper-card:hover {
@@ -1635,7 +1368,7 @@ html.app-booting *::after {
   border: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
 }
 
-html:not(.glass-disabled) .wallpaper-skeleton {
+html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) .wallpaper-skeleton {
   background-color: color-mix(in srgb, var(--bg-secondary) 38%, transparent);
   border-color: color-mix(in srgb, var(--glass-border) 65%, transparent);
 }
@@ -1796,7 +1529,7 @@ html:not(.glass-disabled) .wallpaper-skeleton {
   background: var(--accent-fg);
   color: var(--bg-primary);
 }
-.wallpaper-card[aria-pressed="true"] > div {
+.wallpaper-card[aria-pressed="true"] {
   outline: 2px solid var(--accent-fg);
   outline-offset: 2px;
 }
@@ -1841,4 +1574,154 @@ html.dark .resource-checker {
 .wallpaper-metadata dt { color: var(--text-secondary); }
 .wallpaper-metadata dd { margin: 0; overflow-wrap: anywhere; }
 .glass-dropdown-menu { background: var(--bg-secondary); border: 1px solid var(--border-color); }
-.glass-dropdown-menu button[aria-selected="true"] { background: var(--accent-wash); color: var(--accent-fg); }
+.glass-dropdown-menu button[aria-selected="true"] { background: var(--selected-bg); color: var(--accent-fg); }
+
+/* Opaque panel rendering uses the same theme colors as glass. */
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) .app-layout > aside {
+  background-color: var(--bg-secondary);
+  box-shadow: var(--surface-shadow);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :where(.settings-glass, .glass-panel) {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--surface-shadow);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :where(.glass-effect, .glass-control) {
+  background-color: var(--control-bg);
+  border: 1px solid var(--border-color);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :where(.settings-glass, .glass-panel) :where(.settings-glass, .glass-effect, .glass-control) {
+  box-shadow: none;
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect {
+  background-color: var(--input-bg);
+  color: var(--text-primary);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect:hover {
+  background-color: var(--input-bg);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect:focus {
+  background-color: var(--bg-secondary);
+  border-color: var(--accent-fg);
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :is(button.glass-effect, .glass-control, .theme-btn):not([aria-pressed="true"]):not(:disabled):hover {
+  background-color: var(--bg-tertiary);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :is(.glass-effect, .glass-control, .theme-btn, .nav-link, #dropzone):focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: 2px;
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :is(button.glass-effect, .glass-control, .theme-btn):disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :where(.glass-dropdown-menu, .nav-tooltip, #details-drawer, #content-rating-dropdown, #wallpaper-context-menu, dialog) {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--menu-shadow);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :where(.workbench-surface) > .workbench-controls {
+  background-color: color-mix(in srgb, var(--bg-secondary) 72%, var(--control-bg));
+  border-radius: 0 0 0.75rem 0.75rem;
+}
+
+@container (min-width: 48rem) {
+  html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :where(.workbench-surface) > .workbench-controls {
+    border-radius: 0 0.75rem 0.75rem 0;
+  }
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :is(#dropzone, .pack-dropzone-empty) {
+  background-color: var(--input-bg);
+  border-color: var(--border-color);
+  border-style: dashed;
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) :is(#dropzone, .pack-dropzone-empty):is(:hover, .is-drag-over),
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) .pack-input-panel.is-drag-over .pack-dropzone-empty {
+  background-color: color-mix(in srgb, var(--accent-wash), var(--input-bg));
+  border-color: var(--accent-fg);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) .settings-section-rows {
+  gap: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 0.875rem;
+  background-color: var(--bg-secondary);
+  box-shadow: var(--surface-shadow);
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) .settings-section-rows > .settings-glass {
+  border: 0;
+  box-shadow: none;
+}
+
+html:is(.glass-disabled, :not(.wallpaper-visible):not(.native-backdrop)) .settings-section-rows > .settings-glass + .settings-glass {
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+#settings .settings-category[aria-pressed="true"] {
+  background-color: var(--selected-bg);
+  border-color: var(--selected-border);
+}
+
+html:not(.wallpaper-visible) .wallpaper-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+  background-color: var(--bg-secondary);
+  box-shadow: var(--surface-shadow);
+}
+
+html:not(.wallpaper-visible) .wallpaper-card .wallpaper-card-image {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 0.6875rem 0.6875rem 0 0;
+}
+
+html:not(.wallpaper-visible) .wallpaper-card-caption {
+  position: static;
+  width: 100%;
+  min-height: 3.25rem;
+  height: 3.25rem;
+  justify-content: flex-start;
+  padding: 0.375rem 0.625rem;
+  background: var(--bg-secondary);
+  border-radius: 0 0 0.6875rem 0.6875rem;
+}
+
+html:not(.wallpaper-visible) .wallpaper-card-caption p {
+  color: var(--text-primary);
+  text-align: start;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+
+html:not(.wallpaper-visible) .wallpaper-card:hover {
+  translate: none;
+  box-shadow: var(--menu-shadow);
+}
+
+html:not(.wallpaper-visible) #wallpaper-grid > .wallpaper-skeleton {
+  aspect-ratio: auto;
+}
+
+html:not(.wallpaper-visible) #wallpaper-grid > .wallpaper-skeleton::before {
+  content: "";
+  display: block;
+  aspect-ratio: 4 / 3;
+  margin-bottom: 3.25rem;
+}

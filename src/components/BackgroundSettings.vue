@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-h-[3.5rem] flex-col justify-center px-4 py-3.5 settings-glass rounded-lg" :inert="!hydrated">
+  <div class="background-settings flex min-h-[3.5rem] flex-col justify-center px-4 py-3.5 settings-glass rounded-lg" :inert="!hydrated">
     <div class="flex items-center justify-between gap-4">
       <span class="text-sm font-medium leading-5">{{ t('background.title') }}</span>
       <label class="toggle-switch">
@@ -8,75 +8,79 @@
       </label>
     </div>
     <div v-show="enabled" id="custom-bg-controls" class="mt-3 space-y-3 border-t border-[var(--border-subtle)] pt-3">
-      <div>
-        <label for="bg-url-input" class="mb-2 block text-sm font-medium leading-5">{{ t('background.network_url') }}</label>
-        <div class="flex flex-wrap items-center gap-2">
-          <input id="bg-url-input" v-model="urlInput" type="text"
-            class="min-w-0 flex-[1_1_9rem] rounded-md glass-effect border border-[var(--border-color)]"
-            :placeholder="t('background.enter_url')" @input="schedulePreview" @focus="previewInput"
-            @blur="endPreview" @keydown.enter.prevent="applyUrl">
-          <button id="apply-bg-url" type="button" class="glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] rounded-md"
-            @click="applyUrl">{{ t('background.apply') }}</button>
-          <button id="clear-bg-btn" type="button" class="glass-effect text-[var(--danger-text)] hover:bg-[var(--bg-tertiary)] rounded-md"
-            @click="clear">{{ t('background.clear') }}</button>
-        </div>
-      </div>
+      <div class="background-source-layout" :class="{ 'has-preview': activePreview }">
+        <div class="background-sources min-w-0 space-y-3">
+          <div>
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <label for="bg-url-input" class="text-sm font-medium leading-5">{{ t('background.network_url') }}</label>
+              <div class="flex flex-wrap items-center gap-2">
+                <button id="apply-bg-url" type="button" class="glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] rounded-md"
+                  @click="applyUrl">{{ t('background.apply') }}</button>
+                <button id="clear-bg-btn" type="button" class="glass-effect text-[var(--danger-text)] hover:bg-[var(--bg-tertiary)] rounded-md"
+                  @click="clear">{{ t('background.clear') }}</button>
+              </div>
+            </div>
+            <input id="bg-url-input" v-model="urlInput" type="url" spellcheck="false" autocomplete="url"
+              class="block w-full min-w-0 rounded-md glass-effect border border-[var(--border-color)]"
+              :placeholder="t('background.enter_url')" :title="urlInput || undefined" @input="schedulePreview" @focus="previewInput"
+              @blur="endPreview" @keydown.enter.prevent="applyUrl">
+          </div>
 
-      <div>
-        <label class="mb-2 block text-sm font-medium leading-5">{{ t('background.local_file') }}</label>
-        <div class="flex flex-wrap items-center gap-2">
-          <input id="bg-file-input" ref="fileInput" type="file" class="hidden" :accept="acceptedExtensions" @change="selectBrowserFile">
-          <button id="select-bg-file" type="button"
-            class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
-            @click="chooseLocalFile">{{ t('background.browse') }}</button>
-          <div id="selected-file-info" class="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-secondary)] leading-relaxed">
-            <template v-if="pending">
-              <span class="truncate" :title="pending.name">{{ pending.name }}</span>
-              <span v-if="pending.size !== null" class="shrink-0">({{ (pending.size / (1024 * 1024)).toFixed(1) }} MB)</span>
-              <span v-if="(pending.size ?? 0) > 200 * 1024 * 1024" class="text-[var(--warning-text)]" :title="t('background.large_file_warning')">⚠</span>
-              <button id="apply-local-bg" type="button" class="background-apply-button shrink-0 glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] rounded-md"
-                :disabled="applying" :aria-busy="applying" @click="applyLocal">
-                <span class="background-apply-idle">{{ t('background.apply') }}</span>
-                <span class="background-apply-progress">
-                  <span class="background-apply-spinner" aria-hidden="true"></span>
-                  {{ t('background.applying') }}
+          <div>
+            <label class="mb-2 block text-sm font-medium leading-5">{{ t('background.local_file') }}</label>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="bg-file-input" ref="fileInput" type="file" class="hidden" :accept="acceptedExtensions" @change="selectBrowserFile">
+              <button id="select-bg-file" type="button"
+                class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+                @click="chooseLocalFile">{{ t('background.browse') }}</button>
+              <div id="selected-file-info" class="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-secondary)] leading-relaxed">
+                <template v-if="pending">
+                  <span class="truncate" :title="pending.name">{{ pending.name }}</span>
+                  <span v-if="pending.size !== null" class="shrink-0">({{ (pending.size / (1024 * 1024)).toFixed(1) }} MB)</span>
+                  <span v-if="(pending.size ?? 0) > 200 * 1024 * 1024" class="text-[var(--warning-text)]" :title="t('background.large_file_warning')">⚠</span>
+                  <button id="apply-local-bg" type="button" class="background-apply-button shrink-0 glass-effect text-[var(--accent-fg)] hover:bg-[var(--bg-tertiary)] rounded-md"
+                    :disabled="applying" :aria-busy="applying" @click="applyLocal">
+                    <span class="background-apply-idle">{{ t('background.apply') }}</span>
+                    <span class="background-apply-progress">
+                      <span class="background-apply-spinner" aria-hidden="true"></span>
+                      {{ t('background.applying') }}
+                    </span>
+                  </button>
+                </template>
+                <span v-else-if="restored" class="flex flex-col">
+                  <span class="wrap-anywhere">{{ t('background.previous_file', { name: restored.name }) }}</span>
+                  <span v-if="restored.key" class="text-xs">{{ t(restored.key) }}</span>
                 </span>
-              </button>
-            </template>
-            <span v-else-if="restored" class="flex flex-col">
-              <span class="wrap-anywhere">{{ t('background.previous_file', { name: restored.name }) }}</span>
-              <span v-if="restored.key" class="text-xs">{{ t(restored.key) }}</span>
-            </span>
-            <span v-else>{{ t('background.no_file_selected') }}</span>
+                <span v-else>{{ t('background.no_file_selected') }}</span>
+              </div>
+            </div>
+            <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('background.supported_formats') }}</p>
+          </div>
+
+          <div v-if="isDesktop()">
+            <label for="select-bg-wallpaper" class="mb-2 block text-sm font-medium leading-5">{{ t('extract.local_wallpapers') }}</label>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="select-bg-wallpaper" type="button"
+                class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
+                @click="openPicker()">{{ t('background.pick') }}</button>
+              <span v-if="wallpaperSource" class="min-w-0 flex-1 break-all text-xs text-[var(--text-secondary)] leading-relaxed">
+                {{ t('background.source', { name: wallpaperSource }) }}
+              </span>
+            </div>
           </div>
         </div>
-        <p class="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">{{ t('background.supported_formats') }}</p>
-      </div>
-
-      <div v-if="isDesktop()">
-        <label for="select-bg-wallpaper" class="mb-2 block text-sm font-medium leading-5">{{ t('extract.local_wallpapers') }}</label>
-        <div class="flex flex-wrap items-center gap-2">
-          <button id="select-bg-wallpaper" type="button"
-            class="glass-effect hover:bg-[var(--bg-tertiary)] transition-colors rounded-md"
-            @click="openPicker()">{{ t('background.pick') }}</button>
-          <span v-if="wallpaperSource" class="min-w-0 flex-1 break-all text-xs text-[var(--text-secondary)] leading-relaxed">
-            {{ t('background.source', { name: wallpaperSource }) }}
-          </span>
-        </div>
-      </div>
-
       <Transition name="background-preview">
-        <div v-if="activePreview" id="bg-preview-container">
-          <div class="mb-2 flex items-center justify-between gap-2 max-w-md">
+        <div v-if="activePreview" id="bg-preview-container" class="background-preview-panel min-w-0">
+          <div class="mb-2 flex items-center justify-between gap-2 flex-wrap">
             <label class="text-sm font-medium leading-5">{{ t('background.preview') }}</label>
             <span class="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-              <span class="rounded bg-[var(--bg-tertiary)] px-1.5 py-0.5">{{ previewBadge }}</span>
-              <span v-if="activePreview.pending" class="rounded bg-[var(--accent-wash)] px-1.5 py-0.5 text-[var(--accent-fg)]">
+              <span class="glass-effect rounded px-1.5 py-0.5">{{ previewBadge }}</span>
+              <span v-if="activePreview.pending" class="glass-effect rounded px-1.5 py-0.5 text-[var(--accent-fg)]">
                 {{ t('background.preview_pending') }}
               </span>
             </span>
           </div>
-          <div class="relative aspect-video max-w-md overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-tertiary)]"
+          <div class="relative aspect-video w-full overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-tertiary)]"
             @mouseenter="previewHover = true" @mouseleave="previewHover = false">
             <template v-if="activePreview.type === 'image'">
               <img v-if="previewImageState !== 'failed'" id="bg-image-preview" :key="activePreview.url" :src="activePreview.url" alt=""
@@ -122,10 +126,19 @@
           </div>
         </div>
       </Transition>
+      </div>
 
-      <div v-if="current && current.type !== 'image'" class="flex items-center justify-between gap-3">
-        <span class="text-sm font-medium">{{ t('background.sound') }}</span>
-        <label class="toggle-switch"><input type="checkbox" v-model="soundEnabled" :aria-label="t('background.sound')" @change="persistPreference({ soundEnabled })"><span class="toggle-slider"></span></label>
+      <div v-if="current && current.type !== 'image'" class="background-audio border-t border-[var(--border-subtle)] pt-3">
+        <div class="flex items-center justify-between gap-3">
+          <label for="bg-sound-enabled" class="text-sm font-medium cursor-pointer">{{ t('background.sound') }}</label>
+          <label class="toggle-switch"><input id="bg-sound-enabled" type="checkbox" v-model="soundEnabled" @change="persistPreference({ soundEnabled })"><span class="toggle-slider"></span></label>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <label for="bg-volume" class="text-sm text-[var(--text-secondary)]">{{ t('background.volume') }}</label>
+          <input id="bg-volume" v-model.number="volume" type="range" min="0" max="1" step="0.01" class="min-w-0 flex-[1_1_8rem]"
+            :aria-valuetext="Math.round(volume * 100) + '%'" @change="persistPreference({ volume })">
+          <output for="bg-volume" class="min-w-10 text-right text-sm tabular-nums text-[var(--text-secondary)]">{{ Math.round(volume * 100) }}%</output>
+        </div>
       </div>
       <div v-if="current?.type === 'scene'" class="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -151,7 +164,7 @@
           </label>
         </div>
         <div v-if="sceneTelemetry" id="scene-telemetry"
-          class="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-tertiary)]/40 px-3 py-2 text-xs space-y-1">
+          class="glass-effect rounded-md px-3 py-2 text-xs space-y-1">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-medium">{{ t('background.scene_monitor') }}</span>
             <span class="tabular-nums text-[var(--text-secondary)]">
@@ -189,12 +202,12 @@
     <div v-if="enabled && current" id="custom-background" aria-hidden="true"
       class="fixed inset-0 -z-10 pointer-events-none overflow-hidden" :style="{ opacity: mediaState === 'visible' ? opacity : 0 }">
       <SceneBackgroundCanvas v-if="current.type === 'scene'" :key="JSON.stringify([current.url, sceneVersion])" :path="current.url"
-        :version="sceneVersion" :fps="fps" :quality="sceneQuality" :paused="opacity === 0" :pause-on-blur="pauseOnBlur" :sound-enabled="soundEnabled"
+        :version="sceneVersion" :fps="fps" :quality="sceneQuality" :paused="opacity === 0" :pause-on-blur="pauseOnBlur" :sound-enabled="soundEnabled" :volume="volume"
         @ready="sceneErrorKey = null; mediaState = 'visible'" @error="sceneError" />
-      <WebBackgroundFrame v-else-if="current.type === 'web'" :key="current.url" :path="current.url" :sound-enabled="soundEnabled" @ready="mediaState = 'visible'" @error="sceneError" />
+      <WebBackgroundFrame v-else-if="current.type === 'web'" :key="current.url" :path="current.url" :sound-enabled="soundEnabled" :volume="volume" @ready="mediaState = 'visible'" @error="sceneError" />
       <img v-else-if="current.type === 'image'" :key="current.url" :src="current.url" decoding="async" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
       <video v-else :key="current.url" ref="backgroundVideo" :src="current.url" @loadeddata="mediaState = 'visible'" @error="mediaState = 'inactive'"
-        class="w-full h-full object-cover" :muted="!soundEnabled" loop autoplay playsinline />
+        class="w-full h-full object-cover" :muted="!soundEnabled" :volume="volume" loop autoplay playsinline />
     </div>
   </Teleport>
 </template>
@@ -257,6 +270,7 @@ function sceneError(error: unknown) {
 }
 const enabled = ref(false);
 const soundEnabled = ref(false);
+const volume = ref(1);
 const hydrated = ref(false);
 const opacity = ref(0.3);
 const urlInput = ref('');
@@ -360,10 +374,10 @@ watch([() => current.value?.type, () => current.value?.url, sceneVersion], ([typ
 function buildState(): BackgroundSettings {
   const local = appliedLocal.value;
   if (unresolvedLocal) {
-    return { ...unresolvedLocal, enabled: enabled.value, opacity: opacity.value, soundEnabled: soundEnabled.value };
+    return { ...unresolvedLocal, enabled: enabled.value, opacity: opacity.value, soundEnabled: soundEnabled.value, volume: volume.value };
   }
   return {
-    enabled: enabled.value, opacity: opacity.value, soundEnabled: soundEnabled.value, type: local?.browserFile ? null : current.value?.type ?? null,
+    enabled: enabled.value, opacity: opacity.value, soundEnabled: soundEnabled.value, volume: volume.value, type: local?.browserFile ? null : current.value?.type ?? null,
     url: local ? null : current.value?.url ?? null,
     wallpaperName: local?.wallpaperName,
     isLocalFile: !!local?.path, filePath: local?.path ?? null,
@@ -376,7 +390,7 @@ function persist(kind?: 'automatic') {
   return saveSetting('custom-background', buildState(), kind);
 }
 
-function persistPreference(patch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled'>>) {
+function persistPreference(patch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled' | 'volume'>>) {
   if (!hydrated.value) return;
   return saveBackgroundPreference(patch);
 }
@@ -548,6 +562,7 @@ async function hydrateBackground(imported = false) {
   const saved = settings['custom-background'];
   enabled.value = saved?.enabled ?? false;
   soundEnabled.value = saved?.soundEnabled === true;
+  volume.value = saved?.volume ?? 1;
   opacity.value = saved?.opacity ?? 0.3;
   if (!imported && hydrated.value && version !== 0) return;
   changeMedia();
@@ -600,3 +615,39 @@ onUnmounted(() => {
   changeMedia();
 });
 </script>
+
+<style scoped>
+.background-settings {
+  container-type: inline-size;
+}
+
+.background-source-layout {
+  display: grid;
+  gap: 1rem;
+  align-items: start;
+}
+
+.background-preview-panel {
+  width: min(100%, 36rem);
+  justify-self: center;
+}
+
+.background-audio {
+  display: grid;
+  gap: 0.75rem;
+}
+
+#bg-volume {
+  accent-color: var(--accent-color);
+}
+
+@container (min-width: 40rem) {
+  .background-source-layout.has-preview {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .background-preview-panel {
+    width: 100%;
+  }
+}
+</style>

@@ -5,16 +5,16 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { call, convertFileSrc } from '../lib/desktop';
-const props = defineProps<{ path: string; soundEnabled?: boolean }>();
+const props = defineProps<{ path: string; soundEnabled?: boolean; volume?: number }>();
 const emit = defineEmits<{ ready: []; error: [unknown] }>();
 const token = crypto.randomUUID();
 const url = ref('');
 const frame = ref<HTMLIFrameElement>();
 function updateSound() {
-  frame.value?.contentWindow?.postMessage({ type: 'repkg-background-sound', enabled: props.soundEnabled === true }, '*');
+  frame.value?.contentWindow?.postMessage({ type: 'repkg-background-sound', enabled: props.soundEnabled === true, volume: props.volume ?? 1 }, '*');
 }
 function loaded() { updateSound(); emit('ready'); }
-watch(() => props.soundEnabled, updateSound);
+watch(() => [props.soundEnabled, props.volume], updateSound);
 let stopped = false;
 onMounted(async () => {
   try {

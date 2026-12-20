@@ -1,8 +1,14 @@
 <template>
   <section class="page max-w-full" id="task-center">
-    <div class="max-w-3xl mx-auto space-y-4">
+    <div class="workspace-shell max-w-6xl space-y-4">
       <h2 class="page-heading h-9 flex items-center text-2xl font-bold"><span>{{ t('tasks.title') }}</span></h2>
-      <p v-if="!taskRecords.length" class="settings-glass rounded-xl p-8 text-center text-[var(--text-secondary)]">{{ t('tasks.empty') }}</p>
+      <div v-if="!taskRecords.length" class="settings-glass rounded-xl min-h-48 flex flex-col items-center justify-center gap-3 px-6 py-8 text-center text-[var(--text-secondary)]">
+        <svg class="w-10 h-10 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="3" width="16" height="18" rx="2.5" />
+          <path d="m8 9 2 2 4-4M8 15h8" />
+        </svg>
+        <p class="text-sm">{{ t('tasks.empty') }}</p>
+      </div>
       <article v-for="task in taskRecords" :key="task.id" class="settings-glass rounded-xl p-4 space-y-2">
         <div class="flex items-center justify-between gap-3">
           <span class="text-sm font-semibold">{{ t(`tasks.${task.kind}`) }} · {{ t(`tasks.${task.status}`) }}</span>

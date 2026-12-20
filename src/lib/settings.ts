@@ -37,6 +37,7 @@ export interface BackgroundSettings {
   wallpaperName?: string | null;
   enabled: boolean;
   soundEnabled?: boolean;
+  volume?: number;
   url: string | null;
   type: MediaType | 'scene' | 'web' | null;
   sceneFps?: 30 | 60;
@@ -124,7 +125,7 @@ let pending: { done: Promise<boolean>; finish: (saved: boolean) => void } | unde
 let writing: Promise<void> | undefined;
 let saveFailurePending = false;
 let edits: Partial<Settings> = {};
-let backgroundPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled'>> = {};
+let backgroundPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled' | 'volume'>> = {};
 let replacedBackground = false;
 let workshopPathRevision = 0;
 
@@ -161,6 +162,7 @@ function readBackground(value: unknown): BackgroundSettings | null {
   return {
     enabled: data.enabled === true,
     ...(data.soundEnabled === true ? { soundEnabled: true } : {}),
+    ...(typeof data.volume === 'number' && Number.isFinite(data.volume) ? { volume: Math.min(1, Math.max(0, data.volume)) } : {}),
     opacity: typeof data.opacity === 'number' && Number.isFinite(data.opacity)
       ? Math.min(1, Math.max(0, data.opacity)) : 0.3,
     url,
@@ -324,7 +326,7 @@ async function writeDesktopSettings() {
 function buildPayload(
   changes: Partial<Settings>,
   replaceBackground: boolean,
-  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled'>>,
+  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled' | 'volume'>>,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = { ...changes };
   if (Object.keys(bgPatch).length > 0) {
@@ -344,7 +346,7 @@ async function recoverAndWrite(
   revision: string,
   changes: Partial<Settings>,
   replaceBackground: boolean,
-  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled'>>,
+  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled' | 'volume'>>,
 ) {
   const currentBg = settings['custom-background'];
   const fullChanges: Partial<Settings> = {
@@ -365,7 +367,7 @@ function applyRestoredSettings(
   restored: Settings,
   changes: Partial<Settings>,
   replaceBackground: boolean,
-  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled'>>,
+  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled' | 'volume'>>,
 ) {
   let mergedBackground: BackgroundSettings | null = restored['custom-background'];
   if (replaceBackground && Object.hasOwn(changes, 'custom-background')) {
@@ -388,7 +390,7 @@ function applyRestoredSettings(
 async function persistChanges(
   changes: Partial<Settings>,
   replaceBackground: boolean,
-  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled'>>,
+  bgPatch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled' | 'volume'>>,
 ) {
   let revision: string | undefined;
   if (!loaded) {
@@ -483,7 +485,7 @@ function scheduleDesktopWrite() {
 }
 
 export async function saveBackgroundPreference(
-  patch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled'>>,
+  patch: Partial<Pick<BackgroundSettings, 'enabled' | 'opacity' | 'soundEnabled' | 'volume'>>,
 ) {
   if (loaded === undefined) await initializeSettings();
   const base = (replacedBackground ? edits['custom-background'] : settings['custom-background']) ?? emptyBackground();
@@ -624,6 +626,7 @@ function isValidBackground(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const data = value as Record<string, unknown>;
   if ('soundEnabled' in data && typeof data.soundEnabled !== 'boolean') return false;
+  if ('volume' in data && (typeof data.volume !== 'number' || !Number.isFinite(data.volume))) return false;
   if ('enabled' in data && typeof data.enabled !== 'boolean') return false;
   if ('opacity' in data && (typeof data.opacity !== 'number' || !Number.isFinite(data.opacity))) return false;
   if ('isLocalFile' in data && typeof data.isLocalFile !== 'boolean') return false;

@@ -528,6 +528,14 @@ test('saveBackgroundPreference sends only modified fields without clobbering sib
     });
     assert.equal(settings.settings['custom-background']?.enabled, false);
     assert.equal(settings.settings['custom-background']?.opacity, 0.75);
+    assert.equal(await settings.saveBackgroundPreference({ soundEnabled: true, volume: 0.35 }), true);
+    assert.deepEqual(writes[1], {
+      changes: { 'custom-background': { soundEnabled: true, volume: 0.35 } },
+      backgroundPreferencesOnly: true,
+    });
+    assert.equal(settings.settings['custom-background']?.opacity, 0.75);
+    assert.equal(settings.settings['custom-background']?.url, 'https://example.com/a.jpg');
+    assert.equal(settings.settings['custom-background']?.volume, 0.35);
   } finally {
     delete globalThis.window;
     delete globalThis.document;

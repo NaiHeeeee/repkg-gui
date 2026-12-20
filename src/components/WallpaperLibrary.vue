@@ -1,8 +1,8 @@
 <template>
   <div id="home" ref="home" class="page">
       <div class="flex flex-wrap justify-between items-start gap-x-4 gap-y-2 mb-6">
-          <h2 data-sidebar-flip="position" class="page-heading h-9 inline-flex shrink-0 items-center text-2xl font-bold leading-none"><span>{{ t('extract.local_wallpapers') }}</span></h2>
-          <div data-sidebar-flip="items" class="ml-auto flex min-w-0 max-w-full flex-[1_1_44rem] flex-wrap items-center justify-end gap-2">
+          <h2 class="page-heading h-9 inline-flex shrink-0 items-center text-2xl font-bold leading-none"><span>{{ t('extract.local_wallpapers') }}</span></h2>
+          <div class="ml-auto flex min-w-0 max-w-full flex-[1_1_44rem] flex-wrap items-center justify-end gap-2">
               <button id="refresh-wallpapers" @click="refresh" :disabled="refreshing" :title="t('buttons.reload')" :aria-label="t('buttons.reload')"
                   class="inline-grid size-9 shrink-0 place-items-center glass-effect hover:bg-[var(--bg-tertiary)] rounded-md transition-colors">
                   <svg :class="{ 'refresh-icon-spinning': refreshing }" class="w-4 h-4 text-[var(--text-primary)]" xmlns="http://www.w3.org/2000/svg"
@@ -97,7 +97,7 @@
               </li>
           </ul>
       </div>
-      <div id="wallpaper-grid" data-sidebar-flip="cards" :aria-busy="status === 'loading'" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+      <div id="wallpaper-grid" :aria-busy="status === 'loading'" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
           <template v-if="status === 'loading'">
               <div v-for="n in 12" :key="'skeleton-' + n" class="wallpaper-skeleton aspect-square rounded-lg" aria-hidden="true" />
           </template>
@@ -113,7 +113,7 @@
           <WallpaperCard v-for="wallpaper in visibleWallpapers" v-else :key="wallpaper.key" :wallpaper="wallpaper"
               @select="selectCard" @menu="showMenu" :show-size="sortKey === 'size'" :multi-select="multiSelect" :selected="selectedKeys.has(wallpaper.key)" />
       </div>
-      <div id="wallpaper-pagination" data-sidebar-flip="position" :hidden="status !== 'ready' || pageCount < 2" class="mt-6">
+      <div id="wallpaper-pagination" :hidden="status !== 'ready' || pageCount < 2" class="mt-6">
           <div class="flex items-center justify-center gap-2 text-sm">
               <button id="wallpaper-first-page" @click="page = 1" :disabled="page === 1" type="button"
                   class="wallpaper-page-button glass-effect rounded-md" :title="t('wallpapers.first')">
@@ -151,7 +151,7 @@
               </button>
           </div>
       </div>
-      <div v-if="multiSelect" data-sidebar-flip="position" class="library-selection-bar settings-glass rounded-xl shadow-lg" role="group" :aria-label="t('library.multi_select')">
+      <div v-if="multiSelect" class="library-selection-bar settings-glass rounded-xl shadow-lg" role="group" :aria-label="t('library.multi_select')">
           <span role="status" class="text-sm">{{ t('library.selected_count', { count: selectedKeys.size }) }}</span>
           <span v-if="selectedWallpapers.length>1 && !settings['create-folder-per-wallpaper'] && !settings['overwrite-files']" class="text-xs text-[var(--text-secondary)]">{{ t('library.batch_shared_folder') }}</span>
           <button type="button" class="glass-effect rounded-md px-3 py-2 text-sm" @click="selectAll">{{ t('library.select_all') }}</button>

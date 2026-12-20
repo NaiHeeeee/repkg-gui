@@ -98,11 +98,14 @@ test('all four desktop locales define matching pack workbench keys', () => {
 test('PackWorkbench uses two-column workbench, custom progress bar, inspection tiles, and default output prefill', () => {
   const source = readFileSync('src/components/PackWorkbench.vue', 'utf8');
   assert.match(source, /pack-workbench-grid/);
+  assert.match(source, /pack-workbench-grid workbench-surface settings-glass/);
+  assert.match(source, /pack-control-panel workbench-controls/);
   assert.match(source, /pack-verify-banner/);
   assert.match(source, /extract-progress-track/);
   assert.equal(/<progress\b/.test(source), false, 'native <progress> should be replaced by custom track');
   assert.match(source, /pack-stat-tile/);
   assert.match(source, /extract-path-manual/);
-  assert.match(source, /data-sidebar-flip="items"/);
+  assert.match(source, /class="workspace-shell pack-shell/);
+  assert.match(source, /@container \(min-width: 48rem\)/);
   assert.equal(/clipboard\.writeText/.test(source), false, 'unrequested copy SHA-256 button should be omitted');
 });

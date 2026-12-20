@@ -1,13 +1,13 @@
 <template>
   <section class="page" id="packing-workbench">
-    <div class="pack-shell max-w-5xl xl:max-w-6xl mx-auto flex flex-col gap-4">
+    <div class="workspace-shell pack-shell max-w-6xl flex flex-col gap-4">
       <!-- 单行顶栏：标题 + 模式切换 + 校验包 -->
-      <div data-sidebar-flip="position" class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <h2 class="page-heading h-9 inline-flex shrink-0 items-center text-2xl font-bold leading-none">
           <span>{{ t('pack.title') }}</span>
         </h2>
         <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <div class="glass-effect inline-grid grid-cols-2 gap-1 rounded-lg p-1" role="group" :aria-label="t('pack.title')">
+          <div class="glass-effect inline-grid min-w-0 grid-cols-2 gap-1 rounded-lg p-1" role="group" :aria-label="t('pack.title')">
             <button
               v-for="mode in ['tex', 'package'] as const"
               :key="mode"
@@ -46,7 +46,6 @@
       <!-- 独立可关闭的校验结果条 -->
       <div
         v-if="verifyReport || verifyError"
-        data-sidebar-flip="position"
         role="status"
         class="settings-glass pack-verify-banner rounded-xl px-4 py-3 flex items-start justify-between gap-3 text-sm"
       >
@@ -77,11 +76,11 @@
       </div>
 
       <!-- 双栏主工作台（宽屏左右分栏，窄屏自动单栏） -->
-      <div data-sidebar-flip="items" class="pack-workbench-grid">
+      <div class="pack-workbench-grid workbench-surface settings-glass rounded-xl">
         <!-- 左栏：自适应拖放输入与队列 / 目录体检 -->
         <div
           ref="dropzone"
-          class="pack-input-panel settings-glass rounded-xl flex flex-col min-w-0"
+          class="pack-input-panel rounded-xl flex flex-col min-w-0"
           :class="{ 'is-drag-over': dragging, 'is-package-mode': tab === 'package' }"
         >
           <template v-if="tab === 'tex'">
@@ -244,7 +243,7 @@
         </div>
 
         <!-- 右栏：一体化配置与执行主控卡 -->
-        <div class="pack-control-panel settings-glass rounded-xl flex flex-col min-w-0">
+        <div class="pack-control-panel workbench-controls flex flex-col min-w-0">
           <!-- 参数区 -->
           <div class="p-4 space-y-3" :inert="!!packJob">
             <template v-if="tab === 'tex'">
@@ -681,7 +680,6 @@ async function start() {
 .pack-workbench-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
   align-items: start;
 }
 
@@ -694,19 +692,14 @@ async function start() {
     box-shadow var(--motion-interaction) var(--motion-ease);
 }
 
-@media (min-width: 1000px) {
+@container (min-width: 48rem) {
   .pack-workbench-grid {
-    grid-template-columns: minmax(0, 1.25fr) minmax(20rem, 23.5rem);
-    align-items: start;
-  }
-
-  .pack-control-panel {
-    position: sticky;
-    top: 0;
+    grid-template-columns: minmax(0, 1.25fr) minmax(18rem, 22rem);
+    align-items: stretch;
   }
 
   .pack-input-panel {
-    min-height: 28.5rem;
+    min-height: 25rem;
   }
 
   .pack-input-panel.is-package-mode {

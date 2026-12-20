@@ -1,43 +1,108 @@
 (() => {
   "use strict";
   let sound = false;
+  let volume = 1;
   const media = new Set();
   const contexts = new Set();
   const initialMute = new WeakMap();
+  const mediaVolumes = new WeakMap();
+  const routedMedia = new WeakSet();
+  const masterGains = new WeakMap();
   const muted = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted");
+  const mediaVolume = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
+
+  function applyMedia(element) {
+    muted.set.call(element, !sound || !!initialMute.get(element));
+    mediaVolume.set.call(element, mediaVolumes.get(element) * (routedMedia.has(element) ? 1 : volume));
+  }
   function register(element) {
     if (!(element instanceof HTMLMediaElement) || media.has(element)) return;
     media.add(element);
     initialMute.set(element, muted.get.call(element));
-    muted.set.call(element, !sound || !!initialMute.get(element));
+    mediaVolumes.set(element, mediaVolume.get.call(element));
+    applyMedia(element);
   }
   function applySound() {
-    for (const element of media) muted.set.call(element, !sound || !!initialMute.get(element));
+    for (const element of media) applyMedia(element);
     for (const context of contexts) {
       if (context.state === "closed") { contexts.delete(context); continue; }
+      const gain = masterGains.get(context);
+      if (gain) gain.gain.value = sound ? volume : 0;
       const action = sound ? context.resume() : context.suspend();
       action.catch(() => {});
     }
   }
   Object.defineProperty(HTMLMediaElement.prototype, "muted", {
     ...muted, set(value) {
-      media.add(this);
+      register(this);
       initialMute.set(this, !!value);
       muted.set.call(this, !sound || value);
+    }
+  });
+  Object.defineProperty(HTMLMediaElement.prototype, "volume", {
+    ...mediaVolume,
+    get() { return mediaVolumes.get(this) ?? mediaVolume.get.call(this); },
+    set(value) {
+      const requested = Number(value);
+      if (!Number.isFinite(requested) || requested < 0 || requested > 1) {
+        // Preserve the native validation and exception type for invalid values.
+        mediaVolume.set.call(this, value);
+        return;
+      }
+      register(this);
+      mediaVolumes.set(this, requested);
+      mediaVolume.set.call(this, requested * (routedMedia.has(this) ? 1 : volume));
     }
   });
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function (...args) {
     register(this);
-    muted.set.call(this, !sound || !!initialMute.get(this));
+    applyMedia(this);
     return play.apply(this, args);
   };
+
+  // A context can have many independent audio graphs. Route only connections
+  // to its actual output through one master gain, preserving authored gains.
+  if (window.AudioNode) {
+    const connect = AudioNode.prototype.connect;
+    const disconnect = AudioNode.prototype.disconnect;
+    AudioNode.prototype.connect = function (destination, ...args) {
+      const context = this.context;
+      if (contexts.has(context) && destination === context.destination) {
+        let gain = masterGains.get(context);
+        if (!gain) {
+          gain = context.createGain();
+          gain.gain.value = sound ? volume : 0;
+          connect.call(gain, destination);
+          masterGains.set(context, gain);
+        }
+        connect.call(this, gain, ...args);
+        return destination;
+      }
+      return connect.call(this, destination, ...args);
+    };
+    AudioNode.prototype.disconnect = function (...args) {
+      const context = this.context;
+      if (args[0] === context.destination && masterGains.has(context)) {
+        args[0] = masterGains.get(context);
+      }
+      return disconnect.apply(this, args);
+    };
+  }
   for (const key of ["AudioContext", "webkitAudioContext"]) {
     const Native = window[key];
     if (!Native) continue;
     window[key] = class extends Native {
       constructor(...args) { super(...args); contexts.add(this); if (!sound) this.suspend().catch(() => {}); }
       resume() { return sound ? super.resume() : Promise.resolve(); }
+      createMediaElementSource(element) {
+        const source = super.createMediaElementSource(element);
+        // This element now passes through the context's master gain.
+        register(element);
+        routedMedia.add(element);
+        applyMedia(element);
+        return source;
+      }
     };
   }
   // Observe only actual new media elements, instead of rescanning the document
@@ -53,6 +118,8 @@
   window.addEventListener("message", event => {
     if (event.source !== parent || event.data?.type !== "repkg-background-sound") return;
     sound = event.data.enabled === true;
+    volume = typeof event.data.volume === "number" && Number.isFinite(event.data.volume)
+      ? Math.min(1, Math.max(0, event.data.volume)) : 1;
     applySound();
   });
 

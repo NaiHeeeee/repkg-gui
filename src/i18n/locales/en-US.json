@@ -228,6 +228,11 @@
     "untitled": "Wallpaper {id}"
   },
   "settings": {
+    "unsaved_changes": "Unsaved changes",
+    "paths_saved": "No pending changes",
+    "paths_save_failed": "Save failed. Try again.",
+    "scanning_paths": "Scanning…",
+    "saving_paths": "Saving…",
     "title": "Settings",
     "appearance": "Appearance",
     "theme": "Theme",
@@ -335,8 +340,8 @@
     "open_folder_error": "Failed to open folder: {error}",
     "select_file_error": "Failed to select file: {error}",
     "path_saved": "Workshop path saved.",
-    "scan_found_paths": "Found {count} paths. Click Save to apply.",
-    "scan_no_paths": "No Steam Workshop paths were found.",
+    "scan_found_paths": "Added {count} folders. Save to apply.",
+    "scan_no_paths": "No usable wallpaper folders found.",
     "no_wallpaper_selected": "No wallpaper selected.",
     "empty_path": "Wallpaper path or output path is empty.",
     "extract_complete": "Extraction completed. Succeeded: {success}, Failed: {error}.",
@@ -387,17 +392,25 @@
   "nav": {
     "home": "Home",
     "manual": "Manual extraction",
-    "settings": "Settings",
-    "expand_sidebar": "Expand sidebar",
-    "collapse_sidebar": "Collapse sidebar"
+    "settings": "Settings"
   },
   "workshop": {
-    "myprojects": "Wallpaper Engine local projects (myprojects)",
+    "myprojects": "Detected local projects",
     "myprojects_missing": "No local project directory was found.",
     "title": "Steam Workshop",
-    "custom_path": "Wallpaper folder",
-    "hint": "Enter a Steam library folder or the full 431960 path.",
-    "placeholder": "Example: D:\\SteamLibrary"
+    "custom_path": "Scan folders",
+    "hint": "Use a Steam library, Workshop folder (431960), or local projects folder (myprojects).",
+    "placeholder": "Example: D:\\SteamLibrary",
+    "settings_title": "Wallpaper paths",
+    "new_folder": "New folder",
+    "local_project": "Local projects",
+    "workshop_folder": "Workshop",
+    "custom_folder": "Custom folder",
+    "open_folder": "Open",
+    "add_folder": "Add folder",
+    "discard_changes": "Discard changes",
+    "scan_no_new": "No new folders found.",
+    "myprojects_hint": "These folders are automatically included in the wallpaper library."
   },
   "glass": {
     "strength": "Glass intensity",
@@ -415,6 +428,7 @@
   "background": {
     "web_preview": "Web wallpaper plays in the main window",
     "sound": "Wallpaper sound",
+    "volume": "Volume",
     "set": "Set as background",
     "pick": "Choose from local wallpapers",
     "source": "From local wallpaper: {name}",
@@ -453,7 +467,7 @@
     "gif": "GIF",
     "title": "Custom background",
     "network_url": "Image or video URL",
-    "enter_url": "Example: https://example.com/background.jpg",
+    "enter_url": "https://example.com/bg.jpg",
     "local_file": "Local file",
     "browse": "Choose file",
     "no_file_selected": "No file selected",

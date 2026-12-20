@@ -45,7 +45,7 @@ export function wallpaperState(file: BackgroundFile, name: string, previous: Bac
   const type = ['mp4', 'avi', 'mov', 'webm'].includes(ext) ? 'video' : 'image';
   const mime: Record<string, string> = { jpg: 'jpeg', avi: 'x-msvideo', mov: 'quicktime' };
   return {
-    ...file, enabled: true, ...(previous?.soundEnabled ? { soundEnabled: true } : {}), opacity: previous?.opacity || 0.3,
+    ...file, enabled: true, ...(previous?.soundEnabled ? { soundEnabled: true } : {}), ...(previous?.volume !== undefined ? { volume: previous.volume } : {}), opacity: previous?.opacity || 0.3,
     type, fileType: type + '/' + (mime[ext] ?? ext), isLocalFile: true, url: null, wallpaperName: name
   };
 }

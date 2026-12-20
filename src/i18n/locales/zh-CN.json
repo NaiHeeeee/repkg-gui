@@ -228,6 +228,11 @@
     "untitled": "壁纸 {id}"
   },
   "settings": {
+    "unsaved_changes": "未保存的修改",
+    "paths_saved": "无待保存修改",
+    "paths_save_failed": "保存失败，请重试",
+    "scanning_paths": "正在扫描…",
+    "saving_paths": "正在保存…",
     "title": "设置",
     "appearance": "外观",
     "theme": "主题",
@@ -335,8 +340,8 @@
     "open_folder_error": "打开文件夹失败：{error}",
     "select_file_error": "选择文件失败：{error}",
     "path_saved": "创意工坊路径已保存。",
-    "scan_found_paths": "发现 {count} 个路径，确认后点击「保存」。",
-    "scan_no_paths": "未发现可用的 Steam 创意工坊路径。",
+    "scan_found_paths": "新增 {count} 个目录，保存后生效。",
+    "scan_no_paths": "未找到可用的壁纸目录。",
     "no_wallpaper_selected": "未选择壁纸。",
     "empty_path": "壁纸路径或输出路径为空。",
     "extract_complete": "提取完成：成功 {success} 个，失败 {error} 个。",
@@ -387,17 +392,25 @@
   "nav": {
     "home": "首页",
     "manual": "手动提取",
-    "settings": "设置",
-    "expand_sidebar": "展开侧栏",
-    "collapse_sidebar": "收起侧栏"
+    "settings": "设置"
   },
   "workshop": {
-    "myprojects": "Wallpaper Engine 本地项目（myprojects）",
+    "myprojects": "自动识别的本地项目",
     "myprojects_missing": "未发现本地项目目录。",
     "title": "Steam 创意工坊",
-    "custom_path": "壁纸文件夹",
-    "hint": "可填 Steam 库目录或 431960 完整路径。",
-    "placeholder": "例如 D:\\SteamLibrary"
+    "custom_path": "扫描目录",
+    "hint": "支持 Steam 库目录、创意工坊目录（431960）和本地项目目录（myprojects）。",
+    "placeholder": "例如 D:\\SteamLibrary",
+    "settings_title": "壁纸路径",
+    "new_folder": "新目录",
+    "local_project": "本地项目",
+    "workshop_folder": "创意工坊",
+    "custom_folder": "自定义目录",
+    "open_folder": "打开",
+    "add_folder": "添加目录",
+    "discard_changes": "撤销修改",
+    "scan_no_new": "未发现新目录。",
+    "myprojects_hint": "这些目录已自动纳入壁纸库。"
   },
   "glass": {
     "strength": "毛玻璃浓度",
@@ -415,6 +428,7 @@
   "background": {
     "web_preview": "网页背景正在主窗口播放",
     "sound": "壁纸声音",
+    "volume": "音量",
     "set": "设为背景",
     "pick": "从本地壁纸选择",
     "source": "来自本地壁纸：{name}",
@@ -453,7 +467,7 @@
     "gif": "GIF",
     "title": "自定义背景",
     "network_url": "图片或视频链接",
-    "enter_url": "例如 https://example.com/background.jpg",
+    "enter_url": "https://example.com/bg.jpg",
     "local_file": "本地文件",
     "browse": "选择文件",
     "no_file_selected": "未选择文件",

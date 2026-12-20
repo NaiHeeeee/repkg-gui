@@ -24,6 +24,7 @@ async function initialize(modelresolution, physicalWidth, fps) {
     addEventListener() {}
   };
   Object.defineProperty(context.HTMLMediaElement.prototype, 'muted', { configurable:true, get() { return false; }, set() {} });
+  Object.defineProperty(context.HTMLMediaElement.prototype, 'volume', { configurable:true, get() { return 1; }, set() {} });
   context.HTMLMediaElement.prototype.play = () => Promise.resolve();
   context.window = context;
   vm.runInNewContext(bridge, context);
@@ -42,4 +43,70 @@ test('web wallpaper defaults select a suitable authored texture tier and preserv
   assert.equal(props.scale.value, 0.8);
   assert.equal((await initialize('2k', 3840, 30)).modelresolution.value, '2k');
   assert.equal((await initialize('8k', 7680, 60)).modelresolution.value, '8k');
+});
+
+test('web background sound stays muted by default and scales authored media and Web Audio volumes', async () => {
+  let onMessage;
+  class Media {
+    constructor() { this.nativeMuted = false; this.nativeVolume = 1; }
+    get muted() { return this.nativeMuted; }
+    set muted(value) { this.nativeMuted = value; }
+    get volume() { return this.nativeVolume; }
+    set volume(value) { this.nativeVolume = value; }
+    play() { return Promise.resolve(); }
+  }
+  class AudioNode {
+    constructor(context) { this.context = context; this.connections = []; }
+    connect(destination) { this.connections.push(destination); return destination; }
+    disconnect(destination) { this.connections = this.connections.filter(node => node !== destination); }
+  }
+  class AudioContext {
+    constructor() { this.destination = new AudioNode(this); this.state = 'running'; }
+    createGain() { const node = new AudioNode(this); node.gain = { value: 1 }; return node; }
+    createMediaElementSource() { return new AudioNode(this); }
+    suspend() { this.state = 'suspended'; return Promise.resolve(); }
+    resume() { this.state = 'running'; return Promise.resolve(); }
+  }
+  const parent = {};
+  const context = {
+    parent, HTMLMediaElement: Media, AudioNode, AudioContext,
+    console, queueMicrotask, Element: class {},
+    MutationObserver: class { observe() {} },
+    document: { addEventListener() {} },
+    addEventListener(type, listener) { if (type === 'message') onMessage = listener; }
+  };
+  context.window = context;
+  vm.runInNewContext(bridge, context);
+  const media = new Media();
+  media.volume = 0.6;
+  await media.play();
+  assert.equal(media.nativeMuted, true);
+  const audio = new context.AudioContext();
+  const node = new AudioNode(audio);
+  assert.equal(node.connect(audio.destination), audio.destination);
+  const master = node.connections[0];
+  assert.equal(master.gain.value, 0);
+  assert.equal(audio.state, 'suspended');
+
+  onMessage({ source: parent, data: { type: 'repkg-background-sound', enabled: true, volume: 0.5 } });
+  assert.equal(media.nativeMuted, false);
+  assert.equal(media.nativeVolume, 0.3);
+  assert.equal(media.volume, 0.6);
+  assert.equal(master.gain.value, 0.5);
+  assert.equal(audio.state, 'running');
+  media.volume = 0.8;
+  assert.equal(media.nativeVolume, 0.4);
+  const routed = new Media();
+  routed.volume = 0.6;
+  audio.createMediaElementSource(routed).connect(audio.destination);
+  assert.equal(routed.nativeVolume, 0.6);
+  assert.equal(master.gain.value, 0.5);
+
+  onMessage({ source: parent, data: { type: 'repkg-background-sound', enabled: false, volume: 0.25 } });
+  assert.equal(media.nativeMuted, true);
+  assert.equal(media.nativeVolume, 0.2);
+  assert.equal(master.gain.value, 0);
+  assert.equal(audio.state, 'suspended');
+  node.disconnect(audio.destination);
+  assert.equal(node.connections.length, 0);
 });

@@ -9,10 +9,6 @@
       (function () {
         var root = document.documentElement;
         try {
-          var narrow = window.matchMedia && window.matchMedia('(max-width: 899px)').matches;
-          if (!narrow && localStorage.getItem('repkg-sidebar-expanded') === '1') {
-            root.classList.add('sidebar-expanded');
-          }
           var raw = localStorage.getItem('repkg-ui-boot-v1');
           var boot = raw ? JSON.parse(raw) : null;
           var dark;

@@ -25,8 +25,9 @@ const props = withDefaults(
     paused: boolean;
     pauseOnBlur?: boolean;
     soundEnabled?: boolean;
+    volume?: number;
   }>(),
-  { pauseOnBlur: true, quality: 'balanced' }
+  { pauseOnBlur: true, quality: 'balanced', volume: 1 }
 );
 const emit = defineEmits<{ ready: []; error: [unknown] }>();
 const canvas = ref<HTMLCanvasElement>();
@@ -187,7 +188,7 @@ async function mountPlayer(useSafeMode: boolean) {
       mountTimeoutMs: 30000,
       pointer: null,
       localAssets: 'off',
-      volume: props.soundEnabled ? 1 : 0,
+      volume: props.soundEnabled ? props.volume : 0,
       audio: null,
       fadeIn: false,
       media: null,
@@ -203,7 +204,7 @@ async function mountPlayer(useSafeMode: boolean) {
     source.clearCache();
     if (stopped) return;
     player.setFps(props.fps);
-    player.setVolume(props.soundEnabled ? 1 : 0);
+    player.setVolume(props.soundEnabled ? props.volume : 0);
     blurred = !document.hasFocus();
     wallpaperMode = document.documentElement.classList.contains('wallpaper-mode');
     syncPlayback();
@@ -272,6 +273,6 @@ watch(() => props.quality, quality => {
   }
   publishTelemetry();
 });
-watch(() => props.soundEnabled, enabled => player?.setVolume(enabled ? 1 : 0));
+watch(() => [props.soundEnabled, props.volume], () => player?.setVolume(props.soundEnabled ? props.volume : 0));
 onBeforeUnmount(stop);
 </script>

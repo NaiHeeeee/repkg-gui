@@ -228,6 +228,11 @@
     "untitled": "桌布 {id}"
   },
   "settings": {
+    "unsaved_changes": "未儲存的變更",
+    "paths_saved": "沒有待儲存變更",
+    "paths_save_failed": "儲存失敗，請重試",
+    "scanning_paths": "正在掃描…",
+    "saving_paths": "正在儲存…",
     "title": "設定",
     "appearance": "外觀",
     "theme": "主題",
@@ -335,8 +340,8 @@
     "open_folder_error": "開啟資料夾失敗：{error}",
     "select_file_error": "選擇檔案失敗：{error}",
     "path_saved": "已儲存工作坊路徑。",
-    "scan_found_paths": "找到 {count} 個路徑，確認後點擊「儲存」。",
-    "scan_no_paths": "找不到可用的 Steam 工作坊路徑。",
+    "scan_found_paths": "新增 {count} 個目錄，儲存後生效。",
+    "scan_no_paths": "未找到可用的桌布目錄。",
     "no_wallpaper_selected": "尚未選擇桌布。",
     "empty_path": "桌布路徑或輸出路徑為空。",
     "extract_complete": "提取完成：成功 {success} 個，失敗 {error} 個。",
@@ -387,17 +392,25 @@
   "nav": {
     "home": "首頁",
     "manual": "手動提取",
-    "settings": "設定",
-    "expand_sidebar": "展開側欄",
-    "collapse_sidebar": "收合側欄"
+    "settings": "設定"
   },
   "workshop": {
-    "myprojects": "Wallpaper Engine 本機專案（myprojects）",
+    "myprojects": "自動辨識的本機專案",
     "myprojects_missing": "未找到本機專案目錄。",
     "title": "Steam 工作坊",
-    "custom_path": "桌布資料夾",
-    "hint": "可填 Steam 遊戲庫目錄或 431960 完整路徑。",
-    "placeholder": "例如 D:\\SteamLibrary"
+    "custom_path": "掃描目錄",
+    "hint": "支援 Steam 收藏庫目錄、工作坊目錄（431960）和本機專案目錄（myprojects）。",
+    "placeholder": "例如 D:\\SteamLibrary",
+    "settings_title": "桌布路徑",
+    "new_folder": "新目錄",
+    "local_project": "本機專案",
+    "workshop_folder": "工作坊",
+    "custom_folder": "自訂目錄",
+    "open_folder": "開啟",
+    "add_folder": "新增目錄",
+    "discard_changes": "復原變更",
+    "scan_no_new": "未發現新目錄。",
+    "myprojects_hint": "這些目錄已自動納入桌布庫。"
   },
   "glass": {
     "strength": "毛玻璃濃度",
@@ -415,6 +428,7 @@
   "background": {
     "web_preview": "網頁背景正在主視窗播放",
     "sound": "桌布聲音",
+    "volume": "音量",
     "set": "設為背景",
     "pick": "從本機桌布選擇",
     "source": "來自本機桌布：{name}",
@@ -453,7 +467,7 @@
     "gif": "GIF",
     "title": "自訂背景",
     "network_url": "圖片或影片連結",
-    "enter_url": "例如 https://example.com/background.jpg",
+    "enter_url": "https://example.com/bg.jpg",
     "local_file": "本機檔案",
     "browse": "選擇檔案",
     "no_file_selected": "尚未選擇檔案",

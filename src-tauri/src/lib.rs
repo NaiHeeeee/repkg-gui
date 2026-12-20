@@ -279,11 +279,10 @@ fn merge_settings(
                 serde_json::Value::Object(incoming),
             ) = (merged.get_mut("custom-background"), &value)
             {
-                if let Some(enabled) = incoming.get("enabled") {
-                    existing.insert("enabled".into(), enabled.clone());
-                }
-                if let Some(opacity) = incoming.get("opacity") {
-                    existing.insert("opacity".into(), opacity.clone());
+                for key in ["enabled", "opacity", "soundEnabled", "volume"] {
+                    if let Some(preference) = incoming.get(key) {
+                        existing.insert(key.into(), preference.clone());
+                    }
                 }
                 continue;
             }
@@ -1025,7 +1024,7 @@ mod settings_tests {
 
         let partial = serde_json::json!({
             "language": "en-US",
-            "custom-background": { "enabled": false, "url": null, "opacity": 0.9 }
+            "custom-background": { "enabled": false, "url": null, "opacity": 0.9, "soundEnabled": true, "volume": 0.35 }
         });
         merge_settings(
             &path,
@@ -1042,6 +1041,8 @@ mod settings_tests {
         assert_eq!(value["language"], "en-US");
         assert_eq!(value["custom-background"]["enabled"], false);
         assert_eq!(value["custom-background"]["opacity"], 0.9);
+        assert_eq!(value["custom-background"]["soundEnabled"], true);
+        assert_eq!(value["custom-background"]["volume"], 0.35);
         assert_eq!(value["custom-background"]["url"], "https://example.com/bg.jpg");
     }
 

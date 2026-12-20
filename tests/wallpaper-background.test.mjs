@@ -56,13 +56,15 @@ test('wallpaper picker routes zero, one and multiple assets and ignores stale re
     isLocalFile: true, wallpaperName: 'Sunset'
   });
   assert.equal(settings.settings['glass-effect'], glass);
-  await legacy({ ...old, opacity: 0.67, wallpaperName: 'Imported' });
+  await legacy({ ...old, opacity: 0.67, volume: 0.4, soundEnabled: true, wallpaperName: 'Imported' });
   assert.equal(settings.settings['custom-background'].wallpaperName, 'Imported');
   await assert.rejects(legacy({ ...old, wallpaperName: 2 }), /custom-background/);
   response = [{}];
   await bg.openPicker(item);
   assert.deepEqual(chosen, [1, 0]);
   assert.equal(settings.settings['custom-background'].opacity, 0.67);
+  assert.equal(settings.settings['custom-background'].volume, 0.4);
+  assert.equal(settings.settings['custom-background'].soundEnabled, true);
   assert.equal(settings.settings['custom-background'].wallpaperName, 'Sunset');
   assert.equal(bg.busy.value, false);
   response = [];
