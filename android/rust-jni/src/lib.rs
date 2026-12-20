@@ -13,6 +13,7 @@ use std::fs;
 use std::io::{self, Read};
 
 mod output;
+mod pack_jni;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -31,13 +32,13 @@ fn cancel_registry() -> &'static Mutex<CancellationRegistry> {
     REGISTRY.get_or_init(|| Mutex::new(CancellationRegistry::default()))
 }
 
-struct CancelGuard {
+pub(crate) struct CancelGuard {
     token_id: i64,
-    flag: Arc<AtomicBool>,
+    pub(crate) flag: Arc<AtomicBool>,
 }
 
 impl CancelGuard {
-    fn register(token_id: i64) -> Result<Self, &'static str> {
+    pub(crate) fn register(token_id: i64) -> Result<Self, &'static str> {
         let mut registry = cancel_registry()
             .lock()
             .expect("Cancellation registry poisoned");
@@ -483,7 +484,7 @@ pub fn execute_mobile_extract(
     }
 }
 
-fn to_jstring(env: &mut JNIEnv<'_>, text: &str) -> jstring {
+pub(crate) fn to_jstring(env: &mut JNIEnv<'_>, text: &str) -> jstring {
     match env.exception_check() {
         Ok(false) => match env.new_string(text) {
             Ok(value) => value.into_raw(),
@@ -494,7 +495,7 @@ fn to_jstring(env: &mut JNIEnv<'_>, text: &str) -> jstring {
     }
 }
 
-fn jni_failure(env: &mut JNIEnv<'_>, message: &str) -> jstring {
+pub(crate) fn jni_failure(env: &mut JNIEnv<'_>, message: &str) -> jstring {
     if matches!(env.exception_check(), Ok(false)) {
         let _ = env.throw_new("java/lang/IllegalStateException", message);
     }

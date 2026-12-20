@@ -133,7 +133,7 @@ fun LiquidGlassDock(
     val tabsBackdrop = rememberLayerBackdrop()
 
     BoxWithConstraints(
-        modifier = modifier.widthIn(max = 280.dp),
+        modifier = modifier.widthIn(max = if (tabsCount >= 4) 340.dp else 280.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         val density = LocalDensity.current

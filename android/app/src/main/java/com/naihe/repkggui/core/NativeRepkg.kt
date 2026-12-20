@@ -57,6 +57,33 @@ object NativeRepkg {
     external fun cancelExtraction(tokenId: Long)
 
     @JvmStatic
+    external fun inspectPackDirectory(path: String): String
+
+    @JvmStatic
+    external fun verifyPackage(path: String): String
+
+    @JvmStatic
+    external fun packMediaBatch(
+        requestJson: String,
+        tokenId: Long,
+        callback: ProgressCallback?
+    ): String
+
+    @JvmStatic
+    external fun packDirectory(
+        requestJson: String,
+        tokenId: Long,
+        callback: ProgressCallback?
+    ): String
+
+    @JvmStatic
+    external fun repackPackage(
+        requestJson: String,
+        tokenId: Long,
+        callback: ProgressCallback?
+    ): String
+
+    @JvmStatic
     external fun unlinkRegularIfUnchanged(
         path: String,
         expectedDev: Long,
@@ -104,6 +131,46 @@ object NativeRepkg {
             )
         }
     }
+
+    fun inspectPackDirectoryParsed(path: String): MobileApiResponse<PackDirectoryInfoDto> =
+        decodeApiResponse(inspectPackDirectory(path))
+
+    fun verifyPackageParsed(path: String): MobileApiResponse<PackageVerificationDto> =
+        decodeApiResponse(verifyPackage(path))
+
+    fun packMediaBatchParsed(
+        request: MobilePackMediaRequest,
+        tokenId: Long,
+        callback: ProgressCallback?
+    ): MobileApiResponse<PackMediaReportDto> {
+        val reqJson = json.encodeToString(MobilePackMediaRequest.serializer(), request)
+        return decodeApiResponse(packMediaBatch(reqJson, tokenId, callback))
+    }
+
+    fun packDirectoryParsed(
+        request: MobilePackDirectoryRequest,
+        tokenId: Long,
+        callback: ProgressCallback?
+    ): MobileApiResponse<PackPackageReportDto> {
+        val reqJson = json.encodeToString(MobilePackDirectoryRequest.serializer(), request)
+        return decodeApiResponse(packDirectory(reqJson, tokenId, callback))
+    }
+
+    fun repackPackageParsed(
+        request: MobileRepackRequest,
+        tokenId: Long,
+        callback: ProgressCallback?
+    ): MobileApiResponse<PackPackageReportDto> {
+        val reqJson = json.encodeToString(MobileRepackRequest.serializer(), request)
+        return decodeApiResponse(repackPackage(reqJson, tokenId, callback))
+    }
+
+    private inline fun <reified T> decodeApiResponse(raw: String): MobileApiResponse<T> =
+        runCatching {
+            json.decodeFromString<MobileApiResponse<T>>(raw)
+        }.getOrElse { err ->
+            MobileApiResponse(ok = false, data = null, error = err.message ?: "Parse error")
+        }
 }
 
 @Serializable
@@ -208,4 +275,84 @@ data class WallpaperProjectJson(
     val preview: String? = null,
     val tags: List<String> = emptyList(),
     val file: String? = null
+)
+
+@Serializable
+data class MobileApiResponse<T>(
+    val ok: Boolean,
+    val data: T? = null,
+    val error: String? = null
+)
+
+@Serializable
+data class MobileTexOptionsDto(
+    val format: Int = 0,
+    val lz4: Boolean = true,
+    val noGif: Boolean = false
+)
+
+@Serializable
+data class MobilePackMediaRequest(
+    val inputs: List<String>,
+    val outputDir: String,
+    val options: MobileTexOptionsDto,
+    val conflict: String = "skip"
+)
+
+@Serializable
+data class MobilePackDirectoryRequest(
+    val inputDir: String,
+    val outputPath: String,
+    val format: String = "pkg"
+)
+
+@Serializable
+data class MobileReplacementDto(
+    val index: Int,
+    val source: String,
+    val encode: Boolean,
+    val options: MobileTexOptionsDto = MobileTexOptionsDto()
+)
+
+@Serializable
+data class MobileRepackRequest(
+    val sourcePath: String,
+    val version: String,
+    val outputPath: String,
+    val replacements: List<MobileReplacementDto>
+)
+
+@Serializable
+data class PackDirectoryInfoDto(
+    val fileCount: Int = 0,
+    val totalBytes: Long = 0L,
+    val hasSceneJson: Boolean = false,
+    val hasProjectJson: Boolean = false
+)
+
+@Serializable
+data class PackageVerificationDto(
+    val magic: String = "",
+    val entries: Int = 0,
+    val bytes: Long = 0L,
+    val sha256: String = ""
+)
+
+@Serializable
+data class PackMediaReportDto(
+    val completed: Int = 0,
+    val skipped: Int = 0,
+    val errors: List<String> = emptyList(),
+    val cancelled: Boolean = false,
+    val inputBytes: Long = 0L,
+    val outputBytes: Long = 0L
+)
+
+@Serializable
+data class PackPackageReportDto(
+    val magic: String = "",
+    val entries: Int = 0,
+    @SerialName("payload_bytes") val payloadBytes: Long = 0L,
+    @SerialName("output_bytes") val outputBytes: Long = 0L,
+    val verified: Boolean = false
 )

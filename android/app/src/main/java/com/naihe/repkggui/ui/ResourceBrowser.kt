@@ -16,6 +16,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.ParcelFileDescriptor
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +30,8 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
@@ -64,6 +68,7 @@ import com.naihe.repkggui.ui.dock.LiquidGlassCircleIconButton
 import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
 import com.naihe.repkggui.core.NativeRepkg
 import com.naihe.repkggui.core.ResourceSelection
+import com.naihe.repkggui.core.StagedReplacement
 import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.root.RootRepkgClient
 import com.naihe.repkggui.service.ExtractionJobItem
@@ -106,7 +111,9 @@ private class ResourcePage(
 fun ResourceBrowser(
     job: ExtractionJobItem, root: Boolean, busy: Boolean,
     rootPresence: Animatable<Float, AnimationVector1D>,
-    onOpenOutput: (String) -> Unit, onClose: () -> Unit, onExtract: (ResourceSelection) -> Unit
+    onOpenOutput: (String) -> Unit, onClose: () -> Unit, onExtract: (ResourceSelection) -> Unit,
+    onVerify: (String) -> Unit = {},
+    onRepack: (version: String, replacements: List<StagedReplacement>, onDone: (String?) -> Unit) -> Unit = { _, _, done -> done(null) }
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -121,7 +128,44 @@ fun ResourceBrowser(
     var onlySelected by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<Int>()) }
+    val replacements = remember(job) { mutableStateMapOf<Int, StagedReplacement>() }
+    var pendingReplaceIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingReplaceIsTex by remember { mutableStateOf(false) }
+    var repacking by remember { mutableStateOf(false) }
     val unavailable = stringResource(R.string.resources_unavailable)
+    val canDirectWritePackage = remember(job.path) {
+        !StorageAccess.isRootProtectedPath(job.path, context.dataDir.absolutePath) && File(job.path).canRead()
+    }
+    val replacePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val idx = pendingReplaceIndex ?: return@rememberLauncherForActivityResult
+        val isTex = pendingReplaceIsTex
+        pendingReplaceIndex = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                val allowed = if (isTex) StorageAccess.SUPPORTED_PACK_MEDIA_EXTENSIONS + "tex" else null
+                StorageAccess.resolvePickerFile(context, uri, allowed)
+            }
+            if (resolved != null) {
+                replacements[idx]?.takeIf { it.cached }?.let { File(it.sourcePath).delete() }
+                val encode = isTex && !resolved.displayName.endsWith(".tex", ignoreCase = true)
+                replacements[idx] = StagedReplacement(
+                    index = idx,
+                    sourcePath = resolved.file.absolutePath,
+                    displayName = resolved.displayName,
+                    encode = encode,
+                    cached = resolved.cached
+                )
+            }
+        }
+    }
+    DisposableEffect(job) {
+        onDispose {
+            replacements.values.filter { it.cached }.forEach { File(it.sourcePath).delete() }
+        }
+    }
     LaunchedEffect(job, root) {
         try {
             directory = withContext(Dispatchers.IO) {
@@ -195,6 +239,8 @@ fun ResourceBrowser(
                         style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     LiquidGlassActionGroup(
                         backdrop = backdrop,
+                        leadingAction = LiquidGlassAction(Icons.Rounded.VerifiedUser, stringResource(R.string.pack_verify), { onVerify(job.path) }),
+                        showLeading = directory != null && canDirectWritePackage && current < 0,
                         action = LiquidGlassAction(Icons.Rounded.Close, stringResource(R.string.resources_close), { goBack(all = true) })
                     )
                 }
@@ -215,6 +261,48 @@ fun ResourceBrowser(
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     key(current) {
                         ResourcePreview(job.path, root, data.version, current, entry, Modifier.weight(1f).fillMaxWidth())
+                    }
+                    val staged = replacements[current]
+                    if (canDirectWritePackage) {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    enabled = !busy && !repacking,
+                                    onClick = {
+                                        pendingReplaceIndex = current
+                                        pendingReplaceIsTex = entry.kind == "tex"
+                                        replacePickerLauncher.launch(arrayOf("*/*"))
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.SwapHoriz, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.pack_replace))
+                                }
+                                if (staged != null) {
+                                    TextButton(enabled = !repacking, onClick = {
+                                        replacements.remove(current)?.takeIf { it.cached }?.let { File(it.sourcePath).delete() }
+                                    }) { Text(stringResource(R.string.pack_undo)) }
+                                }
+                            }
+                            if (staged != null && staged.encode) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(0 to "RGBA8888", 1 to "RGB888", 8 to "RG88", 9 to "R8").forEach { (code, name) ->
+                                        FilterChip(
+                                            selected = staged.format == code,
+                                            enabled = !repacking,
+                                            onClick = { replacements[current] = staged.copy(format = code) },
+                                            label = { Text(name) }
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = staged.lz4,
+                                        enabled = !repacking,
+                                        onClick = { replacements[current] = staged.copy(lz4 = !staged.lz4) },
+                                        label = { Text("LZ4") }
+                                    )
+                                }
+                            }
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(current in selected, { selected = if (it) selected + current else selected - current })
@@ -320,8 +408,10 @@ fun ResourceBrowser(
                                     Text(entry.path.substringAfterLast('/'), maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.bodyLarge)
                                     val parent = entry.path.removePrefix(folder).substringBeforeLast('/', "")
-                                    Text("#" + (i+1) + if (parent.isBlank()) "" else " · $parent",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    val mark = if (replacements.containsKey(i)) " · ✓" else ""
+                                    Text("#" + (i+1) + (if (parent.isBlank()) "" else " · $parent") + mark,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (replacements.containsKey(i)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Text(android.text.format.Formatter.formatFileSize(context, entry.size),
@@ -339,6 +429,33 @@ fun ResourceBrowser(
                         Spacer(Modifier.weight(1f))
                         TextButton(enabled = selected.isNotEmpty(), onClick = { selected = emptySet(); onlySelected = false }) {
                             Text(stringResource(R.string.resources_clear))
+                        }
+                    }
+                }
+                if (replacements.isNotEmpty() && canDirectWritePackage) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            stringResource(R.string.pack_replacements, replacements.size),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Button(
+                            enabled = !busy && !repacking,
+                            onClick = {
+                                repacking = true
+                                val list = replacements.values.toList()
+                                onRepack(data.version, list) { outputDir ->
+                                    repacking = false
+                                    if (outputDir != null) replacements.clear()
+                                }
+                            }
+                        ) {
+                            Text(stringResource(R.string.pack_save_as))
                         }
                     }
                 }

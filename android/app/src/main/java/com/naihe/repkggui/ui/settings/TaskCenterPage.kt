@@ -21,7 +21,11 @@ internal fun TaskCenterPage(viewModel: MainViewModel) {
         records.forEach { record ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val kind = stringResource(if (record.kind == "extract") R.string.task_center_extract else R.string.task_center_import)
+                    val kind = stringResource(when (record.kind) {
+                        "extract" -> R.string.task_center_extract
+                        "pack" -> R.string.task_center_pack
+                        else -> R.string.task_center_import
+                    })
                     val status = stringResource(when (record.status) {
                         "running" -> R.string.task_center_running
                         "success" -> R.string.task_center_success
@@ -36,7 +40,13 @@ internal fun TaskCenterPage(viewModel: MainViewModel) {
                     if (record.details.isNotBlank()) Text(record.details, style = MaterialTheme.typography.bodySmall)
                     if (record.output.isNotBlank()) Text(record.output, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                        if (record.status == "running") TextButton(onClick = { if (record.kind == "extract") viewModel.cancelExtraction() else viewModel.cancelImport() }) { Text(stringResource(R.string.action_cancel)) }
+                        if (record.status == "running") TextButton(onClick = {
+                            when (record.kind) {
+                                "extract" -> viewModel.cancelExtraction()
+                                "pack" -> viewModel.cancelPacking()
+                                else -> viewModel.cancelImport()
+                            }
+                        }) { Text(stringResource(R.string.action_cancel)) }
                         if (record.status in setOf("error", "cancelled") && viewModel.canRetryTask(record)) TextButton(onClick = { viewModel.retryTask(record) }) { Text(stringResource(R.string.update_retry)) }
                     }
                 }

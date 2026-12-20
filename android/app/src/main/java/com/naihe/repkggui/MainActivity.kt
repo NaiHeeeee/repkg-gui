@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
@@ -115,6 +116,7 @@ import com.naihe.repkggui.ui.dock.LiquidGlassFloatingButton
 import com.naihe.repkggui.ui.dock.LiquidGlassNotificationPill
 import com.naihe.repkggui.ui.extract.ExtractScreen
 import com.naihe.repkggui.ui.library.LibraryScreen
+import com.naihe.repkggui.ui.pack.PackScreen
 import com.naihe.repkggui.ui.library.WallpaperDetailOverlay
 import com.naihe.repkggui.ui.library.WallpaperDetailSession
 import com.naihe.repkggui.ui.library.WallpaperLaunchOrigin
@@ -401,7 +403,7 @@ private fun RePkgAppScaffold(
     var tabBackExitingTab by remember { mutableStateOf<Int?>(null) }
     val tabBackExitPresence = remember { Animatable(0f, visibilityThreshold = 0.001f) }
     val foregroundTabEnter = remember { Animatable(if (selectedTab != 0) 1f else 0f, visibilityThreshold = 0.001f) }
-    val showDock = (selectedTab != 2 || settingsPage == null) && !(selectedTab == 0 && isLibrarySelectionMode)
+    val showDock = (selectedTab != 3 || settingsPage == null) && !(selectedTab == 0 && isLibrarySelectionMode)
     val density = LocalDensity.current
     val isDarkTheme = LocalIsDarkTheme.current
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
@@ -483,7 +485,7 @@ private fun RePkgAppScaffold(
         } else if (tabBackExitingTab == null) {
             foregroundTabEnter.snapTo(0f)
         }
-        if (selectedTab != 2) {
+        if (selectedTab != 3) {
             settingsSubpageProgress = 0f
         }
     }
@@ -526,7 +528,7 @@ private fun RePkgAppScaffold(
     val canPredictiveBackToLibrary = resourceJob == null && selectedTab != 0 &&
         !hasOpenDetail &&
         !showFirstRunPermissions &&
-        !(selectedTab == 2 && settingsPage != null)
+        !(selectedTab == 3 && settingsPage != null)
     PredictiveBackHandler(enabled = canPredictiveBackToLibrary) { backEvents ->
         try {
             backEvents.collect { event ->
@@ -603,6 +605,10 @@ private fun RePkgAppScaffold(
         DockDestination(
             icon = Icons.Rounded.FolderZip,
             label = stringResource(R.string.tab_extract)
+        ),
+        DockDestination(
+            icon = Icons.Rounded.Inventory2,
+            label = stringResource(R.string.tab_pack)
         ),
         DockDestination(
             icon = Icons.Rounded.Tune,
@@ -775,12 +781,17 @@ private fun RePkgAppScaffold(
                                     viewModel = viewModel,
                                     bottomInset = bottomInset
                                 )
+                                2 -> PackScreen(
+                                    viewModel = viewModel,
+                                    bottomInset = bottomInset,
+                                    onOpenOutput = ::openExtractedFolder
+                                )
                                 else -> SettingsScreen(
                                     viewModel = viewModel,
                                     bottomInset = bottomInset,
                                     page = settingsPage,
                                     onNavigate = { settingsPage = it },
-                                    isActive = selectedTab == 2 && !hasOpenDetail,
+                                    isActive = selectedTab == 3 && !hasOpenDetail,
                                     onRequestNotificationPermission = { onRequestNotificationPermission(false) },
                                     onRequestMediaPermission = { onRequestMediaPermission(false) },
                                     onSubpageProgressChange = { settingsSubpageProgress = it }
@@ -918,7 +929,7 @@ private fun RePkgAppScaffold(
                         }
                     }
                 }
-                val settingsDockHide = if (selectedTab == 2) settingsSubpageProgress.coerceIn(0f, 1f) else 0f
+                val settingsDockHide = if (selectedTab == 3) settingsSubpageProgress.coerceIn(0f, 1f) else 0f
                 val selectionPeek = easePredictiveBackProgress(selectionBackProgress) * SELECTION_BACK_MAX_DOCK_PEEK
                 val effectiveSelectionHide = (selectionDockHide.value * (1f - selectionPeek)).coerceIn(0f, 1f)
                 val dockVisibility = (1f - maxOf(settingsDockHide, effectiveSelectionHide)).coerceIn(0f, 1f)
@@ -1024,14 +1035,19 @@ private fun RePkgAppScaffold(
         }
         Box(Modifier.fillMaxSize()) {
             resourceJob?.let { job ->
+                val packState by viewModel.packState.collectAsStateWithLifecycle()
                 com.naihe.repkggui.ui.ResourceBrowser(
-                    job, settings.rootModeEnabled, extractionState.isRunning, resourcePresence,
+                    job, settings.rootModeEnabled, extractionState.isRunning || packState.isRunning, resourcePresence,
                     onOpenOutput = ::openExtractedFolder,
                     onClose = { viewModel.resourceJob.value = null },
                     onExtract = { selection ->
                         onEnsureNotificationPermission()
                         viewModel.extractResources(job.copy(selection = selection))
                         viewModel.resourceJob.value = null
+                    },
+                    onVerify = { path -> viewModel.verifyPackagePath(path) },
+                    onRepack = { version, replacements, onDone ->
+                        viewModel.startRepackPackage(job.path, version, replacements, onDone)
                     }
                 )
             }

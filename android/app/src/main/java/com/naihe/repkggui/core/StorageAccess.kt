@@ -38,6 +38,7 @@ object StorageAccess {
     private var incomingInitialized = false
     val SUPPORTED_EXTRACT_EXTENSIONS = setOf("pkg", "mpkg", "tex")
     val SUPPORTED_LIBRARY_EXTENSIONS = setOf("pkg", "mpkg", "tex")
+    val SUPPORTED_PACK_MEDIA_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif", "mp4")
     private val GALLERY_EXTENSIONS = setOf(
         "png", "jpg", "jpeg", "gif", "webp", "bmp", "mp4", "webm", "mkv", "mov", "avi"
     )
@@ -63,6 +64,75 @@ object StorageAccess {
     fun isSupportedLibraryFile(nameOrPath: String): Boolean {
         val ext = nameOrPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return ext in SUPPORTED_LIBRARY_EXTENSIONS
+    }
+
+    fun isSupportedPackMediaFile(nameOrPath: String): Boolean {
+        val ext = nameOrPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in SUPPORTED_PACK_MEDIA_EXTENSIONS
+    }
+
+    internal fun resolvePickerFile(
+        context: Context,
+        uri: Uri,
+        allowedExtensions: Set<String>? = null
+    ): IncomingFile? {
+        if (uri.scheme != "content") return null
+        val displayName = queryDisplayName(context, uri)?.takeIf { it.isNotBlank() } ?: "file.bin"
+        if (allowedExtensions != null) {
+            val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            if (ext !in allowedExtensions) return null
+        }
+        if (hasAllFilesAccess()) {
+            val direct = resolveTrustedPickerFile(context, uri)
+            if (direct != null) return IncomingFile(direct, displayName, false)
+        }
+        return synchronized(incomingLock) {
+            runCatching {
+                val stage = File(context.cacheDir, "pack-stage").apply { mkdirs() }
+                val existing = stage.listFiles().orEmpty()
+                val available = MAX_INCOMING_CACHE_BYTES - existing.sumOf(File::length)
+                require(available > 0)
+                val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    .filter { it.isLetterOrDigit() }.take(12)
+                val suffix = if (ext.isNotEmpty()) ".$ext" else ".bin"
+                val target = File.createTempFile("pack-", suffix, stage)
+                try {
+                    val input = requireNotNull(context.contentResolver.openInputStream(uri))
+                    input.use { source ->
+                        target.outputStream().use { dest ->
+                            copyBounded(source, dest, minOf(available, MAX_INCOMING_FILE_BYTES))
+                        }
+                    }
+                    IncomingFile(target, displayName, true)
+                } catch (error: Exception) {
+                    target.delete()
+                    throw error
+                }
+            }.getOrNull()
+        }
+    }
+
+    fun collectPackMediaInDirectory(dirPath: String, maxFiles: Int = 512): List<File> {
+        val root = File(dirPath)
+        if (!root.isDirectory) return emptyList()
+        val results = mutableListOf<File>()
+        val stack = ArrayDeque<File>()
+        stack.add(root)
+        while (stack.isNotEmpty() && results.size < maxFiles) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (Files.isSymbolicLink(child.toPath())) continue
+                if (child.isDirectory) {
+                    stack.add(child)
+                } else if (child.isFile && isSupportedPackMediaFile(child.name)) {
+                    results.add(child)
+                    if (results.size >= maxFiles) break
+                }
+            }
+        }
+        results.sortBy { it.absolutePath }
+        return results
     }
 
     /**

@@ -322,7 +322,7 @@ pub fn pack_tex_file_with_overwrite(input: &Path, output: &Path, options: &PackT
     })
 }
 
-#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConflictPolicy { Skip, Overwrite, Rename }
 
