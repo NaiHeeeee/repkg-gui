@@ -41,7 +41,7 @@ fs2 = "0.4"
 repkg-core = { path = "crates/repkg-core" }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug", "Win32_System_Registry", "Win32_System_WindowsProgramming"] }
+windows-sys = { version = "0.59", features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug", "Win32_System_Registry", "Win32_System_WindowsProgramming", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev.package.sha2]
 opt-level = 3

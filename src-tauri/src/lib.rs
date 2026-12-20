@@ -760,6 +760,13 @@ pub fn run() {
         .manage(ActiveTasks::default())
         .manage(web_background::WebBackground::default())
         .manage(pack_host::PackTasks::default())
+        .setup(|app| {
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                window_backdrop::install_resize_paint_guard(&window);
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.state::<ActiveTasks>().is_busy() {

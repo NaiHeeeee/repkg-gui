@@ -1201,9 +1201,9 @@ html.wallpaper-visible:not(.glass-disabled) :is(button, input, .glass-effect) {
   text-shadow: none;
 }
 
-html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) #titlebar .titlebar-label {
-  color: var(--glass-chrome-text);
-  text-shadow: 0 1px 3px var(--bg-primary), 0 0 8px var(--bg-primary);
+html:is(.wallpaper-visible, .native-backdrop) #titlebar .titlebar-label {
+  color: var(--text-primary);
+  text-shadow: none;
 }
 
 html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) #titlebar button {
@@ -1220,13 +1220,31 @@ html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop) #titlebar #cl
   background-color: var(--danger-bg);
 }
 
-html.wallpaper-visible:not(.glass-disabled) #titlebar button:not(:hover) svg {
-  filter: drop-shadow(0 0 2px var(--bg-primary)) drop-shadow(0 1px 1px var(--bg-primary));
+html.wallpaper-visible #titlebar .titlebar-label,
+html.wallpaper-visible #titlebar button:not(:hover) {
+  color: #fff;
 }
 
-html.wallpaper-visible:not(.glass-disabled) .page :is(h2, h3:not(.glass-panel h3), #wallpaper-page-indicator, #wallpaper-grid > div > p) {
+html.wallpaper-visible #titlebar .titlebar-label {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.75px rgb(0 0 0 / 70%);
+  text-shadow: 0 1px 1px rgb(0 0 0 / 70%);
+}
+
+html.wallpaper-visible #titlebar button:not(:hover) svg {
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 85%));
+}
+
+html.wallpaper-visible:not(.glass-disabled) .page :is(h2, h3:not(.glass-panel h3), #wallpaper-page-indicator, #wallpaper-grid > div > p):not(.page-heading) {
   color: var(--glass-chrome-text);
   text-shadow: 0 0 2px var(--bg-primary), 0 1px 4px var(--bg-primary), 0 0 7px var(--bg-primary);
+}
+
+html.wallpaper-visible .page .page-heading {
+  color: #fff;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 1px rgb(0 0 0 / 70%);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 70%);
 }
 
 :is(input[type="text"], input[type="url"], input[type="search"], textarea).glass-effect {
@@ -1358,6 +1376,23 @@ html.app-booting *::before,
 html.app-booting *::after {
   transition: none !important;
   animation: none !important;
+}
+
+/* During live window resizing, keep surfaces painted and suppress hover motion. */
+html.window-resizing .app-layout *,
+html.window-resizing .app-layout *::before,
+html.window-resizing .app-layout *::after {
+  transition: none !important;
+}
+
+html.window-resizing .wallpaper-card,
+html.window-resizing .wallpaper-card:hover > div > :is(img, video) {
+  translate: none;
+  scale: none;
+}
+
+html.window-resizing .wallpaper-skeleton::after {
+  animation-play-state: paused;
 }
 
 /* 壁纸库首屏加载骨架与缩略图淡入 */

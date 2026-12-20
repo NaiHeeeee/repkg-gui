@@ -2,29 +2,30 @@
   <div id="home" ref="home" class="page">
       <div class="flex flex-wrap justify-between items-start gap-x-4 gap-y-2 mb-6">
           <h2 class="page-heading h-9 inline-flex shrink-0 items-center text-2xl font-bold leading-none"><span>{{ t('extract.local_wallpapers') }}</span></h2>
-          <div class="ml-auto flex min-w-0 max-w-full flex-[1_1_44rem] flex-wrap items-center justify-end gap-2">
-              <button id="refresh-wallpapers" @click="refresh" :disabled="refreshing" :title="t('buttons.reload')" :aria-label="t('buttons.reload')"
-                  class="inline-grid size-9 shrink-0 place-items-center glass-effect hover:bg-[var(--bg-tertiary)] rounded-md transition-colors">
-                  <svg :class="{ 'refresh-icon-spinning': refreshing }" class="w-4 h-4 text-[var(--text-primary)]" xmlns="http://www.w3.org/2000/svg"
-                      fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-                      <path stroke-linecap="round" stroke-linejoin="round"
-                          d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
-                  </svg>
-              </button>
-              <div class="relative min-w-28 flex-[1_1_10rem] max-w-56">
-                  <svg class="search-icon absolute left-2 top-1/2 transform -translate-y-1/2 w-4 h-4 text-[var(--text-secondary)]"
-                      xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
-                      stroke="currentColor">
-                      <path stroke-linecap="round" stroke-linejoin="round"
-                          d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-                  </svg>
-                  <input type="text" id="search-wallpapers" v-model="search"
-                      class="block h-9 w-full pl-8 pr-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-fg)]"
-                      :placeholder="t('search.placeholder')">
-              </div>
-              <div class="relative shrink-0">
+          <div class="ml-auto grid min-w-0 max-w-full grid-cols-[auto_minmax(0,auto)_auto] items-center gap-2">
+            <button id="refresh-wallpapers" @click="refresh" :disabled="refreshing" :title="t('buttons.reload')" :aria-label="t('buttons.reload')"
+                class="inline-grid size-9 shrink-0 place-items-center glass-effect hover:bg-[var(--bg-tertiary)] rounded-md transition-colors">
+                <svg :class="{ 'refresh-icon-spinning': refreshing }" class="w-4 h-4 text-[var(--text-primary)]" xmlns="http://www.w3.org/2000/svg"
+                    fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                </svg>
+            </button>
+            <div class="relative min-w-0 w-full">
+                <svg class="search-icon absolute left-2 top-1/2 transform -translate-y-1/2 w-4 h-4 text-[var(--text-secondary)]"
+                    xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                    stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                </svg>
+                <input type="text" id="search-wallpapers" size="1" v-model="search"
+                    class="block h-9 w-full pl-8 pr-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-fg)]"
+                    :placeholder="t('search.placeholder')" :aria-label="t('search.placeholder')">
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="relative flex-auto">
                   <button id="content-rating-filter-btn" @click.stop="filterOpen = !filterOpen" :aria-expanded="filterOpen"
-                      class="h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm flex items-center space-x-1">
+                      class="h-9 w-full px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm flex items-center justify-center space-x-1 whitespace-nowrap">
                       <svg class="w-4 h-4 text-[var(--text-primary)]" xmlns="http://www.w3.org/2000/svg"
                           fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
                           <path stroke-linecap="round" stroke-linejoin="round"
@@ -60,27 +61,30 @@
                       </div>
                   </div>
               </div>
-              <GlassDropdown v-model="typeFilter" :label="t('library.type')" :options="typeOptions" />
+              <GlassDropdown v-model="typeFilter" :label="t('library.type')" :options="typeOptions" class="flex-auto [&>button]:w-full [&>button]:justify-center" />
+            </div>
+            <div class="col-start-2 flex min-w-0 flex-wrap items-center justify-end gap-2">
               <GlassDropdown v-model="collectionFilter" :label="t('collections.title')" :options="collectionOptions" />
               <GlassDropdown v-model="tagFilter" :label="t('collections.tags')" :options="tagOptions" />
-              <button type="button" @click="toggleSelectionMode" :aria-pressed="multiSelect" class="sort-btn h-9 px-3 glass-effect rounded-md text-sm">
+              <button type="button" @click="toggleSelectionMode" :aria-pressed="multiSelect" class="sort-btn h-9 shrink-0 px-3 glass-effect rounded-md text-sm whitespace-nowrap">
                   {{ t('library.multi_select') }}
               </button>
-              <div class="flex shrink-0 items-center gap-2">
+            </div>
+              <div class="flex items-center gap-2">
                   <button id="sort-by-name" type="button" @click="sort('name')"
                       :aria-pressed="sortKey === 'name'"
-                      class="sort-btn h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm inline-flex items-center gap-1.5">
+                      class="sort-btn h-9 flex-auto px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
                       <span>{{ t('buttons.sort_by_name') }}</span>
                       <span v-if="sortKey === 'name'" id="name-sort-arrow" aria-hidden="true" class="sort-arrow text-sm leading-none">{{ sortOrder === 'asc' ? '↑' : '↓' }}</span>
                   </button>
                   <button id="sort-by-date" type="button" @click="sort('date')"
                       :aria-pressed="sortKey === 'date'"
-                      class="sort-btn h-9 px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm inline-flex items-center gap-1.5">
+                      class="sort-btn h-9 flex-auto px-3 glass-effect hover:bg-[var(--bg-tertiary)] rounded-md text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
                       <span>{{ t('buttons.sort_by_date') }}</span>
                       <span v-if="sortKey === 'date'" id="date-sort-arrow" aria-hidden="true" class="sort-arrow text-sm leading-none">{{ sortOrder === 'asc' ? '↑' : '↓' }}</span>
                   </button>
                   <button type="button" @click="sort('size')" :aria-pressed="sortKey === 'size'"
-                      class="sort-btn h-9 px-3 glass-effect rounded-md text-sm inline-flex items-center gap-1.5">
+                      class="sort-btn h-9 flex-auto px-3 glass-effect rounded-md text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
                       {{ t('library.sort_size') }}
                       <span v-if="sortKey === 'size'" aria-hidden="true">{{ sortOrder === 'asc' ? '↑' : '↓' }}</span>
                   </button>

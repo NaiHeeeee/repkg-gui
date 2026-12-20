@@ -243,7 +243,9 @@ onMounted(async () => {
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
     modeObserver = new MutationObserver(() => {
-      wallpaperMode = document.documentElement.classList.contains('wallpaper-mode');
+      const mode = document.documentElement.classList.contains('wallpaper-mode');
+      if (mode === wallpaperMode) return;
+      wallpaperMode = mode;
       syncPlayback();
     });
     modeObserver.observe(document.documentElement, { attributeFilter: ['class'] });

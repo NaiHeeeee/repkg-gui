@@ -42,6 +42,14 @@ export function keepBackgroundVideoPlaying(video: HTMLVideoElement, opacity: () 
     for (const event of ['focus', 'pageshow', 'resize']) {
         window.addEventListener(event, resume, options);
     }
+    // A WebView can temporarily stop reporting frames while Windows resizes it.
+    // Reset the stall timers so the recovery path does not hide or reload it.
+    const resetResizeTimers = () => {
+        lastProgress = lastFrame = performance.now();
+        frameRecovery = null;
+    };
+    window.addEventListener('resize', resetResizeTimers, options);
+    window.addEventListener('window-resize-settled', resetResizeTimers, options);
 
     const reloadVideo = () => {
         const position = video.currentTime;
@@ -56,6 +64,10 @@ export function keepBackgroundVideoPlaying(video: HTMLVideoElement, opacity: () 
 
     const retryTimer = setInterval(async () => {
         resume();
+        if (document.documentElement.classList.contains('window-resizing')) {
+            resetResizeTimers();
+            return;
+        }
         const now = performance.now();
         const position = video.currentTime;
         if (document.hidden || video.paused || video.seeking || video.error ||

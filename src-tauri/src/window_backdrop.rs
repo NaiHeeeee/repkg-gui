@@ -85,6 +85,11 @@ pub(crate) fn get_system_theme_dark() -> Option<bool> {
 }
 
 #[cfg(windows)]
+pub(crate) fn install_resize_paint_guard(window: &tauri::WebviewWindow) {
+    windows::install_resize_paint_guard(window);
+}
+
+#[cfg(windows)]
 mod windows {
     use super::{Backdrop, Status};
     use std::mem::size_of;
@@ -92,18 +97,169 @@ mod windows {
     use windows_sys::{
         Wdk::System::SystemServices::RtlGetVersion,
         Win32::{
-            Foundation::HWND,
+            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
             Graphics::Dwm::{
-                DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
+                DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
             },
             System::{
                 Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD},
                 SystemInformation::OSVERSIONINFOW,
             },
-            UI::Controls::MARGINS,
+            UI::{
+                Controls::MARGINS,
+                Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+                WindowsAndMessaging::{
+                    IsIconic, IsZoomed, SetWindowPos, NCCALCSIZE_PARAMS, SWP_FRAMECHANGED,
+                    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_ENTERSIZEMOVE,
+                    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_MOVING, WM_NCCALCSIZE, WM_NCDESTROY,
+                    WM_SIZING,
+                },
+            },
         },
     };
+
+    // WebView2 paints the client area during a native resize. An intervening
+    // background erase can expose a solid frame before the webview repaints.
+    // On Windows 11, tao also leaves a 1-2px top non-client inset for undecorated
+    // shadow windows, which renders as a solid white line above the webview once
+    // the DWM border color is hidden.
+    unsafe extern "system" fn resize_paint_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        id: usize,
+        resizing: usize,
+    ) -> LRESULT {
+        match message {
+            WM_NCCALCSIZE if wparam != 0 && lparam != 0 => {
+                let params = lparam as *mut NCCALCSIZE_PARAMS;
+                let original_top = (*params).rgrc[0].top;
+                let result = DefSubclassProc(hwnd, message, wparam, lparam);
+                if IsZoomed(hwnd) == 0
+                    && IsIconic(hwnd) == 0
+                    && (*params).rgrc[0].top > original_top
+                {
+                    (*params).rgrc[0].top = original_top;
+                }
+                return result;
+            }
+            WM_ENTERSIZEMOVE | WM_SIZING if resizing == 0 => {
+                SetWindowSubclass(hwnd, Some(resize_paint_proc), id, 1);
+            }
+            WM_EXITSIZEMOVE | WM_MOVING if resizing != 0 => {
+                SetWindowSubclass(hwnd, Some(resize_paint_proc), id, 0);
+            }
+            WM_ERASEBKGND if resizing != 0 => return 1,
+            WM_NCDESTROY => {
+                RemoveWindowSubclass(hwnd, Some(resize_paint_proc), id);
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+
+    pub(super) fn install_resize_paint_guard(window: &WebviewWindow) {
+        if let Ok(hwnd) = window.hwnd() {
+            attribute(hwnd.0, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE as i32);
+            // Setup runs on the owning UI thread after creating the window.
+            unsafe {
+                SetWindowSubclass(hwnd.0, Some(resize_paint_proc), 0x52504B47, 0);
+                // Recompute the non-client frame immediately so the initial top inset is cleared.
+                SetWindowPos(
+                    hwnd.0,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn edge_resize_suppresses_background_erase_until_exit() {
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SendMessageW, HWND_MESSAGE,
+        };
+
+        unsafe extern "system" fn paint_probe(
+            hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize,
+        ) -> LRESULT {
+            if message == WM_ERASEBKGND { return 7; }
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+
+        let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            let hwnd = CreateWindowExW(0, class.as_ptr(), null(), 0, 0, 0, 0, 0,
+                HWND_MESSAGE, null_mut(), null_mut(), null());
+            assert!(!hwnd.is_null());
+            assert_ne!(SetWindowSubclass(hwnd, Some(paint_probe), 2, 0), 0);
+            assert_ne!(SetWindowSubclass(hwnd, Some(resize_paint_proc), 1, 0), 0);
+            assert_eq!(SendMessageW(hwnd, WM_ERASEBKGND, 0, 0), 7);
+            SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+            assert_eq!(SendMessageW(hwnd, WM_ERASEBKGND, 0, 0), 1);
+            SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+            assert_eq!(SendMessageW(hwnd, WM_ERASEBKGND, 0, 0), 7);
+            assert_ne!(DestroyWindow(hwnd), 0);
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn nccalcsize_clears_top_inset_while_keeping_side_and_bottom_insets() {
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::{
+            Foundation::RECT,
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, SendMessageW, HWND_MESSAGE,
+            },
+        };
+
+        unsafe extern "system" fn tao_inset_probe(
+            hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize,
+        ) -> LRESULT {
+            if message == WM_NCCALCSIZE && wparam != 0 && lparam != 0 {
+                let params = lparam as *mut NCCALCSIZE_PARAMS;
+                (*params).rgrc[0].left += 8;
+                (*params).rgrc[0].top += 2;
+                (*params).rgrc[0].right -= 8;
+                (*params).rgrc[0].bottom -= 8;
+                return 0;
+            }
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+
+        let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            let hwnd = CreateWindowExW(0, class.as_ptr(), null(), 0, 0, 0, 0, 0,
+                HWND_MESSAGE, null_mut(), null_mut(), null());
+            assert!(!hwnd.is_null());
+            assert_ne!(SetWindowSubclass(hwnd, Some(tao_inset_probe), 2, 0), 0);
+            assert_ne!(SetWindowSubclass(hwnd, Some(resize_paint_proc), 1, 0), 0);
+
+            let mut params: NCCALCSIZE_PARAMS = std::mem::zeroed();
+            params.rgrc[0] = RECT { left: 100, top: 200, right: 1300, bottom: 1032 };
+            let res = SendMessageW(
+                hwnd,
+                WM_NCCALCSIZE,
+                1,
+                (&mut params as *mut NCCALCSIZE_PARAMS) as isize,
+            );
+            assert_eq!(res, 0);
+            assert_eq!(params.rgrc[0].left, 108);
+            assert_eq!(params.rgrc[0].top, 200);
+            assert_eq!(params.rgrc[0].right, 1292);
+            assert_eq!(params.rgrc[0].bottom, 1024);
+            assert_ne!(DestroyWindow(hwnd), 0);
+        }
+    }
 
     pub(super) fn system_dark() -> Option<bool> {
         let key: Vec<u16> = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
@@ -198,6 +354,9 @@ mod windows {
         });
         if status == Status::Unsupported {
             let _ = window.set_background_color(Some(solid));
+        }
+        if let Ok(hwnd) = window.hwnd() {
+            attribute(hwnd.0, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE as i32);
         }
         status
     }

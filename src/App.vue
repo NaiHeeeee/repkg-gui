@@ -2,7 +2,7 @@
     <TitleBar />
     <div class="app-layout h-screen">
         <AppSidebar :page="page" :inert="drawerOpen" :has-update="!!availableVersion" @navigate="navigate" />
-        <main class="overflow-hidden relative" :inert="drawerOpen">
+        <main class="overflow-clip relative" :inert="drawerOpen">
             <WallpaperLibrary :class="{ active: page === 'home' }" />
             <ManualExtract :class="{ active: page === 'manual' }" />
             <PackWorkbench :class="{ active: page === 'pack' }" />
@@ -189,11 +189,23 @@ function blockImageDrag(event: DragEvent) {
   if (event.target instanceof HTMLImageElement) event.preventDefault();
 }
 
+let resizeTimer: number | undefined;
+function onWindowResize() {
+  const root = document.documentElement;
+  root.classList.add('window-resizing');
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => {
+    root.classList.remove('window-resizing');
+    window.dispatchEvent(new Event('window-resize-settled'));
+  }, 160);
+}
+
 watch(() => settings.language, setLanguage, { immediate: true });
 
 onMounted(async () => {
   window.addEventListener('contextmenu', blockContextMenu);
   window.addEventListener('dragstart', blockImageDrag);
+  window.addEventListener('resize', onWindowResize);
   let loaded = false;
   try {
     loaded = await initializeSettings();
@@ -217,5 +229,8 @@ onUnmounted(() => {
   notification.value?.finish();
   window.removeEventListener('contextmenu', blockContextMenu);
   window.removeEventListener('dragstart', blockImageDrag);
+  window.removeEventListener('resize', onWindowResize);
+  window.clearTimeout(resizeTimer);
+  document.documentElement.classList.remove('window-resizing');
 });
 </script>
