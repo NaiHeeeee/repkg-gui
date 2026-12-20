@@ -226,10 +226,105 @@ pub fn render_image_preview(bytes: Vec<u8>, extension: &str, max_edge: u32) -> i
 /// A declared local cover may be much larger than a packaged resource preview.
 pub fn render_large_cover(bytes: &[u8], max_edge: u32) -> io::Result<PreviewImage> {
     const MAX_COVER_PIXELS: u64 = 64 * 1024 * 1024;
-    let decoded = decode_preview_image(bytes, MAX_COVER_PIXELS)?;
     let max_edge = max_edge.clamp(64, 1024);
+    #[cfg(windows)]
+    if bytes.starts_with(b"\xff\xd8\xff") {
+        if let Ok(thumbnail) = decode_scaled_jpeg(bytes, max_edge, MAX_COVER_PIXELS) {
+            return encode_rgba_preview(thumbnail, max_edge);
+        }
+    }
+    let decoded = decode_preview_image(bytes, MAX_COVER_PIXELS)?;
     let thumbnail = decoded.resize(max_edge, max_edge, FilterType::Triangle);
     encode_rgba_preview(thumbnail.to_rgba8(), max_edge)
+}
+
+pub fn cover_dimensions(path: &Path) -> io::Result<(u32, u32)> {
+    image::ImageReader::open(path)?.with_guessed_format()?.into_dimensions().map_err(io::Error::other)
+}
+
+#[cfg(windows)]
+fn decode_scaled_jpeg(bytes: &[u8], max_edge: u32, max_pixels: u64) -> io::Result<RgbaImage> {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::*;
+
+    // COM is initialized on the thumbnail worker and balanced even on decode errors.
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }.map_err(io::Error::other)?;
+    struct ComGuard;
+    impl Drop for ComGuard {
+        fn drop(&mut self) { unsafe { CoUninitialize() }; }
+    }
+    let _com = ComGuard;
+    let image = unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(io::Error::other)?;
+        let stream = factory.CreateStream().map_err(io::Error::other)?;
+        stream.InitializeFromMemory(bytes).map_err(io::Error::other)?;
+        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).map_err(io::Error::other)?;
+        let frame = decoder.GetFrame(0).map_err(io::Error::other)?;
+        let (mut width, mut height) = (0, 0);
+        frame.GetSize(&mut width, &mut height).map_err(io::Error::other)?;
+        if u64::from(width) * u64::from(height) > max_pixels {
+            return Err(invalid("Cover exceeds preview pixel budget"));
+        }
+        let transform: IWICBitmapSourceTransform = frame.cast().map_err(io::Error::other)?;
+        (width, height) = fit_dimensions(width, height, max_edge);
+        transform.GetClosestSize(&mut width, &mut height).map_err(io::Error::other)?;
+        let mut format = GUID_WICPixelFormat24bppBGR;
+        transform.GetClosestPixelFormat(&mut format).map_err(io::Error::other)?;
+        if width == 0 || height == 0 || width.max(height) > 4096 || format != GUID_WICPixelFormat24bppBGR {
+            return Err(invalid("Unsupported scaled JPEG output"));
+        }
+        let mut pixels = vec![0; (width * height * 3) as usize];
+        transform.CopyPixels(std::ptr::null(), width, height, &format, WICBitmapTransformRotate0, width * 3, &mut pixels).map_err(io::Error::other)?;
+        RgbaImage::from_fn(width, height, |x, y| {
+            let i = ((y * width + x) * 3) as usize;
+            image::Rgba([pixels[i + 2], pixels[i + 1], pixels[i], 255])
+        })
+    };
+    Ok(image)
+}
+
+#[cfg(test)]
+#[test]
+fn large_cover_is_resized_and_compressed_even_when_source_is_small() {
+    let mut jpeg = Vec::new();
+    let source = image::RgbImage::from_pixel(2048, 1024, image::Rgb([220, 80, 20]));
+    JpegEncoder::new_with_quality(&mut jpeg, 95).encode_image(&source).unwrap();
+    assert!(jpeg.len() < 2 * 1024 * 1024);
+    #[cfg(windows)]
+    {
+        let scaled = decode_scaled_jpeg(&jpeg, 768, 64 * 1024 * 1024).unwrap();
+        assert!(scaled.width() < source.width());
+        let pixel = scaled.get_pixel(0, 0);
+        assert!(pixel[0] > 200 && pixel[2] < 40);
+    }
+    let preview = render_large_cover(&jpeg, 768).unwrap();
+    assert_eq!(preview.extension, "jpg");
+    assert!(preview.bytes.len() < jpeg.len());
+    let thumbnail = image::load_from_memory(&preview.bytes).unwrap();
+    assert_eq!((thumbnail.width(), thumbnail.height()), (768, 384));
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn scaled_jpeg_real_cover_comparison() {
+    let Some(folder) = std::env::var_os("REPKG_TEST_LARGE_COVER") else { return; };
+    let folder = Path::new(&folder);
+    let project: serde_json::Value = serde_json::from_reader(File::open(folder.join("project.json")).unwrap()).unwrap();
+    let bytes = std::fs::read(folder.join(project["preview"].as_str().unwrap())).unwrap();
+    let start = std::time::Instant::now();
+    let scaled = decode_scaled_jpeg(&bytes, 768, 64 * 1024 * 1024).unwrap();
+    let thumbnail = encode_rgba_preview(scaled, 768).unwrap();
+    let scaled_time = start.elapsed();
+    let start = std::time::Instant::now();
+    let full = decode_preview_image(&bytes, 64 * 1024 * 1024).unwrap();
+    let resized = full.resize(768, 768, FilterType::Triangle);
+    let original = encode_rgba_preview(resized.to_rgba8(), 768).unwrap();
+    let full_time = start.elapsed();
+    let decoded = image::load_from_memory(&thumbnail.bytes).unwrap();
+    let reference = image::load_from_memory(&original.bytes).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (reference.width(), reference.height()));
+    eprintln!("scaled JPEG: {scaled_time:?}, full decode: {full_time:?}, thumbnail: {} bytes", thumbnail.bytes.len());
 }
 
 fn fit_dimensions(width: u32, height: u32, max_edge: u32) -> (u32, u32) {

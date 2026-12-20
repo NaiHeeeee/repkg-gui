@@ -825,6 +825,10 @@ pub(crate) async fn read_workshop_directories(
 
 const MAX_PREVIEW_CHUNK_BYTES: u64 = 1024 * 1024;
 const MAX_FULL_PREVIEW_BYTES: u64 = 8 * 1024 * 1024;
+const COVER_THUMBNAIL_EDGE: u32 = 768;
+const MAX_COVER_DISPLAY_EDGE: u32 = 1024;
+const MAX_COVER_DISPLAY_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_COVER_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 const PREVIEW_TYPES: [(&str, &str); 6] = [
     ("jpg", "image/jpeg"),
@@ -839,7 +843,7 @@ fn cached_large_cover(path: &Path, stamp: &FileStamp) -> Option<(Vec<u8>, &'stat
     use sha2::{Digest, Sha256};
     let key = serde_json::to_vec(&(path, stamp)).ok()?;
     let digest = format!("{:x}", Sha256::digest(key));
-    let cache = crate::application_data_dir().ok().map(|root| root.join("workshop-thumbnails-v1").join(digest));
+    let cache = crate::application_data_dir().ok().map(|root| root.join("workshop-thumbnails-v2").join(digest));
     let read_cached = |path: &Path| {
         let mut bytes = Vec::new();
         File::open(path).ok()?.take(MAX_FULL_PREVIEW_BYTES + 1).read_to_end(&mut bytes).ok()?;
@@ -849,10 +853,15 @@ fn cached_large_cover(path: &Path, stamp: &FileStamp) -> Option<(Vec<u8>, &'stat
         Some((bytes, mime))
     };
     if let Some(result) = cache.as_deref().and_then(read_cached) { return Some(result); }
+    // Limit concurrent full-image fallbacks, without serializing cached previews.
+    static COVER_DECODE: Mutex<()> = Mutex::new(());
+    let _lock = COVER_DECODE.lock().ok()?;
+    if let Some(result) = cache.as_deref().and_then(read_cached) { return Some(result); }
     let mut bytes = Vec::new();
-    File::open(path).ok()?.take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+    File::open(path).ok()?.take(MAX_COVER_SOURCE_BYTES + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 != stamp.size || FileStamp::read(path).as_ref() != Some(stamp) { return None; }
-    let cover = repkg_core::tex_converter::render_large_cover(&bytes, 1024).ok()?;
+    let cover = repkg_core::tex_converter::render_large_cover(&bytes, COVER_THUMBNAIL_EDGE).ok()?;
+    if FileStamp::read(path).as_ref() != Some(stamp) { return None; }
     let mime = if cover.extension == "png" { "image/png" } else { "image/jpeg" };
     if let Some(destination) = cache {
         use std::io::Write;
@@ -882,13 +891,16 @@ fn find_workshop_preview(folder: &Path) -> Option<PreviewFile> {
         if !path.starts_with(folder) || !metadata.is_file() {
             return None;
         }
-        if !mime.starts_with("video/") && metadata.len() > MAX_FULL_PREVIEW_BYTES {
-            // A deliberately selected large cover should be decoded only once.
-            if !declared || metadata.len() > 64 * 1024 * 1024 { return None; }
-            static COVER_DECODE: Mutex<()> = Mutex::new(());
-            let _lock = COVER_DECODE.lock().ok()?;
-            let (thumbnail, mime) = cached_large_cover(&path, &FileStamp::read(&path)?)?;
-            return Some(PreviewFile { path, mime, thumbnail: Some(thumbnail) });
+        if !mime.starts_with("video/") {
+            if metadata.len() > MAX_COVER_SOURCE_BYTES || (!declared && metadata.len() > MAX_FULL_PREVIEW_BYTES) {
+                return None;
+            }
+            let byte_limit = if *mime == "image/gif" { MAX_FULL_PREVIEW_BYTES } else { MAX_COVER_DISPLAY_BYTES };
+            if metadata.len() > byte_limit || repkg_core::tex_converter::cover_dimensions(&path)
+                .is_ok_and(|(width, height)| width.max(height) > MAX_COVER_DISPLAY_EDGE) {
+                let (thumbnail, mime) = cached_large_cover(&path, &FileStamp::read(&path)?)?;
+                return Some(PreviewFile { path, mime, thumbnail: Some(thumbnail) });
+            }
         }
         Some(PreviewFile { path, mime, thumbnail: None })
     };

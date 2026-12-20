@@ -3309,6 +3309,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "texture2ddecoder",
+ "windows 0.61.3",
 ]
 
 [[package]]

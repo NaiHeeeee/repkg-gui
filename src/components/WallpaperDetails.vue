@@ -14,7 +14,7 @@
       </button>
       <div class="flex shrink-0 items-start gap-4 pb-3 border-b border-[var(--border-subtle)]">
           <video v-if="preview?.video" ref="previewVideo" id="details-video" :src="preview.url" class="w-24 h-24 shrink-0 object-cover rounded-xl" muted loop playsinline />
-          <img v-else-if="preview" id="details-img" :src="preview.url" alt=""
+          <img v-else-if="preview" id="details-img" :src="preview.url" alt="" decoding="async"
               class="w-24 h-24 shrink-0 object-cover rounded-xl bg-[var(--bg-tertiary)]">
           <div v-else aria-hidden="true" class="w-24 h-24 shrink-0 rounded-xl bg-[var(--bg-tertiary)]"></div>
           <div class="min-w-0 flex-1">

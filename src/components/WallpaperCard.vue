@@ -14,7 +14,7 @@
           muted loop autoplay playsinline />
       </template>
       <img v-else-if="preview" ref="imageEl" :src="preview.url" alt="" class="wallpaper-card-media w-full h-full object-cover"
-        :class="{ 'is-loaded': imageLoaded }" draggable="false" @load="imageLoaded = true" @error="failed = true">
+        :class="{ 'is-loaded': imageLoaded }" decoding="async" draggable="false" @load="imageLoaded = true" @error="failed = true">
       <div v-else class="wallpaper-skeleton w-full h-full" aria-hidden="true" />
       <span v-if="extractedPath(wallpaper)" class="wallpaper-extracted-badge">{{ t('library.extracted') }}</span>
       <span v-if="showSize" class="wallpaper-size-badge">{{ formatSize(wallpaper.sizeBytes ?? wallpaper.pkgSize) }}</span>
