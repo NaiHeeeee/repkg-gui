@@ -104,7 +104,9 @@ function setTelemetryPolling(active: boolean) {
   }
 }
 
+let mountGen = 0;
 function detachPlayer(releasePkgCache: boolean) {
+  mountGen++;
   setTelemetryPolling(false);
   boundCanvas?.removeEventListener('webglcontextlost', onContextLost);
   boundCanvas = undefined;
@@ -155,11 +157,12 @@ function syncPlayback() {
 
 async function mountPlayer(useSafeMode: boolean) {
   if (stopped || !createSceneFn) return;
+  const gen = ++mountGen;
   try {
     const endpoint = convertFileSrc('scene-' + token, 'workshop-preview');
     const source = sceneSource(endpoint, sceneProperties);
     const depth = useSafeMode ? false : await source.needsDepth(controller.signal);
-    if (stopped) return;
+    if (stopped || gen !== mountGen) return;
     const element = canvas.value;
     if (!element) throw new Error('WebGL2 canvas unavailable');
     const config = useSafeMode ? SAFE_SCENE_CONFIG : sceneRenderConfig(props.quality);
@@ -193,6 +196,7 @@ async function mountPlayer(useSafeMode: boolean) {
       fadeIn: false,
       media: null,
       onDiagnostic(message, level) {
+        if (gen !== mountGen) return;
         if (level === 'warn' || level === 'error') {
           warnings++;
           lastWarning = message;
@@ -202,7 +206,7 @@ async function mountPlayer(useSafeMode: boolean) {
     });
     await player.load(source);
     source.clearCache();
-    if (stopped) return;
+    if (stopped || gen !== mountGen) return;
     player.setFps(props.fps);
     player.setVolume(props.soundEnabled ? props.volume : 0);
     blurred = !document.hasFocus();
@@ -210,15 +214,16 @@ async function mountPlayer(useSafeMode: boolean) {
     syncPlayback();
     emit('ready');
   } catch (error) {
-    if (stopped) return;
+    if (stopped || gen !== mountGen) return;
     if (!useSafeMode && isRecoverableSceneFailure(error)) {
       safeMode = true;
       warnings++;
       lastWarning = error instanceof Error ? error.message : String(error ?? '');
       detachPlayer(false);
       canvasKey.value++;
+      const recoveryGen = mountGen;
       await nextTick();
-      await mountPlayer(true);
+      if (recoveryGen === mountGen) await mountPlayer(true);
       return;
     }
     stop();
@@ -234,9 +239,15 @@ onMounted(async () => {
         token,
         source: { kind: 'file', path: props.path },
         version: props.version
+      }).then(async properties => {
+        if (stopped) await call('close_dynamic_scene', { token }).catch(() => {});
+        return properties;
       })
     ]);
-    if (stopped) return;
+    if (stopped) {
+      await call('close_dynamic_scene', { token }).catch(() => {});
+      return;
+    }
     createSceneFn = createScene;
     sceneProperties = properties;
     document.addEventListener('visibilitychange', syncPlayback);

@@ -4,17 +4,47 @@ use repkg_core::{
 };
 use serde::Deserialize;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
 };
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 #[derive(Default)]
-pub(crate) struct PackTasks(Mutex<HashMap<String, Arc<AtomicBool>>>);
+pub(crate) struct PackTasks(Mutex<PackTaskState>);
+
+#[derive(Default)]
+struct PackTaskState {
+    active: HashMap<String, Arc<AtomicBool>>,
+    early: VecDeque<String>,
+}
+
+impl PackTaskState {
+    fn register(&mut self, job_id: &str) -> Result<Arc<AtomicBool>, String> {
+        if self.active.contains_key(job_id) {
+            return Err("Duplicate job".into());
+        }
+        let early = self.early.iter().position(|id| id == job_id)
+            .and_then(|pos| self.early.remove(pos)).is_some();
+        let flag = Arc::new(AtomicBool::new(early));
+        self.active.insert(job_id.to_owned(), flag.clone());
+        Ok(flag)
+    }
+
+    fn cancel(&mut self, job_id: String) {
+        if let Some(flag) = self.active.get(&job_id) {
+            flag.store(true, Ordering::Relaxed);
+        } else if !self.early.contains(&job_id) {
+            if self.early.len() == 64 {
+                self.early.pop_front();
+            }
+            self.early.push_back(job_id);
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,31 +69,24 @@ impl TexOptions {
 
 async fn run<T: Send + 'static>(
     app: tauri::AppHandle,
-    tasks: State<'_, PackTasks>,
-    active: State<'_, super::ActiveTasks>,
     job_id: String,
     action: impl FnOnce(&AtomicBool, &mut dyn FnMut(pack::PackProgress<'_>)) -> Result<T, String>
         + Send
         + 'static,
 ) -> Result<T, String> {
-    let guard = active.start()?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut jobs = tasks.0.lock().map_err(|e| e.to_string())?;
-        if jobs.contains_key(&job_id) {
-            return Err("Duplicate job".into());
-        }
-        jobs.insert(job_id.clone(), cancel.clone());
-    }
+    let guard = app.state::<super::ActiveTasks>().start()?;
+    let tasks = app.state::<PackTasks>();
+    let cancel = tasks.0.lock().map_err(|e| e.to_string())?.register(&job_id)?;
+    let progress_app = app.clone();
     let id = job_id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         action(&cancel, &mut |progress| {
-            let _ = app.emit("pack-progress", serde_json::json!({"jobId":id,"current":progress.current,"total":progress.total,"entryPath":progress.entry_path}));
+            let _ = progress_app.emit("pack-progress", serde_json::json!({"jobId":id,"current":progress.current,"total":progress.total,"entryPath":progress.entry_path}));
         })
     }).await;
     if let Ok(mut jobs) = tasks.0.lock() {
-        jobs.remove(&job_id);
+        jobs.active.remove(&job_id);
     }
     result.map_err(|e| e.to_string())?
 }
@@ -93,17 +116,13 @@ pub(crate) async fn analyze_package(path: String) -> Result<repkg_core::analyze:
 }
 #[tauri::command]
 pub(crate) fn cancel_pack(tasks: State<'_, PackTasks>, job_id: String) {
-    if let Ok(jobs) = tasks.0.lock() {
-        if let Some(cancel) = jobs.get(&job_id) {
-            cancel.store(true, Ordering::Relaxed);
-        }
+    if let Ok(mut jobs) = tasks.0.lock() {
+        jobs.cancel(job_id);
     }
 }
 #[tauri::command]
 pub(crate) async fn pack_tex_files(
     app: tauri::AppHandle,
-    tasks: State<'_, PackTasks>,
-    active: State<'_, super::ActiveTasks>,
     inputs: Vec<PathBuf>,
     output_dir: PathBuf,
     options: TexOptions,
@@ -113,7 +132,7 @@ pub(crate) async fn pack_tex_files(
 ) -> Result<serde_json::Value, String> {
     let options = options.convert()?;
     let conflict = conflict.unwrap_or(if overwrite { pack::ConflictPolicy::Overwrite } else { pack::ConflictPolicy::Skip });
-    run(app, tasks, active, job_id, move |cancel, progress| {
+    run(app, job_id, move |cancel, progress| {
         let report = pack::pack_media_batch(&inputs, &output_dir, &options, conflict, Some(cancel), progress).map_err(|e| e.to_string())?;
         serde_json::to_value(report).map_err(|e| e.to_string())
     }).await
@@ -121,8 +140,6 @@ pub(crate) async fn pack_tex_files(
 #[tauri::command]
 pub(crate) async fn pack_package_directory(
     app: tauri::AppHandle,
-    tasks: State<'_, PackTasks>,
-    active: State<'_, super::ActiveTasks>,
     input_dir: PathBuf,
     output_path: PathBuf,
     format: String,
@@ -131,7 +148,7 @@ pub(crate) async fn pack_package_directory(
     if !matches!(format.as_str(), "pkg" | "mpkg") {
         return Err("Invalid format".into());
     }
-    run(app, tasks, active, job_id, move |cancel, progress| {
+    run(app, job_id, move |cancel, progress| {
         pack::pack_directory_with_hooks(
             &input_dir,
             &output_path,
@@ -164,8 +181,6 @@ pub(crate) struct Replacement {
 #[tauri::command]
 pub(crate) async fn repack_package(
     app: tauri::AppHandle,
-    tasks: State<'_, PackTasks>,
-    active: State<'_, super::ActiveTasks>,
     source_path: PathBuf,
     version: String,
     output_path: PathBuf,
@@ -188,12 +203,13 @@ pub(crate) async fn repack_package(
             ))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    run(app, tasks, active, job_id, move |cancel, progress| {
+    run(app, job_id, move |cancel, progress| {
         pack::repack_with_replacements(
             &RepackRequest {
                 source_package: source_path,
                 expected_version: version,
                 output_path,
+                staging_dir: None,
                 replacements,
             },
             Some(cancel),
@@ -248,4 +264,24 @@ pub(crate) async fn collect_pack_media(paths: Vec<PathBuf>) -> Result<Vec<MediaF
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_before_pack_registration_is_scoped_to_the_job() {
+        let mut state = PackTaskState::default();
+        state.cancel("first".into());
+        state.cancel("first".into());
+        let second = state.register("second").unwrap();
+        assert!(!second.load(Ordering::Relaxed));
+        let first = state.register("first").unwrap();
+        assert!(first.load(Ordering::Relaxed));
+        assert!(state.early.is_empty());
+        assert!(state.register("first").is_err());
+        state.cancel("second".into());
+        assert!(second.load(Ordering::Relaxed));
+    }
 }

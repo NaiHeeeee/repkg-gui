@@ -287,7 +287,8 @@ data class WallpaperProjectJson(
 data class MobileApiResponse<T>(
     val ok: Boolean,
     val data: T? = null,
-    val error: String? = null
+    val error: String? = null,
+    val cancelled: Boolean = false
 )
 
 @Serializable
@@ -325,6 +326,7 @@ data class MobileRepackRequest(
     val sourcePath: String,
     val version: String,
     val outputPath: String,
+    val stagingDir: String? = null,
     val replacements: List<MobileReplacementDto>
 )
 
@@ -426,6 +428,7 @@ data class PackageAnalysisDto(
     val totalBytes: Long = 0L,
     val totalVramBytes: Long = 0L,
     val hasSceneJson: Boolean = false,
+    val graphComplete: Boolean = hasSceneJson,
     val sizeByKind: List<KindSizeBucketDto> = emptyList(),
     val sizeByFolder: List<FolderSizeBucketDto> = emptyList(),
     val largestEntries: List<AnalysisEntryRefDto> = emptyList(),

@@ -201,10 +201,10 @@
   <Teleport to="body">
     <div v-if="enabled && current" id="custom-background" aria-hidden="true"
       class="fixed inset-0 -z-10 pointer-events-none overflow-hidden" :style="{ opacity: mediaState === 'visible' ? opacity : 0 }">
-      <SceneBackgroundCanvas v-if="current.type === 'scene'" :key="JSON.stringify([current.url, sceneVersion])" :path="current.url"
+      <SceneBackgroundCanvas v-if="current.type === 'scene'" :key="JSON.stringify([current.url, sceneVersion, mountNonce])" :path="current.url"
         :version="sceneVersion" :fps="fps" :quality="sceneQuality" :paused="opacity === 0" :pause-on-blur="pauseOnBlur" :sound-enabled="soundEnabled" :volume="volume"
         @ready="sceneErrorKey = null; mediaState = 'visible'" @error="sceneError" />
-      <WebBackgroundFrame v-else-if="current.type === 'web'" :key="current.url" :path="current.url" :sound-enabled="soundEnabled" :volume="volume" @ready="mediaState = 'visible'" @error="sceneError" />
+      <WebBackgroundFrame v-else-if="current.type === 'web'" :key="JSON.stringify([current.url, mountNonce])" :path="current.url" :sound-enabled="soundEnabled" :volume="volume" @ready="mediaState = 'visible'" @error="sceneError" />
       <img v-else-if="current.type === 'image'" :key="current.url" :src="current.url" decoding="async" @load="mediaState = 'visible'" @error="mediaState = 'inactive'" class="w-full h-full object-cover" alt="" draggable="false">
       <video v-else :key="current.url" ref="backgroundVideo" :src="current.url" @loadeddata="mediaState = 'visible'" @error="mediaState = 'inactive'"
         class="w-full h-full object-cover" :muted="!soundEnabled" :volume="volume" loop autoplay playsinline />
@@ -255,6 +255,7 @@ const fps = ref<30 | 60>(30);
 const sceneQuality = ref<SceneQualityPreset>('balanced');
 const pauseOnBlur = ref(true);
 const sceneVersion = ref<string>();
+const mountNonce = ref(0);
 const sceneErrorKey = ref<SceneErrorReasonKey | null>(null);
 function saveScene() {
   if (!unresolvedLocal || unresolvedLocal.type !== 'scene') return;
@@ -278,7 +279,7 @@ const current = shallowRef<Media>();
 const emit = defineEmits<{ state: [value: WallpaperState] }>();
 const mediaState = ref<WallpaperState>('loading');
 const resolving = ref(false);
-watch([enabled, () => current.value?.url, sceneVersion], () => {
+watch([enabled, () => current.value?.url, sceneVersion, mountNonce], () => {
   mediaState.value = 'loading';
   sceneErrorKey.value = null;
 });
@@ -349,7 +350,7 @@ watch(() => activePreview.value ? `${activePreview.value.type}\0${activePreview.
   previewImageState.value = 'loading';
   previewHover.value = false;
 });
-watch([() => current.value?.type, () => current.value?.url, sceneVersion], ([type, url], _, onCleanup) => {
+watch([() => current.value?.type, () => current.value?.url, sceneVersion, mountNonce], ([type, url], _, onCleanup) => {
   scenePreviewUrl.value = undefined;
   scenePreviewLoading.value = false;
   if (type !== 'scene' || !url || !isDesktop()) return;
@@ -411,6 +412,7 @@ function changeMedia(media?: Media, local?: LocalMedia) {
   resolving.value = false;
   sceneVersion.value = undefined;
   current.value = media;
+  mountNonce.value++;
   appliedLocal.value = local;
   unresolvedLocal = undefined;
   restored.value = undefined;

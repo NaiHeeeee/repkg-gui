@@ -113,7 +113,7 @@ import { call, selectFiles } from '../lib/desktop';
 import { invoke } from '@tauri-apps/api/core';
 import { notify } from '../lib/notifications';
 import { cancelPack, mediaExtensions, packJob, runPack, selectPackOutput } from '../lib/packing';
-import { type ResourceEntry } from '../lib/resource-preview';
+import { resourcePageForIndex, type ResourceEntry } from '../lib/resource-preview';
 import ResourcePreview from './ResourcePreview.vue';
 import ResourceAnalyzer, { type PackageAnalysis } from './ResourceAnalyzer.vue';
 import GlassDropdown from './GlassDropdown.vue';
@@ -161,6 +161,8 @@ async function jumpToEntry(index: number) {
   onlyChecked.value = false;
   folder.value = entries.value[index]?.parent ?? '';
   current.value = index;
+  const targetPage = resourcePageForIndex(results.value, index);
+  if (targetPage >= 0) page.value = targetPage;
   await nextTick();
   list.value?.querySelector<HTMLButtonElement>('[data-entry-index="' + index + '"]')?.scrollIntoView({ block: 'nearest' });
 }
@@ -216,7 +218,7 @@ async function saveReplacements() {
   if (!outputPath) return;
   try {
     const options = { sourcePath: path, version: version.value, outputPath, replacements: [...replacements.value.values()] };
-    const response = await runPack(jobId=>call('repack_package',{...options,jobId}), path, outputPath.replace(/[\\/][^\\/]+$/,''));
+    const response = await runPack(jobId=>call('repack_package',{...options,jobId}), path, outputPath.replace(/(^[a-z]:[\\/])[^\\/]+$|[\\/][^\\/]+$/i,'$1'));
     replacements.value.clear();
     void notify(response.magic + ' · ' + response.entries + ' ' + t('resources.files'));
   } catch(error) { void notify(String(error)); }
@@ -261,9 +263,9 @@ function toggleResults() {
 }
 watch([results, page], () => { if (list.value) list.value.scrollTop = 0; });
 watch(results, () => {
-  const position = results.value.findIndex(e => e.index === current.value);
-  page.value = position < 0 ? 0 : Math.floor(position / 100);
-  if (position < 0) current.value = -1;
+  const targetPage = resourcePageForIndex(results.value, current.value);
+  page.value = Math.max(0, targetPage);
+  if (targetPage < 0) current.value = -1;
 });
 async function onKeydown(event: KeyboardEvent) {
   if (showAnalysis.value || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;

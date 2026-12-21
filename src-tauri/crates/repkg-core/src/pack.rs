@@ -495,6 +495,7 @@ pub struct RepackRequest {
     pub source_package: PathBuf,
     pub expected_version: String,
     pub output_path: PathBuf,
+    pub staging_dir: Option<PathBuf>,
     pub replacements: Vec<(usize, EntryReplacement)>,
 }
 pub fn repack_with_replacements(request: &RepackRequest, cancel: Option<&AtomicBool>,
@@ -524,7 +525,11 @@ pub fn repack_with_replacements(request: &RepackRequest, cancel: Option<&AtomicB
             EntryReplacement::RawFile(path) => File::open(path)?,
             EntryReplacement::EncodeTex { source, options } => {
                 if entry.kind != EntryType::Tex { return Err(invalid("Target is not a TEX entry")); }
-                let mut temporary = tempfile::tempfile()?;
+                let staging = request.staging_dir.as_deref().or_else(|| request.output_path.parent().filter(|p| p.is_dir()));
+                let mut temporary = match staging {
+                    Some(dir) => tempfile::tempfile_in(dir)?,
+                    None => tempfile::tempfile()?,
+                };
                 let tex = image_file_to_tex(source, options)?;
                 write_tex(&mut temporary, &tex)?;
                 temporary.seek(SeekFrom::Start(0))?;

@@ -18,7 +18,7 @@
       <div v-else class="wallpaper-skeleton w-full h-full" aria-hidden="true" />
       <span v-if="extractedPath(wallpaper)" class="wallpaper-extracted-badge">{{ t('library.extracted') }}</span>
       <span v-if="showSize" class="wallpaper-size-badge">{{ formatSize(wallpaper.sizeBytes ?? wallpaper.pkgSize) }}</span>
-      <span v-if="collections[wallpaper.key]?.favorite" class="absolute right-2 top-2 rounded bg-black/55 px-1.5 text-sm text-white" aria-hidden="true">★</span>
+      <span v-if="collections[wallpaper.key]?.favorite" class="absolute top-2 rounded bg-black/55 px-1.5 text-sm text-white" :class="multiSelect ? 'right-10' : 'right-2'" aria-hidden="true">★</span>
       <span v-if="multiSelect" class="wallpaper-selection-mark" :class="{ checked: selected }" aria-hidden="true">
         <svg v-if="selected" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12 4 4L19 6" /></svg>
       </span>

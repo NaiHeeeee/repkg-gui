@@ -178,9 +178,9 @@ internal fun ResourceAnalyzerPanel(
                 )
                 AnalyzerKpiTile(
                     title = stringResource(R.string.analyze_unused),
-                    value = if (analysis.unusedEntries.isEmpty()) "0" else PackFormatting.formatSize(analysis.unusedBytes),
+                    value = if (!analysis.graphComplete) "—" else if (analysis.unusedEntries.isEmpty()) "0" else PackFormatting.formatSize(analysis.unusedBytes),
                     subtitle = if (analysis.unusedEntries.isEmpty()) {
-                        if (analysis.hasSceneJson) "0%" else "—"
+                        if (analysis.graphComplete) "0%" else "—"
                     } else {
                         "${analysis.unusedEntries.size} · ${formatShare(analysis.unusedBytes, analysis.totalBytes)}"
                     },
@@ -608,6 +608,8 @@ internal fun ResourceAnalyzerPanel(
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (!analysis.hasSceneJson) {
                         item { Text(stringResource(R.string.analyze_no_scene_root), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    } else if (!analysis.graphComplete) {
+                        item { Text(stringResource(R.string.analyze_incomplete_graph), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else if (analysis.unusedEntries.isEmpty()) {
                         item { Text(stringResource(R.string.analyze_no_unused), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {

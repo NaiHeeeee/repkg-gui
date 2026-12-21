@@ -113,7 +113,7 @@ fn extract_with_hooks(
     let root = request.output.canonicalize()?;
     let mut summary = ExtractSummary::default();
     match extension(&request.input).as_str() {
-        "tex" if matches!(request.filter, FilterMode::Selected { .. }) => return Err(invalid("Expected package")),
+        "tex" if matches!(request.filter, FilterMode::Selected { .. }) => Err(invalid("Expected package")),
         "tex" => {
             let name = request
                 .input

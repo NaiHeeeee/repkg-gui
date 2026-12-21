@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'vite';
 import { effectScope, nextTick, ref } from 'vue';
 
@@ -196,4 +197,16 @@ test('system mode reads the native preference even when the WebView color scheme
   events.dispatchEvent(new Event('focus'));
   await settle();
   assert.equal(dark.value, true);
+});
+
+test('glass intensity overrides share the active glass selector and add strength specificity', () => {
+  const css = readFileSync(new URL('../src/css/styles.css', import.meta.url), 'utf8');
+  const active = 'html:not(.glass-disabled):is(.wallpaper-visible, .native-backdrop)';
+  const standard = css.indexOf(active + ' {');
+  assert.ok(standard >= 0);
+  for (const strength of ['subtle', 'strong']) {
+    const override = css.indexOf(active + '[data-glass-strength="' + strength + '"] {');
+    assert.ok(override > standard);
+    assert.ok(css.slice(override, css.indexOf('}', override)).includes('--glass-blur:'));
+  }
 });

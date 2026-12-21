@@ -3,6 +3,8 @@
   let sound = false;
   let volume = 1;
   const media = new Set();
+  const registered = new WeakSet();
+  const cleanup = new FinalizationRegistry(ref => media.delete(ref));
   const contexts = new Set();
   const initialMute = new WeakMap();
   const mediaVolumes = new WeakMap();
@@ -16,14 +18,21 @@
     mediaVolume.set.call(element, mediaVolumes.get(element) * (routedMedia.has(element) ? 1 : volume));
   }
   function register(element) {
-    if (!(element instanceof HTMLMediaElement) || media.has(element)) return;
-    media.add(element);
+    if (!(element instanceof HTMLMediaElement) || registered.has(element)) return;
+    registered.add(element);
+    const ref = new WeakRef(element);
+    media.add(ref);
+    cleanup.register(element, ref);
     initialMute.set(element, muted.get.call(element));
     mediaVolumes.set(element, mediaVolume.get.call(element));
     applyMedia(element);
   }
   function applySound() {
-    for (const element of media) applyMedia(element);
+    for (const ref of media) {
+      const element = ref.deref();
+      if (element) applyMedia(element);
+      else media.delete(ref);
+    }
     for (const context of contexts) {
       if (context.state === "closed") { contexts.delete(context); continue; }
       const gain = masterGains.get(context);

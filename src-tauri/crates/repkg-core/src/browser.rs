@@ -1,7 +1,7 @@
 use crate::binary::{invalid, is_mp4, read_bytes, SectionReader};
 use crate::package::{read_package, EntryType, Package};
 use crate::tex_converter::{convert_tex, decode_preview_image};
-use crate::tex_reader::{can_animate_preview, read_preview_tex, MAX_STATIC_PREVIEW_PIXELS};
+use crate::tex_reader::{can_animate_preview, load_preview_tex_from_headers, read_tex_headers, MAX_STATIC_PREVIEW_PIXELS};
 use crate::tex_types::TexFlags;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -250,11 +250,29 @@ fn resource_image(bytes: Vec<u8>, texture: bool) -> io::Result<(&'static str, Ve
 }
 
 fn resource_texture(reader: &mut (impl Read + Seek)) -> io::Result<(&'static str, Vec<u8>)> {
-    let (mut tex, mipmap) = read_preview_tex(
-        reader,
-        u32::MAX,
-        RESOURCE_GIF_FRAMES,
-        RESOURCE_LIMIT as usize,
+    decode_resource_texture(reader, false)
+}
+
+pub fn standalone_background_texture(reader: &mut (impl Read + Seek)) -> io::Result<(&'static str, Vec<u8>)> {
+    decode_resource_texture(reader, true)
+}
+
+fn decode_resource_texture(reader: &mut (impl Read + Seek), standalone: bool) -> io::Result<(&'static str, Vec<u8>)> {
+    let (tex, offsets) = read_tex_headers(reader)?;
+    let raw_static = tex.image_format == crate::tex_types::FreeImageFormat::Unknown
+        && !tex.header.flags.contains(TexFlags::IS_GIF)
+        && !tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE);
+    let edge = if standalone && raw_static {
+        // Prefer the largest mipmap whose decoded pixels fit the existing static budget.
+        tex.images[0].mipmaps.iter()
+            .filter(|mip| mip.width > 0 && mip.height > 0 && u64::from(mip.width) * u64::from(mip.height) <= MAX_STATIC_PREVIEW_PIXELS)
+            .map(|mip| mip.width.max(mip.height))
+            .max().ok_or_else(|| invalid("Texture exceeds preview pixel budget"))?
+    } else {
+        u32::MAX
+    };
+    let (mut tex, mipmap) = load_preview_tex_from_headers(
+        reader, tex, offsets, edge, RESOURCE_GIF_FRAMES, RESOURCE_LIMIT as usize,
     )?;
     if tex.header.flags.contains(TexFlags::IS_GIF)
         && !tex
@@ -263,6 +281,21 @@ fn resource_texture(reader: &mut (impl Read + Seek)) -> io::Result<(&'static str
             .is_some_and(|animation| can_animate_preview(animation, u32::MAX, RESOURCE_GIF_FRAMES))
     {
         return Err(invalid("Texture animation exceeds preview budget"));
+    }
+    if standalone && raw_static && (mipmap != 0 || u64::from(tex.header.image_width) * u64::from(tex.header.image_height) > MAX_STATIC_PREVIEW_PIXELS) {
+        let mip = &tex.images[0].mipmaps[mipmap];
+        let active = |size: u32, texture: u32, image: u32| {
+            if texture > image && image > 0 {
+                ((u64::from(size) * u64::from(image) + u64::from(texture) / 2) / u64::from(texture))
+                    .clamp(1, u64::from(size)) as u32
+            } else {
+                size
+            }
+        };
+        tex.header.image_width = active(mip.width, tex.header.texture_width, tex.header.image_width);
+        tex.header.image_height = active(mip.height, tex.header.texture_height, tex.header.image_height);
+        tex.header.texture_width = mip.width;
+        tex.header.texture_height = mip.height;
     }
     if !tex.header.flags.contains(TexFlags::IS_VIDEO_TEXTURE)
         && tex.image_format != crate::tex_types::FreeImageFormat::Mp4

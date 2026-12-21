@@ -16,6 +16,7 @@ import java.util.Date
 @Composable
 internal fun TaskCenterPage(viewModel: MainViewModel) {
     val records by viewModel.taskRecords.collectAsStateWithLifecycle()
+    val packState by viewModel.packState.collectAsStateWithLifecycle()
     if (records.isEmpty()) Text(stringResource(R.string.task_center_empty), modifier = Modifier.padding(16.dp))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         records.forEach { record ->
@@ -47,7 +48,12 @@ internal fun TaskCenterPage(viewModel: MainViewModel) {
                                 else -> viewModel.cancelImport()
                             }
                         }) { Text(stringResource(R.string.action_cancel)) }
-                        if (record.status in setOf("error", "cancelled") && viewModel.canRetryTask(record)) TextButton(onClick = { viewModel.retryTask(record) }) { Text(stringResource(R.string.update_retry)) }
+                        if (record.status in setOf("error", "cancelled") && viewModel.hasRetryTask(record)) {
+                            TextButton(
+                                enabled = (record.kind != "pack" || !packState.isRunning) && viewModel.canRetryTask(record),
+                                onClick = { viewModel.retryTask(record) }
+                            ) { Text(stringResource(R.string.update_retry)) }
+                        }
                     }
                 }
             }

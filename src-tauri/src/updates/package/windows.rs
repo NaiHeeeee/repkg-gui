@@ -428,6 +428,34 @@ pub(super) async fn install(
     Ok(())
 }
 
+fn system_program(name: &str) -> Result<PathBuf, String> {
+    let root = std::env::var_os("SystemRoot").ok_or(INVALID)?;
+    let path = PathBuf::from(root).join("System32").join(name);
+    path.is_absolute()
+        .then_some(path)
+        .ok_or_else(|| INVALID.into())
+}
+
+fn launch_installer(path: &Path) -> Result<(), String> {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("exe") => Command::new(path)
+            .current_dir(path.parent().ok_or(INVALID)?)
+            .spawn(),
+        Some("msi") => Command::new(system_program("msiexec.exe")?)
+            .arg("/i")
+            .arg(path)
+            .spawn(),
+        _ => return Err(INVALID.into()),
+    }
+    .map(|_| ())
+    .map_err(message)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,32 +520,4 @@ mod tests {
             Err(reason) if reason == CANCELLED
         ));
     }
-}
-
-fn system_program(name: &str) -> Result<PathBuf, String> {
-    let root = std::env::var_os("SystemRoot").ok_or(INVALID)?;
-    let path = PathBuf::from(root).join("System32").join(name);
-    path.is_absolute()
-        .then_some(path)
-        .ok_or_else(|| INVALID.into())
-}
-
-fn launch_installer(path: &Path) -> Result<(), String> {
-    match path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("exe") => Command::new(path)
-            .current_dir(path.parent().ok_or(INVALID)?)
-            .spawn(),
-        Some("msi") => Command::new(system_program("msiexec.exe")?)
-            .arg("/i")
-            .arg(path)
-            .spawn(),
-        _ => return Err(INVALID.into()),
-    }
-    .map(|_| ())
-    .map_err(message)
 }

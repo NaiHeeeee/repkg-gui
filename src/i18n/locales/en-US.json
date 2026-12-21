@@ -36,6 +36,7 @@
     "unused": "Unused",
     "unresolved": "external/missing",
     "no_dependencies": "No asset dependencies detected.",
+    "incomplete_graph": "Dependency analysis is incomplete; unused assets cannot be determined.",
     "no_scene_root": "Package has no scene.json; unused asset detection requires a scene entry.",
     "no_unused": "All assets are referenced by the scene.",
     "unused_summary": "{count} unreferenced assets totaling {size}",

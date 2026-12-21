@@ -663,12 +663,12 @@ async function start() {
       const response = await runPack(
         jobId => call('pack_package_directory', { ...options, jobId }),
         options.inputDir,
-        output.replace(/[\\/][^\\/]+$/, ''),
+        output.replace(/(^[a-z]:[\\/])[^\\/]+$|[\\/][^\\/]+$/i, '$1'),
       );
       result.value = response.magic + ' · ' + response.entries + ' ' + t('resources.files')
         + '\n' + formatSizeReport(response.payload_bytes, response.output_bytes)
         + '\n' + t('pack.verified');
-      lastOutput.value = output.replace(/[\\/][^\\/]+$/, '');
+      lastOutput.value = output.replace(/(^[a-z]:[\\/])[^\\/]+$|[\\/][^\\/]+$/i, '$1');
     }
   } catch (error) {
     result.value = String(error);

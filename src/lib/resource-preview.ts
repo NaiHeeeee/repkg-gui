@@ -45,3 +45,8 @@ export async function copyResourceImage(media: HTMLImageElement | HTMLVideoEleme
     canvas.width = canvas.height = 0;
   }
 }
+
+export function resourcePageForIndex(entries: Pick<ResourceEntry, 'index'>[], index: number) {
+  const position = entries.findIndex(entry => entry.index === index);
+  return position < 0 ? -1 : Math.floor(position / 100);
+}

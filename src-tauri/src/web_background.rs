@@ -123,6 +123,9 @@ fn mime(path: &Path) -> &'static str {
 }
 
 fn fetch(host: &WebBackground, request: Request<Vec<u8>>) -> Option<Response<Vec<u8>>> {
+    if !matches!(*request.method(), tauri::http::Method::GET | tauri::http::Method::HEAD) {
+        return Response::builder().status(405).header("Allow", "GET, HEAD").body(Vec::new()).ok();
+    }
     let (token, name) = request
         .uri()
         .path()
@@ -145,6 +148,8 @@ fn fetch(host: &WebBackground, request: Request<Vec<u8>>) -> Option<Response<Vec
     let mime = mime(&path);
     let mut response = if request.headers().contains_key("range") {
         workshop_preview::serve_media(request, file, size, mime)
+    } else if request.method() == tauri::http::Method::HEAD {
+        Response::builder().header("Content-Type", mime).header("Content-Length", size).header("X-Content-Type-Options", "nosniff").body(Vec::new()).ok()?
     } else {
         if size > 128 * 1024 * 1024 {
             return None;
@@ -177,14 +182,21 @@ fn fetch(host: &WebBackground, request: Request<Vec<u8>>) -> Option<Response<Vec
             } else {
                 0
             };
-            let position = body[insert..]
+            let mut start = insert;
+            loop {
+                while body.get(start).is_some_and(u8::is_ascii_whitespace) { start += 1; }
+                if !body[start..].starts_with(b"<!--") { break; }
+                let Some(end) = body[start + 4..].windows(3).position(|w| w == b"-->") else { break; };
+                start += 4 + end + 3;
+            }
+            let position = body[start..]
                 .get(..9)
                 .filter(|prefix| prefix.eq_ignore_ascii_case(b"<!doctype"))
                 .and_then(|_| {
-                    body[insert..]
+                    body[start..]
                         .iter()
                         .position(|b| *b == b'>')
-                        .map(|p| insert + p + 1)
+                        .map(|p| start + p + 1)
                 })
                 .unwrap_or(insert);
             body.splice(
@@ -231,7 +243,7 @@ mod tests {
             br#"{"type":"Web","file":"index.html"}"#,
         )
         .unwrap();
-        fs::write(root.join("index.html"), b"<html></html>").unwrap();
+        fs::write(root.join("index.html"), b" \n<!-- authored -->\n<!DOCTYPE html><html></html>").unwrap();
         fs::write(root.join("assets/script.js"), b"console.log(1)").unwrap();
         fs::write(dir.path().join("secret.txt"), b"private").unwrap();
         let root = root.canonicalize().unwrap();
@@ -256,7 +268,17 @@ mod tests {
         assert_eq!(response("/token/%2e%2e/secret.txt").status(), 404);
         let html = response("/token/index.html");
         assert_eq!(html.status(), 200);
-        assert!(String::from_utf8_lossy(html.body()).contains("repkg-background-sound"));
+        let body = String::from_utf8_lossy(html.body());
+        assert!(body.contains("repkg-background-sound"));
+        assert!(body.starts_with(" \n<!-- authored -->\n<!DOCTYPE html><script>"));
+        let large_path = root.join("assets/large.bin");
+        File::create(&large_path).unwrap().set_len(129 * 1024 * 1024).unwrap();
+        let head = serve(&session, Request::builder().method("HEAD").uri("/token/assets/large.bin").body(Vec::new()).unwrap());
+        assert_eq!(head.status(), 200);
+        assert_eq!(head.headers()["content-length"], (129 * 1024 * 1024).to_string());
+        assert!(head.body().is_empty());
+        let post = serve(&session, Request::builder().method("POST").uri("/token/index.html").body(Vec::new()).unwrap());
+        assert_eq!(post.status(), 405);
         session
             .0
             .lock()

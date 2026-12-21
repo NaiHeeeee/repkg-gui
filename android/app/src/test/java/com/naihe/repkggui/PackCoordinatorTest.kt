@@ -3,11 +3,15 @@ package com.naihe.repkggui
 import com.naihe.repkggui.core.MobileApiResponse
 import com.naihe.repkggui.core.PackageAnalysisDto
 import com.naihe.repkggui.core.PackFormatting
+import com.naihe.repkggui.core.PackMediaItem
+import com.naihe.repkggui.core.PackRetryInputs
+import com.naihe.repkggui.core.StorageAccess
 import com.naihe.repkggui.core.PackMediaReportDto
 import com.naihe.repkggui.core.PackPackageReportDto
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -52,6 +56,43 @@ class PackCoordinatorTest {
         first.writeText("exists")
         val second = PackFormatting.resolveUniqueOutputFile(dir.absolutePath, "scene:1", "pkg")
         assertEquals("scene_1_1.pkg", second.name)
+    }
+
+    @Test
+    fun retrySnapshotRetainsCachedInputsUntilAllRetriesReleaseThem() {
+        val stage = tempFolder.newFolder("pack-stage")
+        val folder = java.io.File(stage, "unique").apply { mkdir() }
+        val original = java.io.File(folder, "wallpaper.png").apply { writeText("payload") }
+        val cached = PackMediaItem(original.absolutePath, original.name, original.length(), cached = true)
+        val external = PackMediaItem("external.png", "external.png", 10)
+        val queue = mutableListOf(cached, external)
+        val retries = PackRetryInputs()
+        val snapshot = retries.remember(1L, queue)
+        queue.clear()
+        retries.remember(2L, snapshot)
+        assertEquals(listOf(cached, external), snapshot)
+        assertEquals(emptyList<String>(), retries.deletable(snapshot))
+        assertEquals(emptyList<String>(), retries.deletable(retries.remove(1L)))
+        assertTrue(original.exists())
+        val paths = retries.deletable(retries.remove(2L))
+        assertEquals(listOf(original.absolutePath), paths)
+        paths.forEach { StorageAccess.deletePackCache(java.io.File(it)) }
+        assertFalse(original.exists())
+        assertFalse(folder.exists())
+        assertTrue(stage.exists())
+    }
+
+    @Test
+    fun cancellationIsExplicitAndLegacyErrorsRemainErrors() {
+        val cancelled = Json.decodeFromString<MobileApiResponse<PackPackageReportDto>>(
+            """{"ok":false,"cancelled":true,"error":"stopped"}"""
+        )
+        val failed = Json.decodeFromString<MobileApiResponse<PackPackageReportDto>>(
+            """{"ok":false,"error":"/cancel/file.png not found"}"""
+        )
+        assertTrue(cancelled.cancelled)
+        assertFalse(failed.cancelled)
+        assertEquals("/cancel/file.png not found", failed.error)
     }
 
     @Test

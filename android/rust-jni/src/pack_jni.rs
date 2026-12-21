@@ -10,6 +10,7 @@ use repkg_core::pack::{
 use repkg_core::tex_types::TexFormat;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::{io, panic::{catch_unwind, AssertUnwindSafe}};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Deserialize)]
@@ -67,6 +68,7 @@ pub struct MobileRepackRequest {
     pub source_path: PathBuf,
     pub version: String,
     pub output_path: PathBuf,
+    pub staging_dir: Option<PathBuf>,
     pub replacements: Vec<MobileReplacement>,
 }
 
@@ -76,6 +78,7 @@ struct ApiResponse<T: Serialize> {
     ok: bool,
     data: Option<T>,
     error: Option<String>,
+    cancelled: bool,
 }
 
 impl<T: Serialize> ApiResponse<T> {
@@ -85,13 +88,22 @@ impl<T: Serialize> ApiResponse<T> {
                 ok: true,
                 data: Some(data),
                 error: None,
+                cancelled: false,
             },
             Err(error) => Self {
                 ok: false,
                 data: None,
                 error: Some(error),
+                cancelled: false,
             },
         }
+    }
+
+    fn from_io_result(result: io::Result<T>) -> Self {
+        let cancelled = result.as_ref().err().is_some_and(|e| e.kind() == io::ErrorKind::Interrupted);
+        let mut response = Self::from_result(result.map_err(|e| e.to_string()));
+        response.cancelled = cancelled;
+        response
     }
 
     fn to_json(&self) -> String {
@@ -105,8 +117,8 @@ pub fn execute_pack_media(
     req: &MobilePackMediaRequest,
     cancel: Option<&AtomicBool>,
     on_progress: &mut dyn FnMut(PackProgress<'_>),
-) -> Result<PackMediaReport, String> {
-    let options = req.options.convert()?;
+) -> io::Result<PackMediaReport> {
+    let options = req.options.convert().map_err(io::Error::other)?;
     pack::pack_media_batch(
         &req.inputs,
         &req.output_dir,
@@ -115,16 +127,15 @@ pub fn execute_pack_media(
         cancel,
         on_progress,
     )
-    .map_err(|e| e.to_string())
 }
 
 pub fn execute_pack_directory(
     req: &MobilePackDirectoryRequest,
     cancel: Option<&AtomicBool>,
     on_progress: &mut dyn FnMut(PackProgress<'_>),
-) -> Result<PackPackageReport, String> {
+) -> io::Result<PackPackageReport> {
     if !matches!(req.format.as_str(), "pkg" | "mpkg") {
-        return Err(format!("Unsupported package format: {}", req.format));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("Unsupported package format: {}", req.format)));
     }
     let mpkg = req.format == "mpkg";
     pack::pack_directory_with_hooks(
@@ -137,50 +148,49 @@ pub fn execute_pack_directory(
         cancel,
         on_progress,
     )
-    .map_err(|e| e.to_string())
 }
 
 pub fn execute_repack(
     req: &MobileRepackRequest,
     cancel: Option<&AtomicBool>,
     on_progress: &mut dyn FnMut(PackProgress<'_>),
-) -> Result<PackPackageReport, String> {
+) -> io::Result<PackPackageReport> {
     let replacements = req
         .replacements
         .iter()
         .map(|entry| {
-            Ok::<_, String>((
+            Ok::<_, io::Error>((
                 entry.index,
                 if entry.encode {
                     EntryReplacement::EncodeTex {
                         source: entry.source.clone(),
-                        options: entry.options.convert()?,
+                        options: entry.options.convert().map_err(io::Error::other)?,
                     }
                 } else {
                     EntryReplacement::RawFile(entry.source.clone())
                 },
             ))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<io::Result<Vec<_>>>()?;
     pack::repack_with_replacements(
         &RepackRequest {
             source_package: req.source_path.clone(),
             expected_version: req.version.clone(),
             output_path: req.output_path.clone(),
+            staging_dir: req.staging_dir.clone(),
             replacements,
         },
         cancel,
         on_progress,
     )
-    .map_err(|e| e.to_string())
 }
 
 fn run_with_progress<Req, Resp>(
-    mut env: JNIEnv<'_>,
+    env: &mut JNIEnv<'_>,
     request_json: JString<'_>,
     token_id: jlong,
     callback: JObject<'_>,
-    action: impl FnOnce(&Req, Option<&AtomicBool>, &mut dyn FnMut(PackProgress<'_>)) -> Result<Resp, String>,
+    action: impl FnOnce(&Req, Option<&AtomicBool>, &mut dyn FnMut(PackProgress<'_>)) -> io::Result<Resp>,
 ) -> jstring
 where
     Req: for<'de> Deserialize<'de>,
@@ -190,7 +200,7 @@ where
         Ok(s) => s.to_string_lossy().into_owned(),
         Err(err) => {
             return to_jstring(
-                &mut env,
+                env,
                 &ApiResponse::<Resp>::from_result(Err(format!("Invalid request JSON: {err}"))).to_json(),
             );
         }
@@ -199,7 +209,7 @@ where
         Ok(req) => req,
         Err(err) => {
             return to_jstring(
-                &mut env,
+                env,
                 &ApiResponse::<Resp>::from_result(Err(format!("Failed to parse request JSON: {err}")))
                     .to_json(),
             );
@@ -207,7 +217,7 @@ where
     };
     let guard = match CancelGuard::register(token_id) {
         Ok(guard) => guard,
-        Err(error) => return jni_failure(&mut env, error),
+        Err(error) => return jni_failure(env, error),
     };
     let mut callback_error = None;
     let result = action(&req, Some(guard.flag.as_ref()), &mut |progress| {
@@ -237,9 +247,16 @@ where
         }
     });
     if let Some(error) = callback_error {
-        return jni_failure(&mut env, &error.to_string());
+        return jni_failure(env, &error.to_string());
     }
-    to_jstring(&mut env, &ApiResponse::from_result(result).to_json())
+    to_jstring(env, &ApiResponse::from_io_result(result).to_json())
+}
+
+fn guard_panic(env: &mut JNIEnv<'_>, action: impl FnOnce(&mut JNIEnv<'_>) -> jstring) -> jstring {
+    match catch_unwind(AssertUnwindSafe(|| action(env))) {
+        Ok(response) => response,
+        Err(_) => to_jstring(env, &ApiResponse::<()>::from_result(Err("Native packing panic".into())).to_json()),
+    }
 }
 
 #[no_mangle]
@@ -248,11 +265,13 @@ pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_inspectPackDirec
     _class: JClass<'local>,
     path: JString<'local>,
 ) -> jstring {
-    let result: Result<PackDirectoryInfo, String> = env
-        .get_string(&path)
-        .map_err(|e| format!("Invalid path string: {e}"))
-        .and_then(|s| pack::inspect_directory(Path::new(s.to_string_lossy().as_ref())).map_err(|e| e.to_string()));
-    to_jstring(&mut env, &ApiResponse::from_result(result).to_json())
+    guard_panic(&mut env, |env| {
+        let result: Result<PackDirectoryInfo, String> = env
+            .get_string(&path)
+            .map_err(|e| format!("Invalid path string: {e}"))
+            .and_then(|s| pack::inspect_directory(Path::new(s.to_string_lossy().as_ref())).map_err(|e| e.to_string()));
+        to_jstring(env, &ApiResponse::from_result(result).to_json())
+    })
 }
 
 #[no_mangle]
@@ -261,11 +280,13 @@ pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_verifyPackage<'l
     _class: JClass<'local>,
     path: JString<'local>,
 ) -> jstring {
-    let result: Result<PackageVerification, String> = env
-        .get_string(&path)
-        .map_err(|e| format!("Invalid path string: {e}"))
-        .and_then(|s| pack::verify_package(Path::new(s.to_string_lossy().as_ref())).map_err(|e| e.to_string()));
-    to_jstring(&mut env, &ApiResponse::from_result(result).to_json())
+    guard_panic(&mut env, |env| {
+        let result: Result<PackageVerification, String> = env
+            .get_string(&path)
+            .map_err(|e| format!("Invalid path string: {e}"))
+            .and_then(|s| pack::verify_package(Path::new(s.to_string_lossy().as_ref())).map_err(|e| e.to_string()));
+        to_jstring(env, &ApiResponse::from_result(result).to_json())
+    })
 }
 
 #[no_mangle]
@@ -274,50 +295,63 @@ pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_analyzePackage<'
     _class: JClass<'local>,
     path: JString<'local>,
 ) -> jstring {
-    let result: Result<repkg_core::analyze::PackageAnalysis, String> = env
-        .get_string(&path)
-        .map_err(|e| format!("Invalid path string: {e}"))
-        .and_then(|s| repkg_core::analyze::analyze_package(Path::new(s.to_string_lossy().as_ref())).map_err(|e| e.to_string()));
-    to_jstring(&mut env, &ApiResponse::from_result(result).to_json())
+    guard_panic(&mut env, |env| {
+        let result: Result<repkg_core::analyze::PackageAnalysis, String> = env
+            .get_string(&path)
+            .map_err(|e| format!("Invalid path string: {e}"))
+            .and_then(|s| repkg_core::analyze::analyze_package(Path::new(s.to_string_lossy().as_ref())).map_err(|e| e.to_string()));
+        to_jstring(env, &ApiResponse::from_result(result).to_json())
+    })
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_packMediaBatch<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     request_json: JString<'local>,
     token_id: jlong,
     callback: JObject<'local>,
 ) -> jstring {
-    run_with_progress(env, request_json, token_id, callback, execute_pack_media)
+    guard_panic(&mut env, |env| run_with_progress(env, request_json, token_id, callback, execute_pack_media))
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_packDirectory<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     request_json: JString<'local>,
     token_id: jlong,
     callback: JObject<'local>,
 ) -> jstring {
-    run_with_progress(env, request_json, token_id, callback, execute_pack_directory)
+    guard_panic(&mut env, |env| run_with_progress(env, request_json, token_id, callback, execute_pack_directory))
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_naihe_repkggui_core_NativeRepkg_repackPackage<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     request_json: JString<'local>,
     token_id: jlong,
     callback: JObject<'local>,
 ) -> jstring {
-    run_with_progress(env, request_json, token_id, callback, execute_repack)
+    guard_panic(&mut env, |env| run_with_progress(env, request_json, token_id, callback, execute_repack))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn cancellation_flag_uses_error_kind_instead_of_message() {
+        let cancelled = ApiResponse::<()>::from_io_result(Err(io::Error::new(io::ErrorKind::Interrupted, "stopped")));
+        let error = ApiResponse::<()>::from_io_result(Err(io::Error::new(io::ErrorKind::NotFound, "/cancel/source.png")));
+        let cancelled_json: serde_json::Value = serde_json::from_str(&cancelled.to_json()).unwrap();
+        let error_json: serde_json::Value = serde_json::from_str(&error.to_json()).unwrap();
+        assert_eq!(cancelled_json["cancelled"], true);
+        assert_eq!(error_json["cancelled"], false);
+        assert_eq!(error_json["error"], "/cancel/source.png");
+    }
 
     #[test]
     fn mobile_pack_media_directory_verify_and_repack_round_trip() {
@@ -390,6 +424,7 @@ mod tests {
             source_path: pkg_out,
             version: listed.version,
             output_path: edited.clone(),
+            staging_dir: Some(root.path().to_path_buf()),
             replacements: vec![MobileReplacement {
                 index: 0,
                 source: png,
@@ -397,7 +432,19 @@ mod tests {
                 options: MobileTexOptions { format: 0, lz4: true, no_gif: false },
             }],
         };
+        let mut repack_req = repack_req;
+        let staging = root.path().join("missing-stage");
+        repack_req.staging_dir = Some(staging.clone());
+        assert_eq!(execute_repack(&repack_req, None, &mut |_| {}).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert!(!edited.exists());
+        fs::create_dir(&staging).unwrap();
+        let cancelled = AtomicBool::new(true);
+        let response = ApiResponse::from_io_result(execute_repack(&repack_req, Some(&cancelled), &mut |_| {}));
+        assert!(response.cancelled);
+        assert!(!response.ok);
+        assert!(!edited.exists());
         let repacked = execute_repack(&repack_req, None, &mut |_| {}).unwrap();
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
         assert_eq!(repacked.entries, 1);
         assert!(repacked.verified);
         assert!(pack::verify_package(&edited).is_ok());

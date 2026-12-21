@@ -130,6 +130,7 @@ test('WebWallGL patch applies cleanly across Windows and Vite dev query paths', 
     assert.ok(patched.includes('getSysUniforms'));
     assert.ok(patched.includes('texSubImage2D'));
     assert.ok(patched.includes('lazySystemUtil'));
+    assert.match(patched, /const prev = renderer\.gl\.getParameter\(renderer\.gl\.TEXTURE_BINDING_2D\);[\s\S]*?finally \{\s*renderer\.gl\.bindTexture\(renderer\.gl\.TEXTURE_2D, prev\);/);
     assert.ok(patched.includes('pointerDisabled'));
     assert.ok(patched.includes('ResizeObserver'));
     assert.ok(patched.includes('applyAniso'));

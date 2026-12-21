@@ -71,6 +71,20 @@ object StorageAccess {
         return ext in SUPPORTED_PACK_MEDIA_EXTENSIONS
     }
 
+    internal fun cleanupPackStage(context: Context) {
+        synchronized(incomingLock) {
+            File(context.cacheDir, "pack-stage").deleteRecursively()
+            val cutoff = System.currentTimeMillis() - SHARE_RETENTION_MS
+            File(context.cacheDir, "shared_resources").listFiles().orEmpty()
+                .filter { it.lastModified() < cutoff }.forEach { it.deleteRecursively() }
+        }
+    }
+
+    internal fun deletePackCache(file: File) {
+        file.delete()
+        file.parentFile?.takeIf { it.parentFile?.name == "pack-stage" }?.delete()
+    }
+
     internal fun resolvePickerFile(
         context: Context,
         uri: Uri,
@@ -90,12 +104,11 @@ object StorageAccess {
             runCatching {
                 val stage = File(context.cacheDir, "pack-stage").apply { mkdirs() }
                 val existing = stage.listFiles().orEmpty()
-                val available = MAX_INCOMING_CACHE_BYTES - existing.sumOf(File::length)
+                val available = MAX_INCOMING_CACHE_BYTES - existing.sumOf { it.walkTopDown().filter(File::isFile).sumOf(File::length) }
                 require(available > 0)
-                val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                    .filter { it.isLetterOrDigit() }.take(12)
-                val suffix = if (ext.isNotEmpty()) ".$ext" else ".bin"
-                val target = File.createTempFile("pack-", suffix, stage)
+                val folder = File(stage, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
+                val safeName = sanitizeLocalFileName(displayName).takeUnless { it == "." || it == ".." } ?: "file.bin"
+                val target = File(folder, safeName)
                 try {
                     val input = requireNotNull(context.contentResolver.openInputStream(uri))
                     input.use { source ->
@@ -106,6 +119,7 @@ object StorageAccess {
                     IncomingFile(target, displayName, true)
                 } catch (error: Exception) {
                     target.delete()
+                    folder.delete()
                     throw error
                 }
             }.getOrNull()

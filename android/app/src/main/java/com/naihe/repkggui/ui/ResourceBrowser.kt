@@ -76,6 +76,8 @@ import com.naihe.repkggui.root.RootRepkgClient
 import com.naihe.repkggui.service.ExtractionJobItem
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -134,6 +136,7 @@ fun ResourceBrowser(
     var pendingReplaceIndex by remember { mutableStateOf<Int?>(null) }
     var pendingReplaceIsTex by remember { mutableStateOf(false) }
     var repacking by remember { mutableStateOf(false) }
+    var disposed by remember(job) { mutableStateOf(false) }
     var showAnalysis by remember(job) { mutableStateOf(false) }
     var analyzing by remember(job) { mutableStateOf(false) }
     var analysis by remember(job) { mutableStateOf<PackageAnalysisDto?>(null) }
@@ -150,26 +153,42 @@ fun ResourceBrowser(
         pendingReplaceIndex = null
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val resolved = withContext(Dispatchers.IO) {
-                val allowed = if (isTex) StorageAccess.SUPPORTED_PACK_MEDIA_EXTENSIONS + "tex" else null
-                StorageAccess.resolvePickerFile(context, uri, allowed)
-            }
-            if (resolved != null) {
-                replacements[idx]?.takeIf { it.cached }?.let { File(it.sourcePath).delete() }
-                val encode = isTex && !resolved.displayName.endsWith(".tex", ignoreCase = true)
-                replacements[idx] = StagedReplacement(
-                    index = idx,
-                    sourcePath = resolved.file.absolutePath,
-                    displayName = resolved.displayName,
-                    encode = encode,
-                    cached = resolved.cached
-                )
+            var cleanup: File? = null
+            try {
+                val resolved = withContext(Dispatchers.IO) {
+                    val allowed = if (isTex) StorageAccess.SUPPORTED_PACK_MEDIA_EXTENSIONS + "tex" else null
+                    StorageAccess.resolvePickerFile(context, uri, allowed)?.also {
+                        if (it.cached) cleanup = it.file
+                    }
+                }
+                if (resolved != null && !disposed && !repacking) {
+                    replacements[idx]?.takeIf { it.cached }?.let { StorageAccess.deletePackCache(File(it.sourcePath)) }
+                    val encode = isTex && !resolved.displayName.endsWith(".tex", ignoreCase = true)
+                    replacements[idx] = StagedReplacement(
+                        index = idx,
+                        sourcePath = resolved.file.absolutePath,
+                        displayName = resolved.displayName,
+                        encode = encode,
+                        cached = resolved.cached
+                    )
+                    cleanup = null
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    cleanup?.let(StorageAccess::deletePackCache)
+                }
             }
         }
     }
     DisposableEffect(job) {
         onDispose {
-            replacements.values.filter { it.cached }.forEach { File(it.sourcePath).delete() }
+            disposed = true
+            if (!repacking) {
+                val cached = replacements.values.filter { it.cached }.map { it.sourcePath }
+                CoroutineScope(Dispatchers.IO).launch {
+                    cached.forEach { StorageAccess.deletePackCache(File(it)) }
+                }
+            }
         }
     }
     LaunchedEffect(job, root) {
@@ -246,7 +265,7 @@ fun ResourceBrowser(
                     LiquidGlassActionGroup(
                         backdrop = backdrop,
                         leadingAction = LiquidGlassAction(Icons.Rounded.VerifiedUser, stringResource(R.string.pack_verify), { onVerify(job.path) }),
-                        showLeading = directory != null && canDirectWritePackage && current < 0,
+                        showLeading = directory != null && canDirectWritePackage && current < 0 && !repacking,
                         action = LiquidGlassAction(Icons.Rounded.Close, stringResource(R.string.resources_close), { goBack(all = true) })
                     )
                 }
@@ -286,7 +305,7 @@ fun ResourceBrowser(
                                 }
                                 if (staged != null) {
                                     TextButton(enabled = !repacking, onClick = {
-                                        replacements.remove(current)?.takeIf { it.cached }?.let { File(it.sourcePath).delete() }
+                                        replacements.remove(current)?.takeIf { it.cached }?.let { StorageAccess.deletePackCache(File(it.sourcePath)) }
                                     }) { Text(stringResource(R.string.pack_undo)) }
                                 }
                             }
@@ -441,10 +460,10 @@ fun ResourceBrowser(
                             onSectionChange = { analysisSection = it },
                             onSelectEntry = { idx ->
                                 showAnalysis = false
-                                open(ResourcePage(folder, idx))
+                                if (idx in entries.indices) open(ResourcePage(folder, idx))
                             },
                             onSelectUnused = { indices ->
-                                selected = indices.toSet()
+                                selected = indices.filter { it in entries.indices }.toSet()
                                 onlySelected = true
                                 kind = ""
                                 query = ""
@@ -510,7 +529,12 @@ fun ResourceBrowser(
                                 val list = replacements.values.toList()
                                 onRepack(data.version, list) { outputDir ->
                                     repacking = false
-                                    if (outputDir != null) replacements.clear()
+                                    if (disposed && outputDir == null) {
+                                        CoroutineScope(Dispatchers.IO).launch {
+                                            list.filter { it.cached }.forEach { StorageAccess.deletePackCache(File(it.sourcePath)) }
+                                        }
+                                    }
+                                    if (outputDir != null || disposed) replacements.clear()
                                 }
                             }
                         ) {
@@ -518,7 +542,7 @@ fun ResourceBrowser(
                         }
                     }
                 }
-                val textures = remember(selected, data) { selected.filter { entries[it].kind == "tex" } }
+                val textures = remember(selected, data) { selected.filter { entries.getOrNull(it)?.kind == "tex" } }
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (textures.isNotEmpty() && current < 0) {
                         ConvertButton(

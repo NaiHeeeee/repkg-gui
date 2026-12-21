@@ -564,16 +564,13 @@ async fn select_background_file(
             }
             let mut input =
                 std::io::BufReader::new(fs::File::open(&source).map_err(|e| e.to_string())?);
-            let (tex, _) =
-                repkg_core::tex_reader::read_preview_tex(&mut input, 8192, 256, 64 << 20)
-                    .map_err(|e| e.to_string())?;
-            let converted =
-                repkg_core::tex_converter::convert_tex(&tex).map_err(|e| e.to_string())?;
+            let (extension, bytes) =
+                repkg_core::browser::standalone_background_texture(&mut input).map_err(|e| e.to_string())?;
             return cache_background_stream(
-                converted.bytes.as_ref(),
+                bytes.as_slice(),
                 &directory,
-                &format!("background.{}", converted.extension),
-                converted.extension,
+                &format!("background.{extension}"),
+                extension,
             )
             .map(Some)
             .map_err(|e| e.to_string());
@@ -624,6 +621,9 @@ fn cache_background_file(source: &Path, directory: &Path) -> io::Result<Backgrou
 
 fn cache_background_stream(mut input: impl Read, directory: &Path, name: &str, extension: &str) -> io::Result<BackgroundFileInfo> {
     let image = BACKGROUND_IMAGES.contains(&extension);
+    if !image && !BACKGROUND_VIDEOS.contains(&extension) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Unsupported background format"));
+    }
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 1024 * 1024];
@@ -1161,6 +1161,9 @@ mod settings_tests {
         let unsupported = directory.path().join("not-a-background.txt");
         fs::write(&unsupported, b"fixture").unwrap();
         assert!(cache_background_file(&unsupported, &cache).is_err());
+        assert!(cache_background_stream(b"fixture".as_slice(), &cache, "unknown.tga", "tga").is_err());
+        let too_large = std::io::repeat(0).take(BACKGROUND_IMAGE_LIMIT + 1);
+        assert!(cache_background_stream(too_large, &cache, "large.gif", "gif").is_err());
         let image = directory.path().join("large.png");
         fs::File::create(&image).unwrap().set_len(BACKGROUND_IMAGE_LIMIT + 1).unwrap();
         assert!(cache_background_file(&image, &cache).is_err());

@@ -7,17 +7,30 @@ use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::http::{Request, Response};
 
-static TEX_PREVIEW: Mutex<Option<(String, repkg_core::browser::Media)>> = Mutex::new(None);
+type PreviewSession = Mutex<Option<(String, Option<Arc<Mutex<repkg_core::browser::Media>>>)>>;
+
+fn publish_session(storage: &PreviewSession, token: &str, media: repkg_core::browser::Media) -> Result<bool, String> {
+    let mut session = storage.lock().map_err(|e| e.to_string())?;
+    if let Some((key, slot)) = session.as_mut() {
+        if key == token {
+            *slot = Some(Arc::new(Mutex::new(media)));
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+static TEX_PREVIEW: PreviewSession = Mutex::new(None);
 
 #[tauri::command]
 pub(crate) async fn open_tex_preview(path: String, token: String) -> Result<bool, String> {
+    *TEX_PREVIEW.lock().map_err(|e| e.to_string())? = Some((token.clone(), None));
     tauri::async_runtime::spawn_blocking(move || {
         let Some(media) = repkg_core::browser::open_tex_video(Path::new(&path)).map_err(|e| e.to_string())? else { return Ok(false) };
-        *TEX_PREVIEW.lock().map_err(|e| e.to_string())? = Some((token, media));
-        Ok(true)
+        publish_session(&TEX_PREVIEW, &token, media)
     }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
@@ -26,15 +39,15 @@ pub(crate) fn close_tex_preview(token: String) {
         if session.as_ref().is_some_and(|(key, _)| key == &token) { *session = None; }
     }
 }
-static PLAYBACK: Mutex<Option<(String, repkg_core::browser::Media)>> = Mutex::new(None);
+static PLAYBACK: PreviewSession = Mutex::new(None);
 
 #[tauri::command]
 pub(crate) async fn open_resource_media(path: String, version: String, index: usize, token: String) -> Result<bool, String> {
+    *PLAYBACK.lock().map_err(|e| e.to_string())? = Some((token.clone(), None));
     tauri::async_runtime::spawn_blocking(move || {
         let Some(media) = repkg_core::browser::open_media(Path::new(&path), &version, index)
             .map_err(|e| e.to_string())? else { return Ok(false) };
-        *PLAYBACK.lock().map_err(|e| e.to_string())? = Some((token, media));
-        Ok(true)
+        publish_session(&PLAYBACK, &token, media)
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -50,9 +63,13 @@ pub(crate) fn close_resource_media(token: String) {
 pub(crate) fn serve_media(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let missing = || Response::builder().status(404).body(Vec::new()).unwrap();
     let (storage, prefix) = if request.uri().path().starts_with("/tex-preview-") { (&TEX_PREVIEW, "/tex-preview-") } else { (&PLAYBACK, "/resource-") };
-    let Ok(mut session) = storage.lock() else { return missing() };
-    let Some((token, media)) = session.as_mut() else { return missing() };
-    if request.uri().path().strip_prefix(prefix) != Some(token.as_str()) { return missing() }
+    let media = {
+        let Ok(session) = storage.lock() else { return missing() };
+        let Some((token, Some(media))) = session.as_ref() else { return missing() };
+        if request.uri().path().strip_prefix(prefix) != Some(token.as_str()) { return missing() }
+        media.clone()
+    };
+    let Ok(mut media) = media.lock() else { return missing() };
     let (length, mime) = (media.length, media.mime);
     let mut response = media.read(|file| crate::workshop_preview::serve_media(request, file, length, mime))
         .unwrap_or_else(|_| missing());
@@ -274,7 +291,7 @@ fn resource_media_allows_canvas_only_for_current_token() {
     let version = repkg_core::browser::list(&path).unwrap().version;
     let media = repkg_core::browser::open_media(&path, &version, 0).unwrap().unwrap();
     let token = "canvas-test";
-    *PLAYBACK.lock().unwrap() = Some((token.into(), media));
+    *PLAYBACK.lock().unwrap() = Some((token.into(), Some(Arc::new(Mutex::new(media)))));
     let request = |path: &str| Request::builder().uri(path).header("Range", "bytes=0-3").body(Vec::new()).unwrap();
     let response = serve_media(request("/resource-other"));
     assert_eq!(response.status(), 404);

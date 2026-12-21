@@ -170,7 +170,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { language, t } from '../i18n';
-import { showDetails } from '../lib/details';
+import { drawerOpen, showDetails } from '../lib/details';
 import type { CardSelection } from '../lib/details';
 import { nextSortState, sortWallpapers, type LibrarySortKey } from '../lib/library-sort';
 import { filterWallpapers, wallpaperTypes, type WallpaperType } from '../lib/library-filter';
@@ -197,6 +197,13 @@ const typeOptions = computed(() => wallpaperTypes.map(value => ({ value, label: 
 const multiSelect = ref(false);
 const selectedKeys = ref(new Set<string>());
 let anchorKey: string | undefined;
+let pendingRecent: string | undefined;
+function flushRecent() {
+  if (pendingRecent) recordRecent(pendingRecent);
+  pendingRecent = undefined;
+}
+watch(drawerOpen, open => { if (!open) flushRecent(); });
+watch(collectionFilter, flushRecent);
 const allRatings = ['everyone', 'questionable', 'mature'];
 const ratings = ref([...allRatings]);
 const filterOpen = ref(false);
@@ -233,7 +240,8 @@ function selectAll() {
 function selectCard(selection: CardSelection, event: MouseEvent) {
   if (!multiSelect.value && !event.ctrlKey && !event.shiftKey) {
     anchorKey = selection.wallpaper.key;
-    recordRecent(selection.wallpaper.key);
+    if (collectionFilter.value === 'recent') pendingRecent = selection.wallpaper.key;
+    else recordRecent(selection.wallpaper.key);
     showDetails(selection);
     return;
   }
@@ -310,6 +318,7 @@ onMounted(() => {
   void refreshExtractedIndex();
 });
 onUnmounted(() => {
+  flushRecent();
   document.removeEventListener('click', closeFilter);
   document.removeEventListener('keydown', onKeydown);
   window.removeEventListener('focus', refreshExtractedIndex);

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createServer } from 'vite';
-import { canUseResourceBackground, copyResourceImage } from '../src/lib/resource-preview.ts';
+import { canUseResourceBackground, copyResourceImage, resourcePageForIndex } from '../src/lib/resource-preview.ts';
 
 test('all four desktop locales define matching analyze keys', () => {
   const keys = [
     'title', 'sizes', 'size_distribution', 'folder_distribution', 'root_folder',
     'largest_files', 'textures', 'dependencies', 'unused', 'unresolved',
-    'no_dependencies', 'no_scene_root', 'no_unused', 'unused_summary',
+    'no_dependencies', 'no_scene_root', 'incomplete_graph', 'no_unused', 'unused_summary',
     'est_vram', 'vram_short', 'file_size', 'resolution', 'format', 'path',
     'source', 'target', 'status', 'status_all', 'status_resolved',
     'status_builtin', 'status_missing', 'view_grouped', 'view_flat',
@@ -215,4 +215,14 @@ test('resource background applies only the verified index, preserves opacity and
     delete globalThis.isTauri;
     await server.close();
   }
+});
+
+test('analysis jump locates a later page with unchanged directory and filters', () => {
+  const entries = Array.from({ length: 201 }, (_, index) => ({ index: index + 10 }));
+  assert.equal(resourcePageForIndex(entries, 109), 0);
+  assert.equal(resourcePageForIndex(entries, 110), 1);
+  assert.equal(resourcePageForIndex(entries, 210), 2);
+  assert.equal(resourcePageForIndex(entries, 211), -1);
+  const browser = readFileSync(new URL('../src/components/ResourceBrowser.vue', import.meta.url), 'utf8');
+  assert.match(browser, /async function jumpToEntry[\s\S]*?resourcePageForIndex\(results\.value, index\)[\s\S]*?page\.value = targetPage/);
 });

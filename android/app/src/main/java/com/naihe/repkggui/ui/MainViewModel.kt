@@ -54,6 +54,8 @@ import com.naihe.repkggui.service.LibraryImportCoordinator
 import com.naihe.repkggui.service.LibraryImportJobItem
 import com.naihe.repkggui.service.LibraryImportState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -67,6 +69,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import java.text.Collator
@@ -89,7 +92,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsStore = SettingsStore(appContext)
     private val repository = WallpaperRepository(appContext)
     private val extractedStore = ExtractedWallpaperStore.getInstance(appContext)
-    private val taskHistory = com.naihe.repkggui.core.TaskHistory(appContext)
+    private val taskHistory = com.naihe.repkggui.core.TaskHistory.get(appContext)
     val taskRecords = taskHistory.records
     val wallpaperCollections = com.naihe.repkggui.core.WallpaperCollections(appContext)
 
@@ -158,9 +161,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _packDirInfo = MutableStateFlow<PackDirectoryInfoDto?>(null)
     val packDirInfo: StateFlow<PackDirectoryInfoDto?> = _packDirInfo.asStateFlow()
 
-    @Volatile
-    private var activePackToken: Long = 0L
-    private val packBatchCounter = java.util.concurrent.atomic.AtomicLong(1L)
+    @Volatile private var activePackToken: Long = 0L
+    private var packJob: Job? = null
+    private val retryMedia = com.naihe.repkggui.core.PackRetryInputs()
     private val packRetries = java.util.concurrent.ConcurrentHashMap<Long, () -> Unit>()
 
     private val _allWallpapers = MutableStateFlow<List<WallpaperItem>>(emptyList())
@@ -359,10 +362,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun cleanupPackCachedItems(items: List<PackMediaItem>) {
-        val paths = items.filter { it.cached }.map { it.path }
+        val paths = retryMedia.deletable(items)
         if (paths.isEmpty()) return
         CoroutineScope(Dispatchers.IO).launch {
-            paths.forEach { File(it).delete() }
+            paths.forEach { StorageAccess.deletePackCache(File(it)) }
         }
     }
 
@@ -375,14 +378,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_packInputDir.value != path) return@launch
             if (response.ok && response.data != null) {
                 _packDirInfo.value = response.data
-                _packState.value = _packState.value.copy(error = null)
+                _packState.update { it.copy(error = null) }
             } else {
-                _packState.value = _packState.value.copy(error = response.error ?: "Invalid directory")
+                _packState.update { it.copy(error = response.error ?: "Invalid directory") }
             }
         }
     }
 
     fun verifyPackageUri(uri: Uri) {
+        if (_packState.value.isRunning) return
         viewModelScope.launch(Dispatchers.IO) {
             val resolved = StorageAccess.resolvePickerFile(appContext, uri, setOf("pkg", "mpkg"))
             if (resolved == null) {
@@ -392,7 +396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 verifyPackagePathInternal(resolved.file.absolutePath, publishToPackState = true)
             } finally {
-                if (resolved.cached) resolved.file.delete()
+                if (resolved.cached) StorageAccess.deletePackCache(resolved.file)
             }
         }
     }
@@ -409,29 +413,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (response.ok && data != null) {
             val summary = "${appContext.getString(R.string.pack_verified)} · ${data.magic} · ${data.entries} · ${PackFormatting.formatSize(data.bytes)}\nSHA-256 ${data.sha256}"
             if (publishToPackState) {
-                _packState.value = _packState.value.copy(resultSummary = summary, error = null)
+                _packState.update { if (it.isRunning) it else it.copy(resultSummary = summary, error = null) }
             }
             _messages.tryEmit(summary)
         } else {
             val err = response.error ?: "Verification failed"
             if (publishToPackState) {
-                _packState.value = _packState.value.copy(error = err)
+                _packState.update { if (it.isRunning) it else it.copy(error = err) }
             }
             _messages.tryEmit(err)
         }
     }
 
     fun startPackMedia(outputDir: String, format: Int, lz4: Boolean, noGif: Boolean, conflict: String) {
-        val items = _packMediaItems.value
+        startPackMedia(_packMediaItems.value.toList(), outputDir, format, lz4, noGif, conflict)
+    }
+
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun startPackMedia(items: List<PackMediaItem>, outputDir: String, format: Int, lz4: Boolean, noGif: Boolean, conflict: String) {
         if (items.isEmpty() || _packState.value.isRunning) return
-        val batch = packBatchCounter.getAndIncrement()
+        val batch = taskHistory.nextPackBatch()
         val label = items.joinToString(", ") { it.name }.take(120)
-        packRetries[batch] = { startPackMedia(outputDir, format, lz4, noGif, conflict) }
+        val visibleBatches = taskHistory.records.value.filter { it.kind == "pack" }.mapNotNull(taskHistory::currentBatch).toSet()
+        packRetries.keys.filter { it !in visibleBatches }.forEach { old ->
+            packRetries.remove(old)
+            val released = retryMedia.remove(old)
+            cleanupPackCachedItems(released.filter { item -> _packMediaItems.value.none { it.path == item.path } && items.none { it.path == item.path } })
+        }
+        val snapshot = retryMedia.remember(batch, items)
+        packRetries[batch] = { startPackMedia(snapshot, outputDir, format, lz4, noGif, conflict) }
         val token = NativeRepkg.nextTokenId()
         activePackToken = token
         _packState.value = PackUiState(isRunning = true, current = 0, total = items.size)
         taskHistory.update("pack", batch, label, "running", 0, "", outputDir)
-        viewModelScope.launch(Dispatchers.IO) {
+        packJob = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
             try {
                 val request = MobilePackMediaRequest(
                     inputs = items.map { it.path },
@@ -442,7 +457,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val response = NativeRepkg.packMediaBatchParsed(request, token, object : NativeRepkg.ProgressCallback {
                     override fun onProgress(current: Int, total: Int, entryPath: String) {
                         val pct = if (total > 0) (current * 100 / total).coerceIn(0, 100) else 0
-                        _packState.value = _packState.value.copy(current = current, total = total, entryPath = entryPath)
+                        _packState.update { it.copy(current = current, total = total, entryPath = entryPath) }
                         taskHistory.update("pack", batch, label, "running", pct, entryPath, outputDir)
                     }
                 })
@@ -451,39 +466,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val base = appContext.getString(R.string.pack_batch_result, report.completed, report.skipped, report.errors.size)
                     val summary = PackFormatting.formatBatchResult(base, report, appContext.getString(R.string.action_cancel))
                     val out = if (report.completed > 0 || report.skipped > 0) outputDir else ""
-                    _packState.value = PackUiState(isRunning = false, resultSummary = summary, lastOutputDir = out)
+                    _packState.value = PackUiState(isRunning = true, resultSummary = summary, lastOutputDir = out)
                     val status = when {
                         report.cancelled -> "cancelled"
                         report.errors.isNotEmpty() && report.completed == 0 -> "error"
                         else -> "success"
                     }
                     taskHistory.update("pack", batch, label, status, 100, summary, out)
+                    if (status == "success") {
+                        packRetries.remove(batch)
+                        val released = retryMedia.remove(batch)
+                        cleanupPackCachedItems(released.filter { old -> _packMediaItems.value.none { it.path == old.path } })
+                    }
                     _messages.tryEmit(summary.lineSequence().firstOrNull() ?: base)
                 } else {
                     val err = response.error ?: "Packing failed"
-                    _packState.value = PackUiState(isRunning = false, error = err)
-                    taskHistory.update("pack", batch, label, "error", 0, err, "")
+                    _packState.value = PackUiState(isRunning = true, error = if (response.cancelled) null else err)
+                    taskHistory.update("pack", batch, label, if (response.cancelled) "cancelled" else "error", 0, err, "")
                     _messages.tryEmit(err)
                 }
+            } catch (e: CancellationException) {
+                taskHistory.update("pack", batch, label, "cancelled", 0, "", "")
+                throw e
+            } catch (e: Exception) {
+                val error = e.message ?: "Packing failed"
+                _packState.update { it.copy(error = error) }
+                taskHistory.update("pack", batch, label, "error", 0, error, "")
+                _messages.tryEmit(error)
             } finally {
-                if (activePackToken == token) activePackToken = 0L
+                if (activePackToken == token) {
+                    activePackToken = 0L
+                    _packState.update { it.copy(isRunning = false) }
+                }
             }
         }
     }
 
+    @OptIn(DelicateCoroutinesApi::class)
     fun startPackDirectory(inputDir: String, outputDir: String, fileName: String, format: String) {
         if (inputDir.isBlank() || _packState.value.isRunning) return
-        val batch = packBatchCounter.getAndIncrement()
+        val batch = taskHistory.nextPackBatch()
         val ext = if (format == "mpkg") "mpkg" else "pkg"
-        val target = PackFormatting.resolveUniqueOutputFile(outputDir, fileName, ext)
-        val label = File(inputDir).name.ifBlank { target.name }
+        val label = File(inputDir).name.ifBlank { fileName }
         packRetries[batch] = { startPackDirectory(inputDir, outputDir, fileName, format) }
         val token = NativeRepkg.nextTokenId()
         activePackToken = token
         _packState.value = PackUiState(isRunning = true)
         taskHistory.update("pack", batch, label, "running", 0, "", outputDir)
-        viewModelScope.launch(Dispatchers.IO) {
+        packJob = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
             try {
+                val target = PackFormatting.resolveUniqueOutputFile(outputDir, fileName, ext)
                 val request = MobilePackDirectoryRequest(
                     inputDir = inputDir,
                     outputPath = target.absolutePath,
@@ -492,52 +524,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val response = NativeRepkg.packDirectoryParsed(request, token, object : NativeRepkg.ProgressCallback {
                     override fun onProgress(current: Int, total: Int, entryPath: String) {
                         val pct = if (total > 0) (current * 100 / total).coerceIn(0, 100) else 0
-                        _packState.value = _packState.value.copy(current = current, total = total, entryPath = entryPath)
+                        _packState.update { it.copy(current = current, total = total, entryPath = entryPath) }
                         taskHistory.update("pack", batch, label, "running", pct, entryPath, outputDir)
                     }
                 })
                 val report = response.data
                 if (response.ok && report != null) {
                     val summary = "${report.magic} · ${report.entries} · ${target.name}\n${PackFormatting.formatSizeReport(report.payloadBytes, report.outputBytes)}\n${appContext.getString(R.string.pack_verified)}"
-                    _packState.value = PackUiState(isRunning = false, resultSummary = summary, lastOutputDir = outputDir)
+                    _packState.value = PackUiState(isRunning = true, resultSummary = summary, lastOutputDir = outputDir)
                     taskHistory.update("pack", batch, label, "success", 100, summary, outputDir)
                     _messages.tryEmit(summary.lineSequence().firstOrNull() ?: target.name)
                 } else {
                     val err = response.error ?: "Packing failed"
-                    val cancelled = err.contains("cancel", ignoreCase = true)
-                    _packState.value = PackUiState(isRunning = false, error = if (cancelled) null else err)
+                    val cancelled = response.cancelled
+                    _packState.value = PackUiState(isRunning = true, error = if (cancelled) null else err)
                     taskHistory.update("pack", batch, label, if (cancelled) "cancelled" else "error", 0, err, "")
                     _messages.tryEmit(err)
                 }
+            } catch (e: CancellationException) {
+                taskHistory.update("pack", batch, label, "cancelled", 0, "", "")
+                throw e
+            } catch (e: Exception) {
+                val error = e.message ?: "Packing failed"
+                _packState.update { it.copy(error = error) }
+                taskHistory.update("pack", batch, label, "error", 0, error, "")
+                _messages.tryEmit(error)
             } finally {
-                if (activePackToken == token) activePackToken = 0L
+                if (activePackToken == token) {
+                    activePackToken = 0L
+                    _packState.update { it.copy(isRunning = false) }
+                }
             }
         }
     }
 
+    @OptIn(DelicateCoroutinesApi::class)
     fun startRepackPackage(
         sourcePath: String,
         version: String,
         replacements: List<StagedReplacement>,
         onFinished: (outputDir: String?) -> Unit
     ) {
-        if (replacements.isEmpty() || _packState.value.isRunning) return
+        if (replacements.isEmpty() || _packState.value.isRunning) {
+            onFinished(null)
+            return
+        }
         val outputDir = settings.value.outputDir
         val sourceFile = File(sourcePath)
         val ext = if (sourceFile.extension.equals("mpkg", ignoreCase = true)) "mpkg" else "pkg"
-        val target = PackFormatting.resolveUniqueOutputFile(outputDir, "${sourceFile.nameWithoutExtension}.edited", ext)
-        val batch = packBatchCounter.getAndIncrement()
-        val label = target.name
+        val batch = taskHistory.nextPackBatch()
+        val label = sourceFile.nameWithoutExtension + ".edited." + ext
         val token = NativeRepkg.nextTokenId()
         activePackToken = token
         _packState.value = PackUiState(isRunning = true)
         taskHistory.update("pack", batch, label, "running", 0, "", outputDir)
-        viewModelScope.launch(Dispatchers.IO) {
+        packJob = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
+            var output: String? = null
             try {
+                val target = PackFormatting.resolveUniqueOutputFile(outputDir, "${sourceFile.nameWithoutExtension}.edited", ext)
                 val request = MobileRepackRequest(
                     sourcePath = sourcePath,
                     version = version,
                     outputPath = target.absolutePath,
+                    stagingDir = appContext.cacheDir.absolutePath,
                     replacements = replacements.map { item ->
                         MobileReplacementDto(
                             index = item.index,
@@ -550,28 +599,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val response = NativeRepkg.repackPackageParsed(request, token, object : NativeRepkg.ProgressCallback {
                     override fun onProgress(current: Int, total: Int, entryPath: String) {
                         val pct = if (total > 0) (current * 100 / total).coerceIn(0, 100) else 0
-                        _packState.value = _packState.value.copy(current = current, total = total, entryPath = entryPath)
+                        _packState.update { it.copy(current = current, total = total, entryPath = entryPath) }
                         taskHistory.update("pack", batch, label, "running", pct, entryPath, outputDir)
                     }
                 })
                 val report = response.data
                 if (response.ok && report != null) {
                     val summary = "${report.magic} · ${report.entries} · ${target.name}\n${PackFormatting.formatSizeReport(report.payloadBytes, report.outputBytes)}\n${appContext.getString(R.string.pack_verified)}"
-                    _packState.value = PackUiState(isRunning = false, resultSummary = summary, lastOutputDir = outputDir)
+                    _packState.value = PackUiState(isRunning = true, resultSummary = summary, lastOutputDir = outputDir)
                     taskHistory.update("pack", batch, label, "success", 100, summary, outputDir)
                     _messages.tryEmit(summary)
-                    withContext(Dispatchers.Main) { onFinished(outputDir) }
+                    output = outputDir
                 } else {
                     val err = response.error ?: "Repack failed"
-                    val cancelled = err.contains("cancel", ignoreCase = true)
-                    _packState.value = PackUiState(isRunning = false, error = if (cancelled) null else err)
+                    val cancelled = response.cancelled
+                    _packState.value = PackUiState(isRunning = true, error = if (cancelled) null else err)
                     taskHistory.update("pack", batch, label, if (cancelled) "cancelled" else "error", 0, err, "")
                     _messages.tryEmit(err)
-                    withContext(Dispatchers.Main) { onFinished(null) }
                 }
+            } catch (e: CancellationException) {
+                taskHistory.update("pack", batch, label, "cancelled", 0, "", "")
+                throw e
+            } catch (e: Exception) {
+                val error = e.message ?: "Packing failed"
+                _packState.update { it.copy(error = error) }
+                taskHistory.update("pack", batch, label, "error", 0, error, "")
+                _messages.tryEmit(error)
             } finally {
-                if (activePackToken == token) activePackToken = 0L
-                replacements.filter { it.cached }.forEach { File(it.sourcePath).delete() }
+                if (output != null) replacements.filter { it.cached }.forEach { StorageAccess.deletePackCache(File(it.sourcePath)) }
+                if (activePackToken == token) {
+                    activePackToken = 0L
+                    _packState.update { it.copy(isRunning = false) }
+                }
+                withContext(NonCancellable + Dispatchers.Main) { onFinished(output) }
             }
         }
     }
@@ -1123,8 +1183,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        cancelPacking()
         removeCachedItems(_extractQueue.value)
-        cleanupPackCachedItems(_packMediaItems.value)
+        val job = packJob
+        val files = (_packMediaItems.value + retryMedia.all()).filter { it.cached }.map { it.path }.distinct()
+        CoroutineScope(Dispatchers.IO).launch {
+            job?.join()
+            files.forEach { StorageAccess.deletePackCache(File(it)) }
+        }
         super.onCleared()
     }
 
@@ -1159,11 +1225,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (record.kind) {
             "extract" -> ExtractionCoordinator.retry(appContext, batch)
             "import" -> LibraryImportCoordinator.retry(appContext, batch)
-            "pack" -> packRetries[batch]?.invoke()
+            "pack" -> if (!_packState.value.isRunning) packRetries[batch]?.invoke() else Unit
         }
     }
 
-    fun canRetryTask(record: com.naihe.repkggui.core.TaskRecord): Boolean = taskHistory.currentBatch(record)?.let { id ->
+    fun canRetryTask(record: com.naihe.repkggui.core.TaskRecord): Boolean =
+        (record.kind != "pack" || !_packState.value.isRunning) && hasRetryTask(record)
+
+    fun hasRetryTask(record: com.naihe.repkggui.core.TaskRecord): Boolean = taskHistory.currentBatch(record)?.let { id ->
         when (record.kind) {
             "extract" -> ExtractionCoordinator.canRetry(id)
             "import" -> LibraryImportCoordinator.canRetry(id)

@@ -165,21 +165,15 @@ async function positionDrawer() {
   const anchor = detailsAnchor.value;
   const panel = drawer.value;
   if (!drawerOpen.value || !anchor || !panel) return;
-  if (!anchor.isConnected) {
-    closeDetails();
-    return;
-  }
-  const grid = anchor.parentElement;
-  if (!grid) return;
-  const cards = Array.from(grid.children);
-  const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
-  const index = cards.indexOf(anchor);
-  const openOnLeft = index % columns >= columns - 2;
-  panel.style.setProperty('--details-slide-x', openOnLeft ? '12px' : '-12px');
-
   // Measure after the library becomes inert so the card's hover offset is gone.
   await nextTick();
   if (!drawerOpen.value || detailsAnchor.value !== anchor || drawer.value !== panel) return;
+  const grid = anchor.isConnected ? anchor.parentElement : null;
+  const cards = grid ? Array.from(grid.children) : [];
+  const columns = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
+  const index = cards.indexOf(anchor);
+  const openOnLeft = index >= 0 && index % columns >= columns - 2;
+  panel.style.setProperty('--details-slide-x', openOnLeft ? '12px' : '-12px');
 
   const gap = 16;
   const { clientWidth, clientHeight } = document.documentElement;
@@ -187,15 +181,15 @@ async function positionDrawer() {
   const topLimit = titlebar?.getBoundingClientRect().bottom ?? 0;
   const bottomLimit = clientHeight - gap;
   const rect = anchor.getBoundingClientRect();
-  const sideWidth = openOnLeft ? rect.left - 2 * gap : clientWidth - rect.right - 2 * gap;
+  const sideWidth = index < 0 ? clientWidth - 2 * gap : openOnLeft ? rect.left - 2 * gap : clientWidth - rect.right - 2 * gap;
 
   panel.style.setProperty('--details-side-width', sideWidth + 'px');
   panel.style.height = 'auto';
   const contentHeight = panel.getBoundingClientRect().height;
-  const { top, height } = fitDetailsPanel(rect.top, contentHeight, topLimit + gap, bottomLimit);
+  const { top, height } = fitDetailsPanel(index < 0 ? (clientHeight - contentHeight) / 2 : rect.top, contentHeight, topLimit + gap, bottomLimit);
   panel.style.height = height + 'px';
   const { offsetWidth } = panel;
-  const left = openOnLeft ? rect.left - gap - offsetWidth : rect.right + gap;
+  const left = index < 0 ? (clientWidth - offsetWidth) / 2 : openOnLeft ? rect.left - gap - offsetWidth : rect.right + gap;
   panel.style.left = Math.max(gap, Math.min(left, clientWidth - gap - offsetWidth)) + 'px';
   panel.style.top = top + 'px';
 }

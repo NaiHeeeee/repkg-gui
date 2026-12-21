@@ -47,11 +47,9 @@ pub(crate) async fn open_dynamic_scene(
         return Err("Invalid scene request".into());
     }
     let path = match source {
-        Source::Workshop { key } => library
-            .lookup(&key)
-            .ok_or("Expired")?
-            .folder
-            .join("scene.pkg"),
+        Source::Workshop { key } => super::wallpaper_background::workshop_scene(
+            &library.lookup(&key).ok_or("Expired")?.folder
+        ).map_err(|e| e.to_string())?,
         Source::File { path } => path,
     };
     let state = host.0.clone();

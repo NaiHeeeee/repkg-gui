@@ -166,6 +166,9 @@ fun LibraryScreen(
     val collections by viewModel.wallpaperCollections.entries.collectAsStateWithLifecycle()
     var collectionFilter by remember { mutableStateOf("all") }
     var tagFilter by remember { mutableStateOf("") }
+    LaunchedEffect(allWallpapers) {
+        if (tagFilter.isNotEmpty() && allWallpapers.none { tagFilter in it.tags }) tagFilter = ""
+    }
     LaunchedEffect(collections) {
         if (collectionFilter.startsWith("group:") && collections.values.none { it.group == collectionFilter.substringAfter(':') }) collectionFilter = "all"
     }

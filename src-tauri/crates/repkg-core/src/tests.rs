@@ -2391,7 +2391,7 @@ fn repack_replaces_one_entry_preserves_original_and_honors_cancel() {
     std::fs::write(&replacement, b"replacement").unwrap();
     let output = root.path().join("output.pkg");
     let request = RepackRequest {
-        source_package: source.clone(), expected_version: version, output_path: output.clone(),
+        source_package: source.clone(), expected_version: version, output_path: output.clone(), staging_dir: None,
         replacements: vec![(0, EntryReplacement::RawFile(replacement))],
     };
     let cancel = std::sync::atomic::AtomicBool::new(true);
@@ -2426,4 +2426,36 @@ fn standalone_large_tex_video_streams_without_preview_budget() {
         let count = media.read(|reader| std::io::copy(reader, &mut std::io::sink()).unwrap()).unwrap();
         assert_eq!(count, media.length);
     }
+}
+
+#[test]
+fn standalone_background_rejects_gif_frame_bomb_and_uses_safe_mipmap() {
+    let mut gif = small_gif_preview_texture();
+    let animation = gif.animation.as_mut().unwrap();
+    animation.width = 1024;
+    animation.height = 1024;
+    let frame = animation.frames.remove(0);
+    animation.frames = (0..121).map(|_| TexFrameInfo { image_id: 0, time: frame.time,
+        x: frame.x, y: frame.y, width: frame.width, width_y: frame.width_y,
+        height_x: frame.height_x, height: frame.height }).collect();
+    let err = crate::browser::standalone_background_texture(&mut Cursor::new(serialized(&gif))).unwrap_err();
+    assert!(err.to_string().contains("animation exceeds preview budget"));
+
+    let mut tex = texture(TexImageContainerVersion::V1, TexFormat::Rgba8888, &[0; 4]);
+    tex.header.texture_width = 16384;
+    tex.header.texture_height = 8192;
+    tex.header.image_width = 16384;
+    tex.header.image_height = 8192;
+    tex.images[0].mipmaps[0].width = 16384;
+    tex.images[0].mipmaps[0].height = 8192;
+    let mut smaller = texture(TexImageContainerVersion::V1, TexFormat::Rgba8888, &[12, 34, 56, 255].repeat(8))
+        .images.pop().unwrap().mipmaps.pop().unwrap();
+    smaller.width = 4;
+    smaller.height = 2;
+    tex.images[0].mipmaps.push(smaller);
+    let (extension, bytes) = crate::browser::standalone_background_texture(&mut Cursor::new(serialized(&tex))).unwrap();
+    assert_eq!(extension, "png");
+    let image = image::load_from_memory(&bytes).unwrap().into_rgba8();
+    assert_eq!(image.dimensions(), (4, 2));
+    assert_eq!(image.get_pixel(1, 1).0, [12, 34, 56, 255]);
 }

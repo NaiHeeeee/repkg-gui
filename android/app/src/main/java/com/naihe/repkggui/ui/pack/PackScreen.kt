@@ -480,6 +480,7 @@ fun PackScreen(
                 action = LiquidGlassAction(
                     icon = Icons.Rounded.VerifiedUser,
                     description = stringResource(R.string.pack_verify),
+                    enabled = !packState.isRunning,
                     onClick = { verifyPackageLauncher.launch(arrayOf("*/*")) }
                 )
             )

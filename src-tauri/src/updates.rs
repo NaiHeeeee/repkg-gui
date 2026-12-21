@@ -313,7 +313,7 @@ fn asset_matches_platform(lower_name: &str, platform: &str) -> bool {
     }
 
     let explicit = detect_explicit_platforms(lower_name);
-    if !explicit.is_empty() && !explicit.iter().any(|p| *p == platform) {
+    if !explicit.is_empty() && !explicit.contains(&platform) {
         return false;
     }
 

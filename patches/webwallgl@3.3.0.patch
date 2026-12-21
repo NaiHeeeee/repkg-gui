@@ -1781,7 +1781,7 @@ Index: webwallgl.mjs
          if (explicitOrtho) {
            const ctx = { canvasDeviceW, canvasDeviceH, viewW, viewH, safety: FOOTPRINT_SAFETY };
            for (const layer of scene.layers) {
-@@ -29721,30 +30114,31 @@
+@@ -29721,30 +30114,36 @@
            );
          }
        }
@@ -1816,15 +1816,20 @@ Index: webwallgl.mjs
 -          }
 -        );
 -      }
-+        const built = sysTex.isNomipSystemTexture(sysName) ? {
-+          glTex: rnd.makeTexture(renderer.gl, t.rgba, t.width, t.height, null, opts),
-+          width: t.width, height: t.height, rg88: false, mips: null, clampUvs: t.clampUvs === true
-+        } : {
-+          glTex: rnd.makeTextureMip(renderer.gl, [t], false, opts),
-+          width: t.width, height: t.height, rg88: false, mips: [t], clampUvs: t.clampUvs === true
-+        };
-+        origTexSet(sysName, built);
-+        return built;
++        const prev = renderer.gl.getParameter(renderer.gl.TEXTURE_BINDING_2D);
++        try {
++          const built = sysTex.isNomipSystemTexture(sysName) ? {
++            glTex: rnd.makeTexture(renderer.gl, t.rgba, t.width, t.height, null, opts),
++            width: t.width, height: t.height, rg88: false, mips: null, clampUvs: t.clampUvs === true
++          } : {
++            glTex: rnd.makeTextureMip(renderer.gl, [t], false, opts),
++            width: t.width, height: t.height, rg88: false, mips: [t], clampUvs: t.clampUvs === true
++          };
++          origTexSet(sysName, built);
++          return built;
++        } finally {
++          renderer.gl.bindTexture(renderer.gl.TEXTURE_2D, prev);
++        }
 +      };
 +      textures2.set = (k, v) => { lazySystemUtil.delete(k); return origTexSet(k, v); };
 +      textures2.has = (k) => origTexHas(k) || lazySystemUtil.has(k);
@@ -1835,7 +1840,7 @@ Index: webwallgl.mjs
        const pendingInstanceMedia = [];
        const bindPendingInstanceMedia = () => {
          for (let i = pendingInstanceMedia.length - 1; i >= 0; i--) {
-@@ -29981,7 +30375,8 @@
+@@ -29981,7 +30380,8 @@
              rg88: false,
              generated: false
            };
@@ -1845,7 +1850,7 @@ Index: webwallgl.mjs
            return entry;
          } catch (e) {
            reportDiag(rt, cfg, `user file tex '${rel}' 失败：${e?.message}`, "warn");
-@@ -30025,10 +30420,11 @@
+@@ -30025,10 +30425,11 @@
                      rg88: false,
                      generated: false
                    };
@@ -1858,7 +1863,7 @@ Index: webwallgl.mjs
                      "info"
                    );
                    textures2.set(name, entry2);
-@@ -30093,7 +30489,8 @@
+@@ -30093,7 +30494,8 @@
            }
            return null;
          }
@@ -1868,7 +1873,7 @@ Index: webwallgl.mjs
          if (!parsedTex.isVideo && parsedTex.images && parsedTex.images.length > 1) {
            const contentW = parsedTex.textureWidth || parsedTex.width;
            const contentH = parsedTex.textureHeight || parsedTex.height;
-@@ -30157,12 +30554,13 @@
+@@ -30157,12 +30559,13 @@
              }
            }
          }
@@ -1885,7 +1890,7 @@ Index: webwallgl.mjs
              muted: true,
              renderDpr: effectiveDpr(rt, cfg),
              maxW: c.clientWidth || window.innerWidth || 1,
-@@ -30173,7 +30571,7 @@
+@@ -30173,7 +30576,7 @@
              document.body.appendChild(v);
              (rt.videoTextures ??= []).push(v);
            }
@@ -1894,7 +1899,7 @@ Index: webwallgl.mjs
            (rt.videoPairs ??= []).push(pair);
            pair.active.addEventListener("loadedmetadata", () => {
              reportDiag(rt, cfg, `video tex '${name}': ${pair.active.videoWidth}x${pair.active.videoHeight}`, "info");
-@@ -30302,12 +30700,17 @@
+@@ -30302,12 +30705,17 @@
              if (bakeKey && bakeDecision.bake) {
                const key = bakeKey;
                const src = bmp;
@@ -1917,7 +1922,7 @@ Index: webwallgl.mjs
                });
              }
            }
-@@ -30325,6 +30728,7 @@
+@@ -30325,6 +30733,7 @@
              height: bmp.height,
              rg88
            };
@@ -1925,7 +1930,7 @@ Index: webwallgl.mjs
          } else if (m.image !== void 0) {
            return null;
          } else {
-@@ -30448,6 +30852,7 @@
+@@ -30448,6 +30857,7 @@
                packedNormal: ptex.isPackedNormalTexture(m0r),
                mipLevel: baseLevel
              };
@@ -1933,7 +1938,7 @@ Index: webwallgl.mjs
              mem.cpuDecoded += m0r.rgba.byteLength;
              if (!albedoLike) mem.cpuReleased += m0r.rgba.byteLength;
              if (how) {
-@@ -33360,8 +33765,8 @@
+@@ -33360,8 +33770,8 @@
            } else {
              syncCanvasSize(rt, c, rt.cfg);
            }
@@ -1944,7 +1949,7 @@ Index: webwallgl.mjs
            if (cssW !== lastResizeW || cssH !== lastResizeH) {
              lastResizeW = cssW;
              lastResizeH = cssH;
-@@ -36050,6 +36455,7 @@
+@@ -36050,6 +36460,7 @@
      // 渐显开关同样必须穿过白名单（#20 的同类坑：漏了 mountScene 就永远收不到）。
      fadeIn: o.fadeIn,
      scripts: o.scripts !== false,

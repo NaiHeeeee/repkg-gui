@@ -36,6 +36,7 @@
     "unused": "未使用素材",
     "unresolved": "外部/缺失",
     "no_dependencies": "未解析到资源依赖关系。",
+    "incomplete_graph": "依赖分析不完整，无法判定未使用素材。",
     "no_scene_root": "该包不含 scene.json，无法判定未使用素材。",
     "no_unused": "所有素材均被场景引用，未发现未使用素材。",
     "unused_summary": "共发现 {count} 个未引用素材，占 {size}",

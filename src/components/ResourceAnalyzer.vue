@@ -42,10 +42,11 @@
         </div>
         <div class="mt-1 text-base font-semibold tabular-nums truncate"
           :class="analysis.unusedEntries.length ? 'text-[var(--warning-text)]' : ''">
-          {{ analysis.unusedEntries.length ? formatSize(analysis.unusedBytes) : t('analyze.unused_count', { count: 0 }) }}
+          {{ analysis.graphComplete === false ? '—' : analysis.unusedEntries.length ? formatSize(analysis.unusedBytes) : t('analyze.unused_count', { count: 0 }) }}
         </div>
         <div class="mt-0.5 text-[11px] text-[var(--text-secondary)] truncate">
           <template v-if="!analysis.hasSceneJson">{{ t('analyze.no_scene_root') }}</template>
+          <template v-else-if="analysis.graphComplete === false">{{ t('analyze.incomplete_graph') }}</template>
           <template v-else-if="analysis.unusedEntries.length">
             {{ t('analyze.reclaimable', { pct: sharePercent(analysis.unusedBytes, analysis.totalBytes) }) }}
           </template>
@@ -136,7 +137,7 @@
         </div>
 
         <!-- Largest Files -->
-        <section class="analyzer-card overflow-hidden">
+        <section class="analyzer-card overflow-clip">
           <div class="analyzer-thead largest-grid px-3 py-2 text-[11px] font-semibold text-[var(--text-secondary)]">
             <span>#</span>
             <span>{{ t('analyze.format') }}</span>
@@ -198,7 +199,7 @@
       <div class="flex-1 min-h-0 overflow-auto pr-1">
         <p v-if="!analysis.textures.length" class="analyzer-card p-6 text-center text-[var(--text-secondary)]">{{ t('resources.empty') }}</p>
         <p v-else-if="!filteredTextures.length" class="analyzer-card p-6 text-center text-[var(--text-secondary)]">{{ t('analyze.no_matches') }}</p>
-        <div v-else class="analyzer-card overflow-hidden">
+        <div v-else class="analyzer-card overflow-clip">
           <div class="analyzer-thead tex-grid px-3 py-2 text-[11px] font-semibold text-[var(--text-secondary)]">
             <span>{{ t('analyze.path') }}</span>
             <span>{{ t('analyze.resolution') }}</span>
@@ -290,7 +291,7 @@
 
         <!-- Grouped by Source View -->
         <div v-else-if="depView === 'grouped'" class="space-y-2">
-          <section v-for="group in depGroups" :key="group.source" class="analyzer-card overflow-hidden">
+          <section v-for="group in depGroups" :key="group.source" class="analyzer-card overflow-clip">
             <div class="dep-group-header flex items-center gap-2 px-3 py-2 text-xs">
               <button type="button"
                 class="w-6 h-6 grid place-items-center rounded hover:bg-[var(--bg-tertiary)] text-[var(--text-secondary)] shrink-0"
@@ -341,7 +342,7 @@
         </div>
 
         <!-- Flat Aligned Table View (Fixed 4-column grid keeps → strictly aligned) -->
-        <div v-else class="analyzer-card overflow-hidden">
+        <div v-else class="analyzer-card overflow-clip">
           <div class="analyzer-thead dep-flat-grid px-3 py-2 text-[11px] font-semibold text-[var(--text-secondary)]">
             <span>{{ t('analyze.source') }}</span>
             <span class="text-center opacity-60" aria-hidden="true">→</span>
@@ -409,13 +410,14 @@
         <p v-if="!analysis.hasSceneJson" class="analyzer-card p-6 text-center text-[var(--text-secondary)]">
           {{ t('analyze.no_scene_root') }}
         </p>
+        <p v-else-if="analysis.graphComplete === false" class="analyzer-card p-6 text-center text-[var(--text-secondary)]">{{ t('analyze.incomplete_graph') }}</p>
         <p v-else-if="!analysis.unusedEntries.length" class="analyzer-card p-6 text-center text-[var(--text-secondary)]">
           {{ t('analyze.no_unused') }}
         </p>
         <p v-else-if="!filteredUnused.length" class="analyzer-card p-6 text-center text-[var(--text-secondary)]">
           {{ t('analyze.no_matches') }}
         </p>
-        <div v-else class="analyzer-card overflow-hidden">
+        <div v-else class="analyzer-card overflow-clip">
           <div class="analyzer-thead unused-grid px-3 py-2 text-[11px] font-semibold text-[var(--text-secondary)]">
             <span>{{ t('analyze.format') }}</span>
             <span>{{ t('analyze.path') }}</span>

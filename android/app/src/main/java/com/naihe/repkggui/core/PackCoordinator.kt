@@ -10,6 +10,26 @@ data class PackMediaItem(
     val cached: Boolean = false
 )
 
+internal class PackRetryInputs {
+    private val snapshots = linkedMapOf<Long, List<PackMediaItem>>()
+
+    @Synchronized
+    fun remember(batch: Long, items: List<PackMediaItem>): List<PackMediaItem> =
+        items.toList().also { snapshots[batch] = it }
+
+    @Synchronized
+    fun remove(batch: Long): List<PackMediaItem> = snapshots.remove(batch).orEmpty()
+
+    @Synchronized
+    fun all(): List<PackMediaItem> = snapshots.values.flatten()
+
+    @Synchronized
+    fun deletable(items: List<PackMediaItem>): List<String> {
+        val retained = snapshots.values.flatten().map { it.path }.toSet()
+        return items.filter { it.cached && it.path !in retained }.map { it.path }.distinct()
+    }
+}
+
 data class PackUiState(
     val isRunning: Boolean = false,
     val current: Int = 0,

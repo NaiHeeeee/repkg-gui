@@ -54,6 +54,7 @@ export interface PackageAnalysis {
   totalBytes: number;
   totalVramBytes?: number;
   hasSceneJson: boolean;
+  graphComplete?: boolean;
   sizeByKind: KindSizeBucket[];
   sizeByFolder?: FolderSizeBucket[];
   largestEntries: AnalysisEntryRef[];
@@ -265,7 +266,7 @@ export function formatAnalysisReportMarkdown(name: string, analysis: PackageAnal
     `- **Entries**: ${analysis.totalEntries} (${formatSize(analysis.totalBytes)})`,
     `- **Textures**: ${analysis.textures.length} (Est. VRAM: ${formatSize(vram)})`,
     `- **Dependencies**: ${depCounts.all} (In-package: ${depCounts.resolved}, Built-in: ${depCounts.builtin}, Missing: ${depCounts.missing})`,
-    `- **Unused Assets**: ${analysis.unusedEntries.length} (${formatSize(analysis.unusedBytes)})`,
+    analysis.graphComplete === false ? "- **Unused Assets**: Unknown (incomplete graph)" : `- **Unused Assets**: ${analysis.unusedEntries.length} (${formatSize(analysis.unusedBytes)})`,
   ];
 
   if (analysis.sizeByKind.length) {

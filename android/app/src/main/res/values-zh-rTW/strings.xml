@@ -466,6 +466,7 @@
     <string name="analyze_largest_files">體積最大檔案</string>
     <string name="analyze_unresolved">外部/缺失</string>
     <string name="analyze_no_dependencies">未解析到資源相依關係。</string>
+    <string name="analyze_incomplete_graph">依賴分析不完整，無法判定未使用素材。</string>
     <string name="analyze_no_scene_root">此封包不含 scene.json，無法判定未使用素材。</string>
     <string name="analyze_no_unused">所有素材皆被場景參照，未發現未使用素材。</string>
     <string name="analyze_unused_summary">共發現 %1$d 個未參照素材，佔 %2$s</string>

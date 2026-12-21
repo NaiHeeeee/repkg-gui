@@ -3,9 +3,23 @@ use super::{
 };
 use repkg_core::background::{self, Candidate};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::http::{Request, Response};
+
+pub(crate) fn workshop_scene(folder: &Path) -> std::io::Result<PathBuf> {
+    let root = folder.canonicalize()?;
+    if root != folder || crate::repkg::is_reparse_point(&fs::symlink_metadata(folder)?) {
+        return Err(std::io::Error::other("Wallpaper path changed"));
+    }
+    let path = root.join("scene.pkg");
+    let metadata = fs::symlink_metadata(&path)?;
+    let canonical = path.canonicalize()?;
+    if !metadata.is_file() || crate::repkg::is_reparse_point(&metadata) || canonical.parent() != Some(root.as_path()) {
+        return Err(std::io::Error::other("Wallpaper path changed"));
+    }
+    Ok(canonical)
+}
 
 #[derive(Default)]
 pub(crate) struct Selection(Arc<Mutex<Session>>);
@@ -65,48 +79,46 @@ pub(crate) async fn inspect_background(
     token: String,
 ) -> Result<serde_json::Value, String> {
     static SCAN: Mutex<()> = Mutex::new(());
+    let session_key = key.clone().unwrap_or_default();
+    *library.backgrounds.0.lock().map_err(|e| e.to_string())? = Session {
+        token: token.clone(),
+        key: session_key.clone(),
+        items: Vec::new(),
+    };
+
     if let Some(entry) = key.as_deref().and_then(|key| library.lookup(key)) {
         if let Some((kind, path)) = super::web_background::entry(&entry.folder) {
             let info = super::web_background::info(&path).ok_or("Invalid wallpaper entry")?;
             if kind == "video" {
+                let extension = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
                 let directory = background_dir()?;
                 let info = tauri::async_runtime::spawn_blocking(move || { fs::create_dir_all(&directory)?; super::cache_background_file(&path, &directory) })
                     .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-                return Ok(serde_json::json!([{"kind":"video","source":info,"name":info.file_name,"extension":"mp4","width":0,"height":0,"size":info.file_size,"thumbnail":[]}]));
+                return Ok(serde_json::json!([{"kind":"video","source":info,"name":info.file_name,"extension":extension,"width":0,"height":0,"size":info.file_size,"thumbnail":[]}]));
             }
             return Ok(serde_json::json!([{"kind":"web","source":info,"name":info.file_name,"extension":"html","width":0,"height":0,"size":info.file_size,"thumbnail":[]}]));
         }
     }
     let (path, external) = match (key.as_deref(), path) {
         (Some(k), None) => (
-            library
-                .lookup(k)
-                .ok_or("Wallpaper expired")?
-                .folder
-                .join("scene.pkg"),
+            workshop_scene(&library.lookup(k).ok_or("Wallpaper expired")?.folder).map_err(|e| e.to_string())?,
             true,
         ),
         (None, Some(p)) => (std::path::PathBuf::from(p), false),
         _ => return Err("Invalid source".into()),
     };
-    let key = key.unwrap_or_default();
-    *library.backgrounds.0.lock().map_err(|e| e.to_string())? = Session {
-        token: token.clone(),
-        key: key.clone(),
-        items: Vec::new(),
-    };
-
+    let key = session_key;
     let session = library.backgrounds.0.clone();
     let request = token.clone();
     let (items, json) = tauri::async_runtime::spawn_blocking(move || {
         // Bound peak decode memory when the user switches wallpapers quickly.
         let _scan = SCAN.lock().unwrap_or_else(|err| err.into_inner());
+        if !session.lock().is_ok_and(|s| s.token == request) {
+            return Err(std::io::Error::other("Wallpaper expired"));
+        }
         let mut archive = repkg_core::scene::SceneArchive::open(&path, None).ok();
         if !archive.as_ref().is_some_and(|a| a.has_dynamic_features()) {
             archive = None;
-        }
-        if external && path.canonicalize()? != path {
-            return Err(std::io::Error::other("Wallpaper path changed"));
         }
         let items = background::scan_package(&path, external, || {
             session.lock().is_ok_and(|s| s.token == request)
@@ -394,4 +406,25 @@ fn resource_background_cache_writes_only_verified_selected_asset() {
     assert_eq!(image.file_size, png.len() as u64);
     assert_eq!(fs::read(&image.file_path).unwrap(), png);
     assert_eq!(fs::read_dir(&cache).unwrap().count(), 2);
+}
+
+#[test]
+fn workshop_scene_resolves_existing_filename_case_inside_original_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let name = if cfg!(windows) { "Scene.pkg" } else { "scene.pkg" };
+    fs::write(folder.join(name), b"scene").unwrap();
+    assert_eq!(workshop_scene(&folder).unwrap(), folder.join(name).canonicalize().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn workshop_scene_rejects_a_symlink_to_an_outside_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("workshop");
+    fs::create_dir(&folder).unwrap();
+    let outside = dir.path().join("outside.pkg");
+    fs::write(&outside, b"scene").unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("scene.pkg")).unwrap();
+    assert!(workshop_scene(&folder.canonicalize().unwrap()).is_err());
 }

@@ -10,7 +10,8 @@ use std::io::{self, BufReader, Seek, SeekFrom};
 use std::path::Path;
 
 const MAX_JSON_DOC_BYTES: usize = 4 * 1024 * 1024;
-const MAX_TOTAL_JSON_BYTES: usize = 12 * 1024 * 1024;
+const MAX_SCENE_JSON_BYTES: usize = 16 * 1024 * 1024;
+const MAX_TOTAL_JSON_BYTES: usize = MAX_SCENE_JSON_BYTES + 12 * 1024 * 1024;
 const MAX_DEPENDENCY_EDGES: usize = 2000;
 const MAX_LARGEST_ENTRIES: usize = 20;
 
@@ -78,6 +79,7 @@ pub struct PackageAnalysis {
     pub total_bytes: u64,
     pub total_vram_bytes: u64,
     pub has_scene_json: bool,
+    pub graph_complete: bool,
     pub size_by_kind: Vec<KindSizeBucket>,
     pub size_by_folder: Vec<FolderSizeBucket>,
     pub largest_entries: Vec<AnalysisEntryRef>,
@@ -229,7 +231,8 @@ fn read_json_entry(
 ) -> Option<Value> {
     let entry = package.entries.get(index)?;
     let len = entry.length as usize;
-    if len == 0 || len > MAX_JSON_DOC_BYTES || len > *budget {
+    let limit = if normalize_path(&entry.path) == "scene.json" { MAX_SCENE_JSON_BYTES } else { MAX_JSON_DOC_BYTES };
+    if len == 0 || len > limit || len > *budget {
         return None;
     }
     *budget -= len;
@@ -428,7 +431,7 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
         folder_bucket.0 += 1;
         folder_bucket.1 += size_u64;
         index_by_path
-            .entry(clean_path.to_lowercase())
+            .entry(normalize_path(&clean_path))
             .or_insert(index);
         entries_ref.push(AnalysisEntryRef {
             index,
@@ -518,6 +521,7 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
     let mut reachable: HashSet<usize> = HashSet::new();
     let mut queue: VecDeque<usize> = VecDeque::new();
     let mut json_budget = MAX_TOTAL_JSON_BYTES;
+    let mut graph_complete = has_scene_json;
 
     for root_idx in [scene_idx, project_idx].into_iter().flatten() {
         if reachable.insert(root_idx) {
@@ -531,10 +535,11 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
             continue;
         }
         let Some(doc) = read_json_entry(&mut reader, &package, current_idx, &mut json_budget) else {
+            graph_complete = false;
             continue;
         };
         let mut refs = Vec::new();
-        collect_refs_from_json(&source_path, &doc, &index_by_path, &mut refs);
+        collect_refs_from_json(&normalize_path(&source_path), &doc, &index_by_path, &mut refs);
         for (raw_target, resolved_idx) in refs {
             let target_path = resolved_idx
                 .map(|idx| entries_ref[idx].path.clone())
@@ -569,7 +574,7 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
         }
     }
 
-    let (unused_entries, unused_bytes) = if has_scene_json {
+    let (unused_entries, unused_bytes) = if graph_complete {
         let mut unused: Vec<AnalysisEntryRef> = entries_ref
             .into_iter()
             .filter(|entry| !reachable.contains(&entry.index))
@@ -587,6 +592,7 @@ pub fn analyze_package(path: &Path) -> io::Result<PackageAnalysis> {
         total_bytes,
         total_vram_bytes,
         has_scene_json,
+        graph_complete,
         size_by_kind,
         size_by_folder,
         largest_entries,
@@ -712,6 +718,38 @@ mod tests {
         assert!(report.size_by_kind.iter().any(|b| b.kind == "tex" && b.count == 2));
         assert!(report.size_by_folder.iter().any(|b| b.folder == "materials" && b.count == 3));
         assert!(report.size_by_folder.iter().any(|b| b.folder.is_empty() && b.count == 1));
+    }
+
+    #[test]
+    fn incomplete_graph_suppresses_unused_and_normalizes_dot_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.pkg");
+        let scene = br#"{"objects":[{"image":"models/bg.json"}]}"#;
+        let mut large_scene = scene.to_vec();
+        large_scene.resize(MAX_JSON_DOC_BYTES + 1, b' ');
+        let mut package = Package {
+            magic: "PKGV0005".into(),
+            data_start: 0,
+            entries: vec![
+                PackageEntry::new("./scene.json".into(), large_scene),
+                PackageEntry::new("./models/bg.json".into(), br#"{"material":"materials/bg.json"}"#.to_vec()),
+                PackageEntry::new("./materials/bg.json".into(), br#"{"passes":[{"textures":["bg"]}]}"#.to_vec()),
+                PackageEntry::new("./materials/bg.tex".into(), vec![0]),
+                PackageEntry::new("orphan.bin".into(), vec![1, 2]),
+            ],
+        };
+        write_package(&mut File::create(&path).unwrap(), &mut package).unwrap();
+        let result = analyze_package(&path).unwrap();
+        assert!(result.has_scene_json && result.graph_complete);
+        assert_eq!(result.unused_entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["orphan.bin"]);
+        for malformed in [b"{".to_vec(), vec![b' '; MAX_JSON_DOC_BYTES + 1]] {
+            package.entries[1] = PackageEntry::new("./models/bg.json".into(), malformed);
+            write_package(&mut File::create(&path).unwrap(), &mut package).unwrap();
+            let report = analyze_package(&path).unwrap();
+            assert!(report.has_scene_json && !report.graph_complete);
+            assert!(report.unused_entries.is_empty());
+            assert_eq!(report.unused_bytes, 0);
+        }
     }
 
     #[test]

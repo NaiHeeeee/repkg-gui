@@ -36,6 +36,7 @@
     "unused": "未使用素材",
     "unresolved": "外部/未解決",
     "no_dependencies": "依存関係は検出されませんでした。",
+    "incomplete_graph": "依存関係の解析が不完全なため、未使用素材を判定できません。",
     "no_scene_root": "scene.json が含まれていないため未使用素材を判定できません。",
     "no_unused": "すべての素材がシーンから参照されています。",
     "unused_summary": "未参照素材 {count} 件（合計 {size}）",
