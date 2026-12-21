@@ -5,6 +5,25 @@
 All notable changes to **RePKG-GUI** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-21
+
+### Cross-platform packing workbench & project resource analysis
+- Added media-to-TEX packing (PNG / JPG / WebP / BMP / GIF / MP4 with built-in presets, LZ4 compression, GIF first-frame mode, and overwrite/skip/auto-rename conflict policies), directory-to-PKG/MPKG packing, archive integrity verification, and in-package asset replacement and repacking on both Windows and Android.
+- Built a two-column desktop packing workbench with adaptive queues, directory inspection cards, and live progress reporting.
+- Added an **Analyze** view inside the Resource Browser on both platforms covering texture resolutions, estimated VRAM, asset dependency graphs, size breakdowns by type and top-level folder, and unused asset detection with direct entry navigation.
+
+### Library collections, Task Center & cover caching
+- Added favorites, custom groups, tag filtering, and a Recently Used view across Windows and Android, paired with persistent wallpaper metadata and scaled/compressed caching for high-resolution covers.
+- Added a unified **Task Center** on both platforms to track extraction, packing, and import history with retry support.
+
+### Windows
+- Added pure dynamic scene backgrounds rendered via embedded WebWallGL alongside layered static fallbacks, with 30 / 60 FPS caps, Eco / Balanced / High performance presets (preserving native sharpness across tiers), pause-on-blur, live render telemetry, and a dedicated wallpaper volume slider for scene, video, and web backgrounds.
+- Unified page layout, floating icon sidebar, and aligned two-row library toolbar sized to display a full 5 × 3 wallpaper grid on launch; eliminated the Windows 11 frameless top white line, live edge-resize flicker, and glass-strength selector override.
+
+### Android & cross-platform hardening
+- Ported the full packing suite, package verification, and in-package repacking to Android, with JNI panic guards, explicit cancellation reporting, and automatic staging/share cache cleanup.
+- Fixed cross-platform concurrency races, path normalization, truncated dependency-graph unused detection, and standalone `.tex` background safety checks.
+
 ## [1.5.0] - 2026-12-19
 
 ### Package browsing and selective extraction
